@@ -25,11 +25,11 @@ Each pass is one of three kinds:
 
 ### Flow: control flow and variables
 
-- changes: `pruneMaybeThrows`, `mergeConsecutiveBlocks`, `enterSSA`, `eliminateRedundantPhi`, `constantPropagation`, `deadCodeElimination`, `pruneUnusedLabelsHIR`, `buildReactiveScopeTerminalsHIR`, `buildReactiveFunction`, `pruneUnusedLabels`, `propagateEarlyReturns`
+- changes: `pruneMaybeThrows`, `mergeConsecutiveBlocks`, `enterSSA`, `eliminateRedundantPhi`, `constantPropagation`, `deadCodeElimination`, `pruneUnusedLabelsHIR`, `buildReactiveScopeTerminalsHIR`, `buildReactiveFunction`, `pruneUnusedLabels`, `propagateEarlyReturns`, and before the way back to text `rewriteInstructionKindsBasedOnReassignment`, `pruneUnusedLValues`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds`
 - decides: `alignMethodCallScopes`, `alignObjectMethodScopes`, `alignReactiveScopesToBlockScopesHIR`, `mergeOverlappingReactiveScopesHIR`, `flattenReactiveLoopsHIR`, `flattenScopesWithHooksOrUseHIR`
 - refuses: `assertConsistentIdentifiers`, `assertTerminalSuccessorsExist`, `assertTerminalPredsExist`, `assertValidBlockNesting`, `assertWellFormedBreakTargets`, `assertScopeInstructionsWithinScopes`, `validateHooksUsage`; as advice `validateNoCapitalizedCalls`, `validateNoJSXInTryStatement`, `validateStaticComponents`
 
-Each of the eleven that change a function is the original's algorithm, and what it gives goes through the check. At the top of each file is what is done in another way.
+Each one that changes a function is the original's algorithm, and what it gives goes through the check. At the top of each file is what is done in another way.
 
 The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope of each variable and the instructions of each scope. What they say is taken as advice, and no theorem speaks of it. `flattenReactiveLoopsHIR` and `flattenScopesWithHooksOrUseHIR` give a new graph, which goes through the check as well.
 
@@ -100,6 +100,8 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
 | `buildReactiveFunction` | 1,958 | 1,956 | 2: numbers of instructions, and a test that isn't the last instruction |
 | `pruneUnusedLabels` | 1,977 | 1,977 | 0 |
 | `propagateEarlyReturns` | 1,977 | 1,935 | 42: all that return early |
+| `rewriteInstructionKindsBasedOnReassignment` | 1,978 | 1,978 | 0 |
+| `pruneUnusedLValues`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds` | 1,977 | 1,977 | 0 |
 
 The passes that decide or refuse say the same as the original for every one of its inputs: 1,975 that come as far as the scopes, and 1,994 for the four that look at hooks, calls and JSX, with the same places in the source. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
 
@@ -112,7 +114,7 @@ In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler
 
 ### Code: single instructions, and both ends
 
-- changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `rewriteInstructionKindsBasedOnReassignment`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `pruneUnusedLValues`, `promoteUsedTemporaries`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
+- changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `promoteUsedTemporaries`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
 - refuses: `validateContextVariableLValues`, `validateUseMemo`, `validatePreservedManualMemoization`; only for tests `validateSourceLocations`
 
 `lower` makes the same blocks as React Compiler's `BuildHIR.ts`. Where the instructions there come in another order than JavaScript runs them, or do something else, these are different:
@@ -132,7 +134,7 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
+| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, `theorem ReactCompiler.RewriteInstructionKindsBasedOnReassignment.correct`, `theorem ReactCompiler.PruneUnusedLValues.correct`, `theorem ReactCompiler.ExtractScopeDeclarationsFromDestructuring.correct`, `theorem ReactCompiler.StabilizeBlockIds.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
 | FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful`; `theorem ReactCompiler.Code.Setting.footing_lawful` says that those of JavaScript do. TODO one program that is refused for each part of `Fine`, and for each rule one that breaks it | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |

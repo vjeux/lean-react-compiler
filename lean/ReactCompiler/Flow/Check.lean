@@ -1024,10 +1024,11 @@ end Check
 
 /-! ## The whole check -/
 
-/-- What the search found: variables of the first function that have no value when it begins, the entries, of which the first one is the beginning, who goes on at each step, and after how many
-steps to give up. -/
+/-- What the search found: variables of the first function that have no value when it begins, and some of the second one; the entries, of which the first one is the beginning; who goes on at
+each step; and after how many steps to give up. -/
 structure Plan (N : Known M) (P Q : Type) where
   unset : List Nat
+  unset' : List Nat
   entries : Array (Check.State N P Q)
   next : Bool → Bool → Check.State N P Q → Check.Step
   fuel : Nat
@@ -1037,24 +1038,26 @@ namespace Plan
 variable {N : Known M} {P Q : Type} (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (plan : Plan N P Q)
 
 /-- What is known when two functions begin: the parameters go together one by one, and nobody else has a value. -/
-def first (N : Known M) (xs ys unset : List Nat) : Check.Facts N.Const := (({} : Check.Facts N.Const).wrote xs ys).goLeft N.undefined (unset.map fun x => (x, .nothing))
+def first (N : Known M) (xs ys unset unset' : List Nat) : Check.Facts N.Const :=
+  ((({} : Check.Facts N.Const).wrote xs ys).goLeft N.undefined (unset.map fun x => (x, .nothing))).goRight N.undefined (unset'.map fun y => (y, .nothing))
 
 /-- Two functions do the same: the check goes through from the beginning and from every entry. -/
 def holds [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] : Bool :=
-  c.params.Nodup && d.params.Nodup && plan.unset.all (!c.params.contains ·) &&
+  c.params.Nodup && d.params.Nodup && plan.unset.all (!c.params.contains ·) && plan.unset'.all (!d.params.contains ·) &&
     (match plan.entries[0]? with
-      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow (first N c.params d.params plan.unset) c.start d.start).facts.implies t.facts
+      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow (first N c.params d.params plan.unset plan.unset') c.start d.start).facts.implies t.facts
       | none => false) &&
     plan.entries.all (Check.check c d plan.entries plan.next plan.fuel false false)
 
 open Check in
-theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) {m : L.Match} {xs ys unset : List Nat} (hx : xs.Nodup) (hy : ys.Nodup) (hu : ∀ x ∈ unset, x ∉ xs)
-    {vs ws : List M.Value} (hp : Pairs (L.value m) vs ws) : Holds L N m (first N xs ys unset) (Vars.empty.setAll xs vs) (Vars.empty.setAll ys ws) := by
+theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) {m : L.Match} {xs ys unset unset' : List Nat} (hx : xs.Nodup) (hy : ys.Nodup)
+    (hu : ∀ x ∈ unset, x ∉ xs) (hu' : ∀ y ∈ unset', y ∉ ys) {vs ws : List M.Value} (hp : Pairs (L.value m) vs ws) :
+    Holds L N m (first N xs ys unset unset') (Vars.empty.setAll xs vs) (Vars.empty.setAll ys ws) := by
   have none {z : Nat} {k : Class N.Const} (h : ({} : Std.TreeMap Nat (Class N.Const))[z]? = some k) : False := by rw [Std.TreeMap.getElem?_emptyc] at h; cases h
   have hh : Holds L N m {} Vars.empty Vars.empty := ⟨fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim⟩
-  have hh := (hh.wrote (new := Vars.empty.setAll xs vs) (new' := Vars.empty.setAll ys ws) (fun _ h => setAll_other h) (fun _ h => setAll_other h)
-    fun _ _ hz _ hv => setAll_zip hx hy hp hz hv).goLeft hN (unset.map fun x => (x, .nothing))
-  have : Chart.move (unset.map fun x => (x, .nothing)) (Vars.empty.setAll xs vs) = Vars.empty.setAll xs vs := funext fun x => by
+  have hh := ((hh.wrote (new := Vars.empty.setAll xs vs) (new' := Vars.empty.setAll ys ws) (fun _ h => setAll_other h) (fun _ h => setAll_other h)
+    fun _ _ hz _ hv => setAll_zip hx hy hp hz hv).goLeft hN (unset.map fun x => (x, .nothing))).goRight hN (unset'.map fun y => (y, .nothing))
+  have stays {us zs : List Nat} (hu : ∀ x ∈ us, x ∉ zs) (vs : List M.Value) : Chart.move (us.map fun x => (x, .nothing)) (Vars.empty.setAll zs vs) = Vars.empty.setAll zs vs := funext fun x => by
     simp only [Chart.move]
     split
     · rename_i s hs
@@ -1063,7 +1066,7 @@ theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : 
       rw [setAll_other (hu _ hz)]
       rfl
     · rfl
-  rw [this] at hh
+  rw [stays hu, stays hu'] at hh
   exact hh
 
 open Check in
@@ -1074,12 +1077,12 @@ def simulates [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.
   Waits := Waiting c d plan.entries plan.next
   enter {m vs ws} hp := by
     simp only [holds, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
-    obtain ⟨⟨⟨⟨hx, hy⟩, hu⟩, h0⟩, he⟩ := h
+    obtain ⟨⟨⟨⟨⟨hx, hy⟩, hu⟩, hu'⟩, h0⟩, he⟩ := h
     split at h0
     · rename_i t ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h0
       obtain ⟨⟨hl, hr⟩, hi⟩ := h0
-      have hh := first_holds (m := m) hN hx hy hu hp
+      have hh := first_holds (m := m) hN hx hy hu hu' hp
       have hc := Array.all_eq_true_iff_forall_mem.mp he t (Array.mem_of_getElem? ht)
       exact ⟨_, .edge hc ((hh.follow hN c.start d.start).implies hN hi) (by rw [← hl]; rfl) (by rw [← hr]; rfl)⟩
     · cases h0

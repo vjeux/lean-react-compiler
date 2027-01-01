@@ -105,6 +105,38 @@ def Case.allLabels : List (Case Op Ask) → List Nat
 
 end
 
+/-- A number that no variable has. -/
+def Function.nextVariable (f : Function Op Ask) : Nat := (f.context ++ f.params.map (·.place) ++ Stmt.allPlaces f.body).foldl (fun n x => max n (max x.id x.decl + 1)) 0
+
+mutual
+
+/-- A number that no statement has, beginning with `n`. -/
+def Stmt.ids : Stmt Op Ask → Nat → Nat
+  | .instr i, n => max n (i.id + 1)
+  | .terminal t _ id _, n => t.ids (max n (id + 1))
+  | .scope _ body, n | .prunedScope _ body, n => Stmt.allIds body n
+
+def Stmt.allIds : List (Stmt Op Ask) → Nat → Nat
+  | [], n => n
+  | s :: ss, n => Stmt.allIds ss (s.ids n)
+
+def Terminal.ids : Terminal Op Ask → Nat → Nat
+  | .break _ _, n | .continue _ _, n | .return _, n | .throw _, n => n
+  | .switch _ _ cs, n => Case.allIds cs n
+  | .doWhile b _ _, n | .while _ _ b, n | .for _ _ _ _ b, n | .forOf _ _ _ b, n | .forIn _ _ b, n | .label b, n => Stmt.allIds b n
+  | .if _ _ y e, n => Stmt.someIds e (Stmt.allIds y n)
+  | .try b _ h, n => Stmt.allIds h (Stmt.allIds b n)
+
+def Stmt.someIds : Option (List (Stmt Op Ask)) → Nat → Nat
+  | some b, n => Stmt.allIds b n
+  | none, n => n
+
+def Case.allIds : List (Case Op Ask) → Nat → Nat
+  | [], n => n
+  | ⟨_, b⟩ :: cs, n => Case.allIds cs (Stmt.allIds b n)
+
+end
+
 /-- A number for a statement. An instruction or a terminal has the same one as no other. -/
 def Stmt.number : Stmt Op Ask → Nat
   | .instr i => 2 * i.id
@@ -186,26 +218,26 @@ def Tree.hintsFrom {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : Fun
   let blocks := Graph.blockMap f.blocks
   let live := f.live
   let places := f.places
-  let params := f.context.map Place.id ++ f.params.map (·.place.id)
   let begin := live.getD f.entry {}
   { head := Point.joins joins
     ahead := true
     drops := false
     key := Point.number
     live := fun p _ => (Graph.Function.liveAt blocks live p |>.contains, fun _ => true)
-    unset := begin.toList.filter (!params.contains ·)
+    unset := begin.toList
+    unset' := g.keys.toList
     fuel := 4 * (places.length + (Stmt.allPlaces g.body).length + f.size) + 50 }
 
 /-- Of two trees with the same variables. -/
 def Tree.hints {Op Ask Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' Ask') : Hints (Point Op Ask) (Point Op' Ask') :=
   let joins := Stmt.allJoins g.body 0 {}
-  let params := f.context.map key ++ f.params.map (key ·.place)
   { head := Point.joins joins
     ahead := true
     drops := false
     key := Point.number
     live := fun _ _ => (fun _ => true, fun _ => true)
-    unset := f.keys.toList.filter (!params.contains ·)
+    unset := f.keys.toList
+    unset' := g.keys.toList
     fuel := 4 * ((Stmt.allPlaces f.body).length + (Stmt.allPlaces g.body).length) + 50 }
 
 namespace Tree

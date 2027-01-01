@@ -27,6 +27,8 @@ variable {Op Ask : Type}
 structure State where
   nextVar : Nat
   nextLabel : Nat
+  /-- For statements. -/
+  nextId : Nat
 
 abbrev M := StateM State
 
@@ -34,10 +36,12 @@ def variable_ : M Place := modifyGet fun s => ({ id := s.nextVar }, { s with nex
 
 def label : M Nat := modifyGet fun s => (s.nextLabel, { s with nextLabel := s.nextLabel + 1 })
 
+def number : M Nat := modifyGet fun s => (s.nextId, { s with nextId := s.nextId + 1 })
+
 /-- Writes a constant into a variable. -/
 def write (o : Op) (kind : Kind) (x : Place) : M (List (Stmt Op Ask)) := do
   let t ← variable_
-  return [.instr ⟨0, some t, .action (.op o []), {}⟩, .instr ⟨0, none, .action (.store kind x t), {}⟩]
+  return [.instr ⟨← number, some t, .action (.op o []), {}⟩, .instr ⟨← number, none, .action (.store kind x t), {}⟩]
 
 section
 variable (flag : Flag Op Ask)
@@ -58,7 +62,7 @@ def stmt : Stmt Op Ask → Option (EarlyReturn Ask) → M (List (Stmt Op Ask) ×
     let r ← match r with
       | some r => pure r
       | none => pure { ask := flag.ask, test := ← variable_, value := ← variable_, label := ← label, loc := x.loc }
-    return (.instr ⟨0, none, .action (.store .reassign r.value x), loc⟩ :: (← write flag.yes .reassign r.test) ++ [.terminal (.break r.label .labeled) none 0 loc], some r)
+    return (.instr ⟨← number, none, .action (.store .reassign r.value x), loc⟩ :: (← write flag.yes .reassign r.test) ++ [.terminal (.break r.label .labeled) none (← number) loc], some r)
   | .terminal t l id loc, r => do
     let (t, r) ← terminal t r
     return ([.terminal t l id loc], r)
@@ -116,7 +120,7 @@ def outside : Stmt Op Ask → M (Stmt Op Ask)
     | none => return .scope s body
     | some r =>
       let first ← write flag.no .let r.test
-      let body := .instr ⟨0, none, .action (.declare .let r.value), r.loc⟩ :: first ++ [.terminal (.label body) (some ⟨r.label, false⟩) 0 r.loc]
+      let body := .instr ⟨← number, none, .action (.declare .let r.value), r.loc⟩ :: first ++ [.terminal (.label body) (some ⟨r.label, false⟩) (← number) r.loc]
       return .scope { s with earlyReturn := some r, declarations := s.declarations ++ [(r.value, s.id), (r.test, s.id)] } body
   | .prunedScope s body => return .prunedScope s (← outsides body)
   | .terminal t l id loc => return .terminal (← outsideTerminal t) l id loc
@@ -156,10 +160,8 @@ end PropagateEarlyReturns
 
 /-- One function, without the check. -/
 def Tree.Function.propagateEarlyReturns {Op Ask : Type} (flag : Flag Op Ask) (f : Tree.Function Op Ask) : Tree.Function Op Ask :=
-  let places := f.context ++ f.params.map (·.place) ++ Tree.Stmt.allPlaces f.body
-  let nextVar := places.foldl (fun n x => max n (max x.id x.decl + 1)) 0
   let nextLabel := (Tree.Stmt.allLabels f.body).foldl (fun n l => max n (l + 1)) 0
-  { f with body := ((PropagateEarlyReturns.outsides flag f.body).run { nextVar, nextLabel }).1 }
+  { f with body := ((PropagateEarlyReturns.outsides flag f.body).run { nextVar := f.nextVariable, nextLabel, nextId := Tree.Stmt.allIds f.body 0 }).1 }
 
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
