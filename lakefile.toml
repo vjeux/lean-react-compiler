@@ -17,3 +17,14 @@ rev = "b371c15421e0c3d9c80f11585b01f4cac7fcb167"
 name = "ReactCompiler"
 srcDir = "lean"
 globs = ["ReactCompiler.+"]
+
+# The tests that are programs: what the instructions mean against lean-web's run of the source, and the inputs of React Compiler's own tests (spec 001 FR2, FR10).
+[[lean_lib]]
+name = "Tests"
+srcDir = "lean"
+globs = ["Tests.+"]
+
+[[lean_exe]]
+name = "react-compiler-check"
+srcDir = "lean"
+root = "Tests.Main"

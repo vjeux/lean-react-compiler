@@ -59,7 +59,7 @@ variable {M : Meaning}
 
 /-- Two runs waited for the same things, as far as anybody can tell, and the same came. -/
 abbrev Heard (L : Likeness M) : List (M.Going × M.Choice) → List (M.Going × M.Choice) → Prop :=
-  Pairs fun a b => (∃ m, L.going m a.1 b.1) ∧ a.2 = b.2
+  Pairs fun a b => (∃ m, L.asks m a.1 b.1) ∧ a.2 = b.2
 
 /-- With what was heard, or with the first part of it, the run can come to a point where nothing is known. -/
 def Runs.Unknown (L : Likeness M) (g : M.Going) (R : Runs M) (t : List (M.Going × M.Choice)) : Prop :=
@@ -93,7 +93,7 @@ theorem Runs.To.trans {R : Runs M} {s u v : R.State} {t t' : List (M.Going × M.
   | next h _ ih => exact .next h (ih h')
   | gets hw h _ ih => exact .gets hw h (ih h')
 
-theorem Heard.refl {L : Likeness M} (hL : L.Lawful) (t : List (M.Going × M.Choice)) : Heard L t t := Pairs.refl (fun a => ⟨hL.self a.1, rfl⟩) t
+theorem Heard.refl {L : Likeness M} (hL : L.Lawful) (t : List (M.Going × M.Choice)) : Heard L t t := Pairs.refl (fun a => ⟨(hL.self a.1).imp fun _ h => hL.going_asks h, rfl⟩) t
 
 theorem Heard.trans {L : Likeness M} (hL : L.Lawful) {t u v : List (M.Going × M.Choice)} (h : Heard L t u) (h' : Heard L u v) : Heard L t v :=
   Pairs.trans (fun a b c h h' => by
@@ -325,7 +325,7 @@ theorem reusing_plain {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.S
   · rename_i t b s
     obtain ⟨o, _, hr⟩ := start h
     cases hs with
-    | waits hw => obtain ⟨m, hm⟩ := hL.self _; exact ⟨t, _, m, _, .refl hL t, hr, .waits (R := reusing mem P) hw, .waits hm⟩
+    | waits hw => obtain ⟨m, hm⟩ := hL.self _; exact ⟨t, _, m, _, .refl hL t, hr, .waits (R := reusing mem P) hw, .waits (hL.going_asks hm)⟩
     | ended he => obtain ⟨m, hm⟩ := hv _ _; exact ⟨t, _, m, _, .refl hL t, hr, .ended (R := reusing mem P) ⟨_, .nothing, he⟩, hm⟩
   · rename_i t b
     obtain ⟨o, ho, hr⟩ := start h

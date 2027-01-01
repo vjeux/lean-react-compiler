@@ -54,6 +54,9 @@ You need [elan](https://github.com/leanprover/elan), which brings Lean.
 ```
 git clone https://github.com/vjeux/lean-react-compiler && cd lean-react-compiler
 lake build
+lake build react-compiler-check && lake exe react-compiler-check runs tests/runs/*.js
 ```
+
+The second line runs whole scripts twice, as lean-web runs their source and with their functions in the compiler's form, and compares what they print.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

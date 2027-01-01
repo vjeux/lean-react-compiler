@@ -69,7 +69,7 @@ end Runs
 theorem Covers.of_states {L : Likeness M} {g : M.Going} {A B : Runs M} (At : A.State → B.State → Prop) (left : B.State → Nat) (start : At (A.start g) (B.start g))
     (next : ∀ {a b b'}, At a b → B.next b b' → (∃ a', A.Plus a a' ∧ At a' b') ∨ (At a b' ∧ left b' < left b) ∨ A.MayStop a)
     (shows : ∀ {a b s}, At a b → B.Shows b s → (∃ a' m s', A.Star a a' ∧ A.Shows a' s' ∧ L.Sees m s' s) ∨ A.MayStop a)
-    (gets : ∀ {a b h x b'}, At a b → B.waits b h → B.gets b x b' → (∃ a₁ g' m a', A.Star a a₁ ∧ A.waits a₁ g' ∧ L.going m g' h ∧ A.gets a₁ x a' ∧ At a' b') ∨ A.MayStop a)
+    (gets : ∀ {a b h x b'}, At a b → B.waits b h → B.gets b x b' → (∃ a₁ g' m a', A.Star a a₁ ∧ A.waits a₁ g' ∧ L.asks m g' h ∧ A.gets a₁ x a' ∧ At a' b') ∨ A.MayStop a)
     (stops : ∀ {a b}, At a b → B.stops b → A.MayStop a) : Covers L g A B := by
   have unknown {t t' a} (ht : Heard L t' t) (ha : A.To (A.start g) t' a) (hs : A.MayStop a) : A.Unknown L g t := by
     obtain ⟨u, hu, hs⟩ := hs
@@ -357,18 +357,9 @@ theorem gets_alike {L : Likeness M} (hL : L.Lawful) {d : (plain P).State} {e : (
       obtain ⟨k', hk'⟩ := hw
       obtain ⟨l, hl, hn⟩ := needs_instr hk
       obtain ⟨l', hl', hn'⟩ := needs_instr hk'
-      have := hL.step hg
-      rw [hl, hl'] at this
-      cases this with
-      | needs hk₂ =>
-        cases hx' : k' x with
-        | some e' => exact ⟨e', g', k', hk', hx'⟩
-        | none =>
-          exfalso
-          have h₁ := (hn' x).1 hx'
-          rcases hk₂ x with ⟨h₂, _⟩ | ⟨_, _, _, _, h₂, _⟩
-          · rw [(hn x).2 h₂] at hx; cases hx
-          · rw [h₁] at h₂; cases h₂
+      cases hx' : k' x with
+      | some e' => exact ⟨e', g', k', hk', hx'⟩
+      | none => rw [(hn x).2 ((hL.asks_same hg hl hl' x).2 ((hn' x).1 hx'))] at hx; cases hx
 
 /-- spec 002 FR1: what each does with each user, the other one does. Since a run of a program as it is written can go only one way, it's enough to ask for one direction. -/
 theorem Same.of_covers {L : Likeness M} (hL : L.Lawful) (h : ∀ g, Covers L g (plain P) (plain Q)) : Same L P Q := by
