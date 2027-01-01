@@ -552,13 +552,13 @@ def same : Example where
   logs _ := [[.bool true, .bool true], [.bool true, .bool false]]
 
 /-- ```
-main: C(); C(); C()
+main: C(); C()
 C(): box = cached([], {0: 1}); useEffect(() => print(1), [box])
 ``` -/
 def effect : Example where
-  functions := [fn [] (rendering 1 [] ++ rendering 2 [] ++ rendering 3 []), fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .effect [1]]]
+  functions := [fn [] (rendering 1 [] ++ rendering 2 []), fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .effect [1]]]
   guide _ := knows [(1, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
-  logs _ := [[.num .one], [.num .one, .num .one], [.num .one, .num .one, .num .one]]
+  logs _ := [[.num .one], [.num .one, .num .one]]
 
 /-- It keeps all rules, and the check accepts it. -/
 theorem right_of {E : Example} (h : (E.keeps rules && E.checked && E.others) = true) :
@@ -580,7 +580,7 @@ theorem same_not_exact : ¬Exact likeness user same.program (same.Remembered Eq)
 
 theorem effect_safe : Safe mem likeness user effect.program (effect.Remembered Eq) := (right_of (by decide +kernel)).2
 
-/-- As it is written, the effect runs three times. -/
-theorem effect_not_exact : ¬Exact likeness user effect.program (effect.Remembered Eq) := not_exact_of (logs := fun _ => [[.num .one, .num .one, .num .one]]) (by decide +kernel)
+/-- As it is written, the effect runs twice. -/
+theorem effect_not_exact : ¬Exact likeness user effect.program (effect.Remembered Eq) := not_exact_of (logs := fun _ => [[.num .one, .num .one]]) (by decide +kernel)
 
 end ReactCompiler.Small.Examples
