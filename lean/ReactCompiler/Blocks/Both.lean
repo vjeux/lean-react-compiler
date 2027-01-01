@@ -11,7 +11,7 @@ namespace ReactCompiler.Blocks
 
 open Tree
 
-variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {near : M.World → M.World → Prop} {g₀ : M.Going}
+variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {g₀ : M.Going}
 
 /-- Two places that are alike have the same code. -/
 theorem AtRel.code {R : M.Value → M.Value → Prop} {ss : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {v : Vars M} {q : At M}
@@ -60,20 +60,20 @@ theorem done_scope {v : Vars M} {s : Scope M.Ask} {rest : List (Stmt M.Op M.Ask)
   · unfold choose at h; split at h <;> cases h
 
 /-- A block has a number of its own. -/
-theorem other_id {f : M.Fn} (hP : Setup L mem P near) {s : Scope M.Ask} {body : List (Stmt M.Op M.Ask)} {bs : List (Scope M.Ask × List (Stmt M.Op M.Ask))}
+theorem other_id {f : M.Fn} (hP : Setup P) {s : Scope M.Ask} {body : List (Stmt M.Op M.Ask)} {bs : List (Scope M.Ask × List (Stmt M.Op M.Ask))}
     (h : ((s, body) :: bs).Sublist (stmtsBlocks (P f).body)) : ∀ b ∈ bs, b.1.id ≠ s.id := by
   have := (h.map (·.1.id)).nodup (hP.ids f)
   simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at this
   exact fun b hb e => this.1 b hb e
 
 /-- What stands for another object is not changed by a step that comes next. -/
-theorem common_leaves {x : Track mem} {m : L.Match} {b : Conf (Tree.form M) × Caches M} (h : Common L F P near g₀ x m b) {y : Track mem} (hl : Later P x y) :
+theorem common_leaves {x : Track mem} {m : L.Match} {b : Conf (Tree.form M) × Named M} (h : Common L F P g₀ x m b) {y : Track mem} (hl : Later P x y) :
     x.1.2.Leaves x.1.1 y.1.1 := fun t ht => by
   obtain ⟨r, hr, hn⟩ := h.kept t ht
   exact ((h.runs r hr).new t hn).2 y hl
 
 section
-variable (hL : L.Lawful) (hF : F.Lawful) (hP : Setup L mem P near) (hfine : Fine P F near g₀)
+variable (hL : L.Lawful) (hF : F.Lawful) (hP : Setup P) (hfine : Fine P F g₀)
 include hL hF hP hfine
 
 omit hL hP in
@@ -96,8 +96,9 @@ theorem ran_ok {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)}
   has _ ht := ht
   deps := (hfine.code reach).1
 
-theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k : Caches M} {κ : Cache M} (h : Beside L F P near g₀ x m (d, k)) (hg : k.Gives near d κ)
-    (hd : step P d = .next d') : (∃ x' n, (reusing mem P).next x.1 x'.1 ∧ Beside L F P near g₀ x' n (d', k.after κ d)) ∨ step P x.1.1 = .stopped := by
+theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k : Named M} {κ : Cache M} (h : Beside L F P g₀ x m (d, k)) (hg : k.Gives d κ)
+    (hd : step P d = .next d') :
+    (∃ x' n, (step P x.1.1 = .next x'.1.1 ∧ x.1.2.Leaves x.1.1 x'.1.1 ∧ x'.1.2 = x.1.2.after P x.1.1) ∧ Beside L F P g₀ x' n (d', k.after κ d)) ∨ step P x.1.1 = .stopped := by
   obtain ⟨⟨c, o⟩, ℓ⟩ := x
   obtain ⟨hc, hw⟩ := h
   have hst := step_both hL hF (P := P) hc.conf
@@ -108,7 +109,7 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
   | @next c' _ n hs hn hc' =>
     refine .inl ?_
     have hl : Later P ((c, o), ℓ) ((c', o.after P c), ℓ) := .more .here (.step hs)
-    have hnext : (reusing mem P).next (c, o) (c', o.after P c) := ⟨(c, o), .nothing, hs, common_leaves hc hl, rfl⟩
+    have hnext : step P c = .next c' ∧ o.Leaves c c' ∧ o.after P c = o.after P c := ⟨hs, common_leaves hc hl, rfl⟩
     have hkept : ∀ t, (o.after P c).kept t → ∃ r ∈ ℓ, r.New mem t := fun t ht => hc.kept t (by rw [Past.kept_after] at ht; exact ht)
     have hruns : ∀ r ∈ ℓ, RunOK P F ((c', o.after P c), ℓ) r := fun r hr => (hc.runs r hr).later hF hl
     obtain ⟨now, b⟩ := c
@@ -117,7 +118,7 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
     | instr g =>
       cases hconf with
       | @instr _ g' _ b' hgo hu hb =>
-        obtain ⟨hcalls, hleft⟩ := calls_instr hL hF hP hc.conf hs hd hn hc' hg hc.calls hc.left
+        obtain ⟨hcalls, hleft⟩ := calls_instr hL hF hP hc.conf hs hd hn hg hc.calls hc.left
         refine ⟨((c', o.after P ⟨.instr g, b⟩), ℓ), n, hnext, ⟨hc.reach.trans P hl, hruns, hc.order, hc', hcalls, hleft, hkept⟩, ?_⟩
         rcases hw with hw | hw
         · exact .inl (outside_step hw hc.calls.code hs fun _ _ _ _ _ _ _ e => by cases e)
@@ -149,7 +150,7 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
         have has := fun t (ht : mem.Has u t) => ht
         have hblocks : blocksAt (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) = stmtsBlocks rest ++ framesBlocks around := by
           simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, hnil, List.nil_append]
-        have hplace : CallOK L mem P near ℓ made u m (f, .inside (.stmts body) (.scope s :: .stmts rest :: around) v) c₀ uκ D := by
+        have hplace : CallOK L mem P ℓ made u m (f, .inside (.stmts body) (.scope s :: .stmts rest :: around) v) c₀ uκ D := by
           refine hk.place ⟨by rw [hblocks]; exact (List.sublist_cons_self _ _).trans hsub, hfl.1.2, framesFlat_cons.2 ⟨rfl, framesFlat_cons.2 ⟨hfl.2, hcode.2.2⟩⟩⟩ ?_
           rw [hblocks]
           simp only [blocksAt, codeBlocks, nowBlocks, stmtsBlocks, stmtBlocks, hnil, List.cons_append, List.nil_append]
@@ -208,13 +209,12 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
             have hleft := hc.left
             simp only at hcalls hleft
             cases hcalls with
-            | @cons _ _ uκ D _ _ κs hk hks =>
-            obtain ⟨u₀, κ₀⟩ := uκ
+            | @cons _ _ κ₀ D _ _ κs hk hks =>
             have has := fun t (ht : mem.Has u t) => ht
-            have hcache : Caches.after κ ⟨(u₀, κ₀) :: κs, left⟩ ⟨.function f (.inside (.stmts []) (frames s rest around) w') w, b'⟩ =
-                ⟨(u₀, κ₀.after (.inside (.stmts []) (frames s rest around) w')) :: κs, left⟩ := by simp only [Caches.after, hturny]
+            have hcache : Named.after κ ⟨κ₀ :: κs, left⟩ ⟨.function f (.inside (.stmts []) (frames s rest around) w') w, b'⟩ =
+                ⟨κ₀.after (.inside (.stmts []) (frames s rest around) w') :: κs, left⟩ := by simp only [Named.after, hturny]
             rw [hcache]
-            refine ⟨((_, _), ℓ ++ [r]), n, hnext, ⟨(reach.trans P hl₁).trans P hl₂, fun r' hr' => ?_, ?_, hc', ?_, ?_, fun t ht => ?_⟩, .inl ?_⟩
+            refine ⟨((_, _), ℓ ++ [r]), n, ⟨hnext.1, hnext.2.1, hafter.symm⟩, ⟨(reach.trans P hl₁).trans P hl₂, fun r' hr' => ?_, ?_, hc', ?_, ?_, fun t ht => ?_⟩, .inl ?_⟩
             · refine RunOK.later hF ?_ hl₂
               rcases List.mem_append.1 hr' with hr' | hr'
               · exact (hruns₀ r' hr').later hF hl₁
@@ -225,15 +225,15 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
             · have hk := hk.later hL (ℓ' := ℓ ++ [r]) (made' := made) hmem (fun _ _ h => h) has hn
               have hturn := hk.code.turn (p' := p') hx fun _ _ _ _ _ e => by cases e
               have hk := hk.place hturn.1 hturn.2.1
-              refine .cons (D := fun i => D i ∨ i = s.id) ⟨hk.code, fun b hb h => ?_, fun t ht => ?_, fun i e he => ?_, hk.began, hk.has⟩ (hks.later hL hmem (fun _ _ h => h) has hn)
+              refine .cons (D := fun i => D i ∨ i = s.id) ⟨hk.code, fun b hb h => ?_, fun t ht => ?_, fun i e he => ?_, hk.has⟩ (hks.later hL hmem (fun _ _ h => h) has hn)
               · rcases h with h | h
                 · exact hk.begun b hb h
                 · exact other_id hP hsub b (by have := hturn.2.1.subset hb; exact this) h
               · obtain ⟨r', hr', h₁, h₂, h₃⟩ := hk.reused t ht; exact ⟨r', hr', h₁, .inl h₂, h₃⟩
-              · have old (he : κ₀ i = some e) : ∃ r' ∈ ℓ ++ [r], EntryOK L n r' e ∧ r'.f = f ∧ r'.scope.id = i ∧ (near r'.call c₀.began ∨ r'.call = c₀.began) ∧
+              · have old (he : κ₀ i = some e) : ∃ r' ∈ ℓ ++ [r], EntryOK L n r' e ∧ r'.f = f ∧ r'.scope.id = i ∧
                     ((∀ t, r'.New mem t → made f t) ∨ (D i ∨ i = s.id) ∧ ∀ t, mem.Has c₀.began t → mem.Has r'.world t) := by
-                  obtain ⟨r', hr', h₁, h₂, h₃, h₄, h₅⟩ := hk.entries i e he
-                  exact ⟨r', hr', h₁, h₂, h₃, h₄, h₅.imp_right fun h => ⟨.inl h.1, h.2⟩⟩
+                  obtain ⟨r', hr', h₁, h₂, h₃, h₄⟩ := hk.entries i e he
+                  exact ⟨r', hr', h₁, h₂, h₃, h₄.imp_right fun h => ⟨.inl h.1, h.2⟩⟩
                 have he : (match dependencies s w' with
                   | some deps => κ₀.set s.id ⟨deps, (outputs s).map w'⟩
                   | none => κ₀) i = some e := he
@@ -245,7 +245,7 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
                   · subst hi
                     rw [show Cache.set κ₀ s.id ⟨deps, (outputs s).map w'⟩ s.id = some ⟨deps, (outputs s).map w'⟩ from ite_eq_left rfl] at he
                     cases he
-                    refine ⟨r, List.mem_append_right _ (List.mem_singleton_self _), ⟨w', hdeps, rfl, fun y hy => ?_⟩, rfl, rfl, .inr rfl, .inr ⟨.inr rfl, hhas⟩⟩
+                    refine ⟨r, List.mem_append_right _ (List.mem_singleton_self _), ⟨w', hdeps, rfl, fun y hy => ?_⟩, rfl, rfl, .inr ⟨.inr rfl, hhas⟩⟩
                     refine (hvars y ?_).mono fun _ _ h => hL.value_later hn h.1
                     simp only [stmtsReads, frames, framesReads, frameReads, List.nil_append, List.mem_append]
                     exact .inl hy
@@ -257,7 +257,7 @@ theorem beside_step {x : Track mem} {m : L.Match} {d d' : Conf (Tree.form M)} {k
             · exact left_outside hflat hopen hbelow (.goes (.done hx))
         · have hnone : leaves p = none := Option.eq_none_iff_forall_ne_some.2 fun ⟨s, v⟩ h => hend ⟨s, v, h⟩
           have hb₁ : ∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v := fun s body rest around v h => hbegin ⟨s, body, rest, around, v, h⟩
-          obtain ⟨hcalls, hleft⟩ := calls_function hL hF hc.conf hs hd hn hc' (κ := κ) hc.calls hc.left (AtRel.leaves hp hnone) hb₁ fun r hr => (hc.runs r hr).has
+          obtain ⟨hcalls, hleft⟩ := calls_function hL hF hc.conf hs hn (κ := κ) hc.calls hc.left (AtRel.leaves hp hnone) hb₁ fun r hr => (hc.runs r hr).has
           refine ⟨((c', o.after P ⟨.function f p u, b⟩), ℓ), n, hnext, ⟨hc.reach.trans P hl, hruns, hc.order, hc', hcalls, hleft, hkept⟩, ?_⟩
           rcases hw with hw | hw
           · exact .inl (outside_step hw hc.calls.code hs fun f' w' s body rest around v e => by cases e; exact hb₁ s body rest around v rfl)

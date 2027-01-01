@@ -10,7 +10,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop}
+variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool}
 
 /-! ## The operands -/
 

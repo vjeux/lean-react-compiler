@@ -12,7 +12,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 
 - **The machine**: lean-web's, which runs the steps of ECMA-262. It is the only definition of what JavaScript does.
 - **Render**: one call of a component or a hook.
-- **Cache**: the array that `c(n)` of `react/compiler-runtime` returns. React keeps one for each instance of a component, and may give a new, empty one at any time.
+- **Cache**: the array that `c(n)` of `react/compiler-runtime` returns. React keeps them for each instance of a component, one for each call of `c` in a render, in their order, and may give new, empty ones at any time.
 - **Block**: a piece of a function whose results are kept in the cache. Its **dependencies** are the values that decide whether it runs again.
 - **Reuse**: an object of an earlier render stands in the place of one that this render would have made.
 - **Rule**: one of the Rules of React (https://react.dev/reference/rules), as a statement about the runs of a program.
@@ -53,15 +53,35 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; both for a machine and a store that `ReactCompiler.Code.Inside` and `ReactCompiler.Code.CellLaws` hold for, TODO that they hold for lean-web's; `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
-| FR2, FR3 | `def ReactCompiler.Safe` and `def ReactCompiler.Exact` for any meaning and any user of the functions, `theorem ReactCompiler.Exact.safe`, `theorem ReactCompiler.Covers.trans`; TODO the two for the machine, `theorem ReactCompiler.Safe.exact`; TODO the three components of the README as examples: `Zero` is refused, `Same` and `Effect` are safe and not exact | proof, unit |
+| FR2, FR3 | `def ReactCompiler.Safe` and `def ReactCompiler.Exact` for any meaning and any user of the functions, `theorem ReactCompiler.Exact.safe`, `theorem ReactCompiler.Covers.trans`; the three components of the README in the small language of `ReactCompiler.Small`: `theorem ReactCompiler.Small.Examples.zero_safe` and, with `===`, `zero_not_safe`, `same_safe`, `same_not_exact`, `effect_safe`, `effect_not_exact`; TODO the two for the machine, `theorem ReactCompiler.Safe.exact` | proof, unit |
 | FR4 | TODO `theorem ReactCompiler.compile_safe`, `def ReactCompiler.Relied` | proof |
-| FR5 | TODO `theorem ReactCompiler.same_dependency` | proof |
+| FR5 | `theorem ReactCompiler.Blocks.check_safe` is about programs that skip a block when the dependencies are the same values; `theorem ReactCompiler.Small.Examples.zero_not_safe`: with `===`, a program that keeps all rules comes out wrong; TODO `theorem ReactCompiler.same_dependency`, that the output compares so | proof |
 | FR6, FR7 | TODO spec 002 | proof |
-| FR8 | `structure ReactCompiler.Rules.Kept` has the rules that the theorem about the blocks needs, each a statement about the runs in which objects may be reused; TODO a program for each rule that breaks it | proof, conformance |
+| FR8 | `inductive ReactCompiler.Rules.Rule` has the rules that the theorem about the blocks needs, each a statement about the runs in which objects may be reused; `theorem ReactCompiler.Small.Examples.all_needed`: for each of them there is a program that keeps all others, whose blocks the check accepts, and that isn't safe; `def ReactCompiler.Blocks.remembering` has what React does with the caches | proof |
 | FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal, and `def ReactCompiler.Code.Op.plan` one for each instruction: those that have no meaning yet stop | proof |
 | FR10 | `lake exe react-compiler-check fixtures <directory>` counts, for modules in which JSX is calls already, how many functions `lower` makes graphs of, the reasons for the others, how many of the graphs become text again, and graphs that can't be right whatever the source is. It doesn't run them. On Dec 31 2026, of the 1,871 inputs of React Compiler at `599f5cd016e136d27f191af4312be13d20284397` (`compiler/packages/babel-plugin-react-compiler/src/__tests__/fixtures/compiler`): 89 have syntax that wasn't translated (Flow's `component`, `hook` and `match`, JSX tags with a namespace), and 4 can't be read (`using`, TypeScript's namespace exports). In the other 1,778, of 1,654 functions in inputs that React Compiler compiles 1,585 become graphs, and of 306 in inputs that it refuses 266. All 1,851 become text again. To get the same inputs: `@babel/core` 8.1.9 with `preset-react` 8.1.5 (`runtime: "automatic"`) and, for `.ts` and `.tsx`, `preset-typescript` 8.1.8; the others are read with Babel's plugins `jsx` and `flow`, and every type annotation, type import and type declaration is dropped; a first line with a comment that has an `@` stays the first line, since it has the options. TODO exact, safe and alone, how many values are remembered, and the comparison with the real compiler | conformance |
 
 ## Decision log
+
+### DEC-5 — React counts
+
+`c(n)` doesn't say who asks. React gives the first call of `c` in a render the first cache of this instance, and the second one the second. So when a block that calls a component is skipped, the next call gets the wrong cache. Tried on Dec 31 2026 with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1:
+
+```jsx
+function First({x}) {
+  return <b>first {x} </b>;
+}
+function Second({y}) {
+  return <i>second {y} </i>;
+}
+function Both({x, y}) {
+  const a = First({x});
+  const b = Second({y});
+  return <p>{a}{b}</p>;
+}
+```
+
+Rendered with `{x: 5, y: 1}` and then `{x: 5, y: 5}`, it shows `first 5 second 5` in the end. Compiled, it shows `first 5 first 5`. So `ReactCompiler.Blocks.remembering` counts as React does, and two rules are about that: a render calls no component and no hook but with an instruction for it, and the same hooks come in the same order each time (`ReactCompiler.Rules.Rule.alone`, `ReactCompiler.Rules.Rule.order`).
 
 ### DEC-4 — JSX is what Babel makes of it
 
