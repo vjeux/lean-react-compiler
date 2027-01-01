@@ -134,7 +134,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (
     .self (around := []) (.body hflat hnil v)
   have hplugged {n : Nat} {v : Vars M} {w : M.World} {v' : Vars M} {w' : M.World} (h : Steps P n (bodyStart r.f r.body v w) (bodyEnd r.f v' w')) :
       Steps P n ⟨.function r.f (.inside (.stmts r.body) [.scope r.scope] v) w, []⟩ ⟨.function r.f (.inside (.stmts []) [.scope r.scope] v') w', []⟩ := by
-    obtain ⟨d', hd', hp⟩ := steps_plugged h .zero (hplug v w)
+    obtain ⟨d', hd', hp⟩ := steps_plugged h (alive_end _ _ _) (hplug v w)
     cases hp with
     | self => exact hd'
     | above h => cases h
@@ -143,7 +143,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (
     (.function (.stmts (hvars.mono fun y hy => by
       simpa only [framesReads, frameReads, List.append_nil, blockReads] using hy)) hfits hr.whole hapart .nil) hV (hplugged hn) fun k c₁ g hk hc hg => by
         obtain ⟨c, h₁, h₂⟩ := steps_split (Nat.le_of_lt hk) hn
-        obtain ⟨c₂, h₃, hp⟩ := steps_plugged h₁ h₂ (hplug _ _)
+        obtain ⟨c₂, h₃, hp⟩ := steps_plugged h₁ (alive_steps h₂ (alive_end _ _ _)) (hplug _ _)
         obtain rfl := steps_one hc h₃
         have hw : c₁.world mem = c.world mem := hp.world
         rw [hw]
@@ -375,7 +375,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
   have henter : step P (begins r.f r.scope r.body rest around v u bP) = .next ⟨.function r.f (.inside (.stmts r.body) (frames r.scope rest around) v) u, bP⟩ := rfl
   have hreal {n : Nat} {v' : Vars M} {u' : M.World} (h : Steps P n (bodyStart r.f r.body v u) (bodyEnd r.f v' u')) :
       ∃ o', Goes mem P x.1 (ends r.f r.scope rest around v' u' bP, o') ∧ o'.calls = c₀ :: cs := by
-    obtain ⟨d', o', hg, hp, extra, he, hn⟩ := goes_plugged h .zero (t := frames r.scope rest around) (below := bP) (f := r.f) (.self (around := []) (.body hfl.1.2 hnil v)) hinner
+    obtain ⟨d', o', hg, hp, extra, he, hn⟩ := goes_plugged h (alive_end _ _ _) (t := frames r.scope rest around) (below := bP) (f := r.f) (.self (around := []) (.body hfl.1.2 hnil v)) hinner
     have : extra = [] := List.length_eq_zero_iff.1 (by simpa [fns, layerFns, bodyEnd] using hn)
     subst this
     refine ⟨o', .next henter ?_, he⟩

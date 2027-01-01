@@ -17,6 +17,11 @@ theorem Fixed.later {x y : State (F := Tree.form M) mem} {t : mem.Ref} (h : Fixe
   | here => exact hl
   | more _ hs ih => exact ih.more hs)
 
+theorem _root_.ReactCompiler.Rules.After.trans {x y z : State (F := Tree.form M) mem} (h : After P x y) (h' : After P y z) : After P x z := by
+  induction h' with
+  | here => exact h
+  | more _ hs ih => exact ih.more hs
+
 /-- What is known at the place of an instruction of a render. -/
 theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {op : M.Op} {args targets : List Place} {k : Kind}
     {around : List (Frame M.Op M.Ask)} {v : Vars M} {vs : List M.Value} {w₀ : M.World} {y : State (F := Tree.form M) mem}
@@ -29,13 +34,13 @@ theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note me
   refine ⟨hfit, fun t ht => reach_allowed top.heap hfit.closed hG (fun u hu => ?_) ht, fun u hu t ht => ?_⟩
   · obtain ⟨x, hx, hv⟩ := read_mem hread u hu
     obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
-    exact (top.seen.2.1 _ u hv).mono fun _ h b hb => List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩
+    exact (top.seen.2.1 _ u hv).1.mono fun _ h b hb => List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩
   · obtain ⟨x, hx, hv⟩ := read_head hread hu
     cases args with
     | nil => cases hx
     | cons a args =>
       cases hx
-      have := (Only.occurs (top.seen.2.1 _ u hv) ht).2
+      have := (Only.occurs (top.seen.2.1 _ u hv).1 ht).2
       exact fun b hb => List.mem_flatMap.2 ⟨a, List.mem_cons_self, this b hb⟩
 
 section
@@ -152,14 +157,15 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
           | (rw [hfit.closes rfl] at hin; cases hin; done)
           | (rw [(hfit.calls rfl b hin).1]; exact List.mem_cons_self)
   -- the code that is left
-  have hseen : PlaceOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem (marked κ here.region (roleAt role f p) vs w₀ w') w') here sites p :=
-    top.seen.mono fun r v hv => hv.mono fun t ht => ⟨E.has t ht.1, fun b hb => ht.2 b (hmarks ht.1 hb)⟩
+  have hseen : PlaceOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem (marked κ here.region (roleAt role f p) vs w₀ w') w') (Begun p) here sites p :=
+    top.seen.mono (fun r v hv => hv.mono fun t ht => ⟨E.has t ht.1, fun b hb => ht.2 b (hmarks ht.1 hb)⟩) fun _ h => h
+  have hH : ∀ σ ∈ here :: sites, Begun p σ.region := fun σ hσ b hb e => (top.fresh b hb).2 σ hσ e.symm
   obtain ⟨here', sites', hseen', hsites, hregions⟩ : GoesOn (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem (marked κ here.region (roleAt role f p) vs w₀ w') w')
-      (here :: sites) (placeRegions here sites p) (after p e) := by
+      (Begun p) (here :: sites) (placeRegions here sites p) (after p e) := by
     obtain ⟨args, k, targets, around, v, hp, hread⟩ := runs_place hruns
     have hv := hvalue
     subst hp
-    exact after_ok (reached_allows hF _ _) hseen (e := e) (by
+    exact after_ok (reached_allows hF _ _) hH hseen (e := e) (by
       cases e with
       | value x => exact hv args k targets around v rfl
       | thrown x => exact hv)
@@ -176,7 +182,8 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
     cases hr : roleAt role f p <;> rfl
   rw [hdone]
   have hmine : ∀ {t}, n.own t → mem.Has w₀ t := fun h => top.mine h
-  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_, ?_⟩, hsites, hregions⟩
+  replace hseen' := hseen'.mono (fun _ _ h => h) (H' := Begun (after p e)) fun b hb b' hb' => hb b' ((top.code.after e).2.1.subset hb')
+  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_, ?_, ?_⟩, hsites, hregions⟩
   · simp only
     by_cases hn : mem.New w₀ w' t
     · rw [marked_new hn] at hb
@@ -242,6 +249,9 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
         | exact h1 ht
         | exact hρ ht
     · exact h₁ t (marked_some hn ht).1
+  · show After P (match roleAt role f p with | .hook | .lends => x' | _ => n.since) x'
+    have hs : After P n.since x' := After.trans top.since hafter
+    cases roleAt role f p <;> first | exact hs | exact .here
 
 end
 

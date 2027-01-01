@@ -73,8 +73,11 @@ def roleAt (role : M.Fn → Action M.Op → Role) (f : M.Fn) : At M → Role
 section
 variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop)
 
+/-- The block with this number isn't to come any more. -/
+def Begun (p : At M) (b : Nat) : Prop := ∀ b' ∈ blocksAt p, b'.1.id ≠ b
+
 abbrev Seen (f : M.Fn) (κ : Marks mem) (w : M.World) (here : Site) (sites : List Site) (p : At M) : Prop :=
-  PlaceOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem κ w) here sites p
+  PlaceOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem κ w) (Begun p) here sites p
 
 /-- A render `n` of `f` is at `p`, and none of its instructions is running. -/
 structure TopAt (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (w : M.World) (x : State (F := Tree.form M) mem) : Prop where
@@ -93,6 +96,8 @@ structure TopAt (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem
   regions : ∀ b ∈ placeRegions here sites p, b ∈ regionIds (P f)
   /-- A block that is still to come has made nothing yet, and no code is in it. -/
   fresh : ∀ b ∈ blocksAt p, (∀ t, κ t ≠ some b.1.id) ∧ ∀ σ ∈ here :: sites, σ.region ≠ b.1.id
+  /-- Since its last hook it is the same render. -/
+  since : After P n.since x
 
 /-- An instruction of a render `n` of `f` is running. It began at `y`, in the world `w₀`, and now the run is at `x`. What is above the function has only what the instruction can get to. -/
 structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (op : M.Op) (vs : List M.Value) (w₀ : M.World)
@@ -118,21 +123,22 @@ end
 
 /-! ## Steps -/
 
-theorem PlaceOK.mono {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R R' : List Nat → M.Value → Prop} (hr : ∀ r v, R r v → R' r v) {here : Site} {sites : List Site}
-    {p : At M} (h : PlaceOK G role blocks all R here sites p) : PlaceOK G role blocks all R' here sites p := by
+theorem PlaceOK.mono {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R R' : List Nat → M.Value → Prop} {H H' : Nat → Prop} (hr : ∀ r v, R r v → R' r v)
+    (hh : ∀ b, H b → H' b) {here : Site} {sites : List Site} {p : At M} (h : PlaceOK G role blocks all R H here sites p) : PlaceOK G role blocks all R' H' here sites p := by
   cases p with
-  | inside => exact ⟨h.1, fun x a hx => hr _ _ (h.2.1 x a hx), fun s a e => (h.2.2 s a e).imp fun r h => ⟨h.1, hr _ _ h.2⟩⟩
+  | inside => exact ⟨h.1, fun x a hx => ⟨hr _ _ (h.2.1 x a hx).1, fun b hb => hh b ((h.2.1 x a hx).2 b hb)⟩, fun s a e => (h.2.2 s a e).imp fun r h => ⟨h.1, hr _ _ h.2⟩⟩
   | _ => trivial
 
 /-- Values that stay as they are. -/
-theorem PlaceOK.map_same {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {k : M.Value → M.Value} (hk : ∀ r v, R r v → k v = v)
-    {here : Site} {sites : List Site} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : PlaceOK G role blocks all R here sites (.inside now around v)) :
+theorem PlaceOK.map_same {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {k : M.Value → M.Value}
+    (hk : ∀ r v, R r v → k v = v) {here : Site} {sites : List Site} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M}
+    (h : PlaceOK G role blocks all R H here sites (.inside now around v)) :
     (At.inside now around v).map k = .inside now around v := by
   have hv : v.map k = v := funext fun x => by
     show (v x).map k = v x
     cases hx : v x with
     | none => rfl
-    | some a => exact congrArg some (hk _ a (h.2.1 x a hx))
+    | some a => exact congrArg some (hk _ a (h.2.1 x a hx).1)
   have hn : now.map k = now := by
     cases now with
     | given short a => cases a with

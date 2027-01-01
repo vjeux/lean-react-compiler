@@ -19,16 +19,16 @@ structure Allows (R : List Nat → M.Value → Prop) : Prop where
   undefined : ∀ r, R r M.undefined
   parts : ∀ {r v u}, R r v → u ∈ M.parts v → R r u
 
-/-- Each variable has a value that the guide allows for it. -/
-def VarsOK (G : Guide) (R : List Nat → M.Value → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.reach x) a
+/-- Each variable has a value that the guide allows for it, and if it belongs to a block, then that has begun (`H`). -/
+def VarsOK (G : Guide) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.reach x) a ∧ ∀ b, G.home x = some b → H b
 
 variable (G role blocks all) in
 /-- The check has seen the code that is left, and the values are what the guide allows. -/
-def PlaceOK (R : List Nat → M.Value → Prop) (here : Site) (sites : List Site) : At M → Prop
-  | .inside now around v => Typed G role blocks all here sites now around ∧ VarsOK G R v ∧ ∀ short a, now = .given short (some a) → ∃ r, Takes G r sites around ∧ R r a
+def PlaceOK (R : List Nat → M.Value → Prop) (H : Nat → Prop) (here : Site) (sites : List Site) : At M → Prop
+  | .inside now around v => Typed G role blocks all here sites now around ∧ VarsOK G R H v ∧ ∀ short a, now = .given short (some a) → ∃ r, Takes G r sites around ∧ R r a
   | _ => True
 
-/-- The regions of the code that is left. -/
+/-- The regions of the code that runs now. -/
 def nowRegions : Tree.Now M → List Nat
   | .stmts ss => stmtsRegions ss
   | _ => []
@@ -38,43 +38,51 @@ def placeRegions (here : Site) (sites : List Site) : At M → List Nat
   | _ => []
 
 /-- Where `p` goes on is code that the check has seen, at sites that were there. -/
-def GoesOn (G : Guide) (role : Action M.Op → Role) (blocks all : List Nat) (R : List Nat → M.Value → Prop) (old : List Site) (regions : List Nat) (p : At M) : Prop :=
-  ∃ here sites, PlaceOK G role blocks all R here sites p ∧ (∀ σ ∈ here :: sites, σ ∈ old) ∧ ∀ b ∈ placeRegions here sites p, b ∈ regions
+def GoesOn (G : Guide) (role : Action M.Op → Role) (blocks all : List Nat) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (old : List Site) (regions : List Nat) (p : At M) : Prop :=
+  ∃ here sites, PlaceOK G role blocks all R H here sites p ∧ (∀ σ ∈ here :: sites, σ ∈ old) ∧ ∀ b ∈ placeRegions here sites p, b ∈ regions
 
 section
-variable {R : List Nat → M.Value → Prop} (hR : Allows R)
+variable {R : List Nat → M.Value → Prop} {H : Nat → Prop} (hR : Allows R)
 include hR
 
-theorem VarsOK.set {v : Vars M} (h : VarsOK G R v) {x : Nat} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b) (hr : ∀ b ∈ r, b ∈ G.reach x) : VarsOK G R (v.set x a) :=
-  fun y b hb => by
-    unfold Vars.set at hb
-    split at hb
-    · next e => subst e; exact hR.more hr (ha b hb)
-    · exact h y b hb
+theorem VarsOK.set {v : Vars M} (h : VarsOK G R H v) {x : Nat} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b) (hr : ∀ b ∈ r, b ∈ G.reach x)
+    (hh : ∀ b, a = some b → ∀ c, G.home x = some c → H c) : VarsOK G R H (v.set x a) := fun y b hb => by
+  unfold Vars.set at hb
+  split at hb
+  · next e => subst e; exact ⟨hR.more hr (ha b hb), hh b hb⟩
+  · exact h y b hb
 
-theorem VarsOK.write {v : Vars M} (h : VarsOK G R v) {here : Site} {x : Option Place} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b)
-    (hx : lvalueOK G here r x = true) : VarsOK G R (Tree.write v x a) := by
+omit hR in
+/-- A variable of a block is written only there. -/
+theorem writes_home {here : Site} {r : List Nat} {x : Nat} (h : writesOK G here r x = true) (hh : H here.region) : ∀ c, G.home x = some c → H c := fun c hc => by
+  simp only [writesOK, hc, Bool.and_eq_true, beq_iff_eq] at h
+  exact h.2.2 ▸ hh
+
+theorem VarsOK.write {v : Vars M} (h : VarsOK G R H v) {here : Site} (hh : H here.region) {x : Option Place} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b)
+    (hx : lvalueOK G here r x = true) : VarsOK G R H (Tree.write v x a) := by
   cases x with
   | none => exact h
   | some x =>
+    have hw := writes_home (H := H) hx hh
     simp only [lvalueOK, writesOK, Bool.and_eq_true, within_iff] at hx
-    exact h.set hR ha hx.1
+    exact h.set hR ha hx.1 fun _ _ => hw
 
-theorem VarsOK.setAll {here : Site} {r : List Nat} : ∀ (xs : List Nat) (as : List M.Value) {v : Vars M}, VarsOK G R v → (∀ a ∈ as, R r a) → (∀ x ∈ xs, writesOK G here r x = true) →
-    VarsOK G R (v.setAll xs as)
+theorem VarsOK.setAll {here : Site} (hh : H here.region) {r : List Nat} : ∀ (xs : List Nat) (as : List M.Value) {v : Vars M}, VarsOK G R H v → (∀ a ∈ as, R r a) →
+    (∀ x ∈ xs, writesOK G here r x = true) → VarsOK G R H (v.setAll xs as)
   | [], _, _, h, _, _ => h
   | x :: xs, as, v, h, ha, hx => by
     unfold Vars.setAll
     have := hx x List.mem_cons_self
+    have hw := writes_home (H := H) this hh
     simp only [writesOK, Bool.and_eq_true, within_iff] at this
-    refine VarsOK.setAll xs as.tail (h.set hR (r := r) (fun b hb => ?_) this.1) (fun a h => ha a (List.mem_of_mem_tail h)) fun x h => hx x (List.mem_cons_of_mem _ h)
+    refine VarsOK.setAll hh xs as.tail (h.set hR (r := r) (fun b hb => ?_) this.1 fun _ _ => hw) (fun a h => ha a (List.mem_of_mem_tail h)) fun x h => hx x (List.mem_cons_of_mem _ h)
     cases as with
     | nil => cases hb
     | cons a as => cases hb; exact ha _ List.mem_cons_self
 
 omit hR in
 theorem choose_ok {ask : M.Ask} {a : Option M.Value} {y n p : At M} {old : List Site} {regions : List Nat} (h : choose ask a y n = .goes p)
-    (hy : GoesOn G role blocks all R old regions y) (hn : GoesOn G role blocks all R old regions n) : GoesOn G role blocks all R old regions p := by
+    (hy : GoesOn G role blocks all R H old regions y) (hn : GoesOn G role blocks all R H old regions n) : GoesOn G role blocks all R H old regions p := by
   rcases choose_goes h with rfl | rfl
   · exact hy
   · exact hn
@@ -82,21 +90,21 @@ theorem choose_ok {ask : M.Ask} {a : Option M.Value} {y n p : At M} {old : List 
 omit hR in
 /-- What is around goes on. -/
 theorem rest_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars M} {old : List Site} {regions : List Nat} (h : AroundOK G role blocks all sites around)
-    (hsite : SiteIn here sites around) (hv : VarsOK G R v) (ho : ∀ σ ∈ here :: sites, σ ∈ old) (hg : ∀ b ∈ here.region :: laterRegions sites around, b ∈ regions) :
-    GoesOn G role blocks all R old regions (.inside (.stmts []) around v) :=
+    (hsite : SiteIn here sites around) (hv : VarsOK G R H v) (ho : ∀ σ ∈ here :: sites, σ ∈ old) (hg : ∀ b ∈ here.region :: laterRegions sites around, b ∈ regions) :
+    GoesOn G role blocks all R H old regions (.inside (.stmts []) around v) :=
   ⟨here, sites, ⟨⟨⟨laterRegions sites around, framesReads around, fun _ h => h, fun _ h => h, rfl⟩, h, hsite⟩, hv, fun _ _ e => by cases e⟩, ho, hg⟩
 
 omit hR in
 theorem value_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.Ask)} {u : Value M.Op M.Ask} {v : Vars M} {old : List Site} {regions : List Nat}
     (hu : valueOK G role here blocks u = true) (ht : Takes G (valueReach G role here u) sites around) (h : AroundOK G role blocks all sites around)
-    (hsite : SiteIn here sites around) (hv : VarsOK G R v) (ho : ∀ σ ∈ here :: sites, σ ∈ old) (hg : ∀ b ∈ here.region :: laterRegions sites around, b ∈ regions) :
-    GoesOn G role blocks all R old regions (.inside (.value u) around v) :=
+    (hsite : SiteIn here sites around) (hv : VarsOK G R H v) (ho : ∀ σ ∈ here :: sites, σ ∈ old) (hg : ∀ b ∈ here.region :: laterRegions sites around, b ∈ regions) :
+    GoesOn G role blocks all R H old regions (.inside (.value u) around v) :=
   ⟨here, sites, ⟨⟨⟨hu, ht⟩, h, hsite⟩, hv, fun _ _ e => by cases e⟩, ho, hg⟩
 
 omit hR in
 theorem again_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.Ask)} {l : Loop M.Op M.Ask} {v : Vars M} {old : List Site} {regions : List Nat}
-    (h : AroundOK G role blocks all (here :: sites) (.body l :: around)) (hv : VarsOK G R v) (ho : ∀ σ ∈ here :: sites, σ ∈ old)
-    (hg : ∀ b ∈ laterRegions (here :: sites) (Frame.body l :: around), b ∈ regions) : GoesOn G role blocks all R old regions (l.again around v) := by
+    (h : AroundOK G role blocks all (here :: sites) (.body l :: around)) (hv : VarsOK G R H v) (ho : ∀ σ ∈ here :: sites, σ ∈ old)
+    (hg : ∀ b ∈ laterRegions (here :: sites) (Frame.body l :: around), b ∈ regions) : GoesOn G role blocks all R H old regions (l.again around v) := by
   obtain ⟨⟨later, reads, hl, hr, hf⟩, ha, hsite⟩ := h
   have hg' : ∀ b ∈ here.region :: laterRegions (here :: sites) (Frame.body l :: around), b ∈ regions := fun b hb => by
     rcases List.mem_cons.1 hb with rfl | hb
@@ -112,8 +120,8 @@ theorem again_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.
   · next hu => exact value_ok (sites := here :: sites) hf.1 trivial ⟨⟨later, reads, hl, hr, hf⟩, ha, hsite⟩ (hsite.push nofun) hv ho' hg'
 
 omit hR in
-theorem done_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : AroundOK G role blocks all sites around) (hv : VarsOK G R v) {p : At M}
-    (hp : done v around = .goes p) : GoesOn G role blocks all R sites (laterRegions sites around) p := by
+theorem done_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : AroundOK G role blocks all sites around) (hv : VarsOK G R H v) {p : At M}
+    (hp : done v around = .goes p) : GoesOn G role blocks all R H sites (laterRegions sites around) p := by
   cases sites with
   | nil => cases around with
     | nil => cases hp
@@ -121,7 +129,7 @@ theorem done_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars
   | cons here sites => cases around with
     | nil => exact h.elim
     | cons f around =>
-      have rest : GoesOn G role blocks all R (here :: sites) (laterRegions (here :: sites) (f :: around)) (.inside (.stmts []) around v) :=
+      have rest : GoesOn G role blocks all R H (here :: sites) (laterRegions (here :: sites) (f :: around)) (.inside (.stmts []) around v) :=
         rest_ok h.2.1 h.2.2 hv (fun _ h => h) fun b hb => by
           simp only [laterRegions, List.mem_cons, List.cons_append, List.mem_append] at hb ⊢
           exact hb.imp_right .inr
@@ -147,9 +155,10 @@ theorem done_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars
             subst hb; exact List.mem_cons_self
       | _ => cases hp
 
-theorem give_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars M} {short : Bool} {a : Option M.Value} (h : AroundOK G role blocks all sites around) (hv : VarsOK G R v)
+theorem give_ok {sites : List Site} (hH : ∀ σ ∈ sites, H σ.region) {around : List (Frame M.Op M.Ask)} {v : Vars M} {short : Bool} {a : Option M.Value}
+    (h : AroundOK G role blocks all sites around) (hv : VarsOK G R H v)
     (hs : short = true → a = some M.undefined) (ha : ∀ b, a = some b → ∃ r, Takes G r sites around ∧ R r b) {p : At M} (hp : give short a v around = .goes p) :
-    GoesOn G role blocks all R sites (laterRegions sites around) p := by
+    GoesOn G role blocks all R H sites (laterRegions sites around) p := by
   cases sites with
   | nil => cases around with
     | nil => cases hp
@@ -169,13 +178,13 @@ theorem give_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars
         rcases List.mem_cons.1 hσ with rfl | hσ
         · exact List.mem_cons_self
         · exact hσ
-      have write {x : Option Place} (ht : ∀ r, Takes G r (here :: sites) (f :: around) → lvalueOK G here r x = true) : VarsOK G R (Tree.write v x a) := by
+      have write {x : Option Place} (ht : ∀ r, Takes G r (here :: sites) (f :: around) → lvalueOK G here r x = true) : VarsOK G R H (Tree.write v x a) := by
         cases a with
         | none =>
           cases x with
           | none => exact hv
-          | some x => exact hv.set hR (r := []) (fun b hb => by cases hb) fun b hb => by cases hb
-        | some a => obtain ⟨r, hr, hra⟩ := ha a rfl; exact hv.write hR (fun b hb => by cases hb; exact hra) (ht r hr)
+          | some x => exact hv.set hR (r := []) (fun b hb => by cases hb) (fun b hb => by cases hb) fun b hb => by cases hb
+        | some a => obtain ⟨r, hr, hra⟩ := ha a rfl; exact hv.write hR (hH here List.mem_cons_self) (fun b hb => by cases hb; exact hra) (ht r hr)
       cases f with
       | assign x rest =>
         cases hp
@@ -189,7 +198,7 @@ theorem give_ok {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars
       | conditional ask yes no =>
         exact choose_ok hp (value_ok hf.1.1 hf.1.2 hrest hsite hv (fun _ h => h) hg) (value_ok hf.2.1 hf.2.2 hrest hsite hv (fun _ h => h) hg)
       | optional ask x rest =>
-        have empty {v : Vars M} (hv : VarsOK G R v) : GoesOn G role blocks all R (here :: sites) (laterRegions (here :: sites) (Frame.optional ask x rest :: around))
+        have empty {v : Vars M} (hv : VarsOK G R H v) : GoesOn G role blocks all R H (here :: sites) (laterRegions (here :: sites) (Frame.optional ask x rest :: around))
             (.inside (.given true M.undefined) around v) :=
           ⟨here, sites, ⟨⟨fun _ => rfl, hrest, hsite⟩, hv, fun _ _ e => by cases e; exact ⟨[], hf.2.less fun b hb => (by cases hb), hR.undefined _⟩⟩, fun _ h => h, hg⟩
         simp only [give] at hp
@@ -238,8 +247,8 @@ theorem AroundOK.head {sites : List Site} {f : Frame M.Op M.Ask} {around : List 
   | cons here rest => exact ⟨here, rest, rfl⟩
 
 omit hR in
-theorem breaks_ok {label : Option Nat} {sites : List Site} {around around' : List (Frame M.Op M.Ask)} {v : Vars M} (h : AroundOK G role blocks all sites around) (hv : VarsOK G R v)
-    (hb : breaks label around = some around') : GoesOn G role blocks all R sites (laterRegions sites around) (.inside (.stmts []) around' v) := by
+theorem breaks_ok {label : Option Nat} {sites : List Site} {around around' : List (Frame M.Op M.Ask)} {v : Vars M} (h : AroundOK G role blocks all sites around) (hv : VarsOK G R H v)
+    (hb : breaks label around = some around') : GoesOn G role blocks all R H sites (laterRegions sites around) (.inside (.stmts []) around' v) := by
   obtain ⟨f, hs⟩ := breaks_part hb
   obtain ⟨sites', h₁, h₂, h₃⟩ := around_part hs h
   obtain ⟨here, rest, rfl⟩ := h₂.head
@@ -249,20 +258,20 @@ theorem breaks_ok {label : Option Nat} {sites : List Site} {around around' : Lis
 
 omit hR in
 theorem continues_ok {label : Option Nat} {sites : List Site} {around around' : List (Frame M.Op M.Ask)} {l : Loop M.Op M.Ask} {v : Vars M}
-    (h : AroundOK G role blocks all sites around) (hv : VarsOK G R v) (hb : continues label around = some (l, around')) :
-    GoesOn G role blocks all R sites (laterRegions sites around) (l.again around' v) := by
+    (h : AroundOK G role blocks all sites around) (hv : VarsOK G R H v) (hb : continues label around = some (l, around')) :
+    GoesOn G role blocks all R H sites (laterRegions sites around) (l.again around' v) := by
   obtain ⟨sites', h₁, h₂, h₃⟩ := around_part (continues_part hb) h
   obtain ⟨here, rest, rfl⟩ := h₂.head
   exact again_ok h₂ hv (fun σ hσ => h₁.subset hσ) h₃
 
 /-- What was thrown can have objects of all regions. -/
-theorem catches_ok {sites : List Site} {around around' : List (Frame M.Op M.Ask)} {x : Option Place} {handler : List (Stmt M.Op M.Ask)} {v : Vars M} {a : Option M.Value}
-    (h : AroundOK G role blocks all sites around) (hv : VarsOK G R v) (ha : ∀ b, a = some b → R all b) (hb : catches around = some (x, handler, around')) :
-    GoesOn G role blocks all R sites (laterRegions sites around) (.inside (.stmts handler) around' (Tree.write v x a)) := by
+theorem catches_ok {sites : List Site} (hH : ∀ σ ∈ sites, H σ.region) {around around' : List (Frame M.Op M.Ask)} {x : Option Place} {handler : List (Stmt M.Op M.Ask)} {v : Vars M} {a : Option M.Value}
+    (h : AroundOK G role blocks all sites around) (hv : VarsOK G R H v) (ha : ∀ b, a = some b → R all b) (hb : catches around = some (x, handler, around')) :
+    GoesOn G role blocks all R H sites (laterRegions sites around) (.inside (.stmts handler) around' (Tree.write v x a)) := by
   obtain ⟨sites', h₁, h₂, h₃⟩ := around_part (catches_part hb) h
   obtain ⟨here, rest, rfl⟩ := h₂.head
   obtain ⟨⟨later, reads, hl, hr, hf⟩, h₂, hsite⟩ := h₂
-  exact ⟨here, rest, ⟨⟨⟨later, reads, hl, hr, hf.1⟩, h₂, hsite⟩, hv.write hR ha hf.2, fun _ _ e => by cases e⟩, fun σ hσ => h₁.subset hσ, h₃⟩
+  exact ⟨here, rest, ⟨⟨⟨later, reads, hl, hr, hf.1⟩, h₂, hsite⟩, hv.write hR (hH here (h₁.subset List.mem_cons_self)) ha hf.2, fun _ _ e => by cases e⟩, fun σ hσ => h₁.subset hσ, h₃⟩
 
 omit hR in
 theorem labeled_ok (label : Option Label) (here : Site) {sites : List Site} {around : List (Frame M.Op M.Ask)} (h : AroundOK G role blocks all sites around) (hsite : SiteIn here sites around) :
@@ -278,8 +287,8 @@ omit hR in
 /-- Some statements that come with what is around them. -/
 theorem stmts_ok {here : Site} {sites' : List Site} {around' : List (Frame M.Op M.Ask)} {ss : List (Stmt M.Op M.Ask)} {v : Vars M} {later reads regions : List Nat} {old : List Site}
     (h : stmtsOK G role blocks all here later reads ss = true) (ha : AroundOK G role blocks all sites' around') (hsite : SiteIn here sites' around') (hl : ∀ b ∈ laterRegions sites' around', b ∈ later)
-    (hr : ∀ x ∈ framesReads around', x ∈ reads) (hv : VarsOK G R v) (ho : ∀ σ ∈ here :: sites', σ ∈ old)
-    (hg : ∀ b ∈ here.region :: stmtsRegions ss ++ laterRegions sites' around', b ∈ regions) : GoesOn G role blocks all R old regions (.inside (.stmts ss) around' v) :=
+    (hr : ∀ x ∈ framesReads around', x ∈ reads) (hv : VarsOK G R H v) (ho : ∀ σ ∈ here :: sites', σ ∈ old)
+    (hg : ∀ b ∈ here.region :: stmtsRegions ss ++ laterRegions sites' around', b ∈ regions) : GoesOn G role blocks all R H old regions (.inside (.stmts ss) around' v) :=
   ⟨here, sites', ⟨⟨⟨later, reads, hl, hr, h⟩, ha, hsite⟩, hv, fun _ _ e => by cases e⟩, ho, hg⟩
 
 omit hR in
@@ -320,22 +329,22 @@ theorem arms_ok {here : Site} {later reads : List Nat} (cases : List (Case M.Op 
       · exact all' (some x) b cases h
       · exact more (h₃ a ha)
 
-theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} {around : List (Frame M.Op M.Ask)} {v : Vars M} {later reads : List Nat} {t : Terminal M.Op M.Ask}
-    (h : AroundOK G role blocks all sites around) (hsite : SiteIn here sites around) (hv : VarsOK G R v) (ht : terminalOK G role blocks all here later reads t = true)
+theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} (hH : ∀ σ ∈ sites, H σ.region) {around : List (Frame M.Op M.Ask)} {v : Vars M} {later reads : List Nat} {t : Terminal M.Op M.Ask}
+    (h : AroundOK G role blocks all sites around) (hsite : SiteIn here sites around) (hv : VarsOK G R H v) (ht : terminalOK G role blocks all here later reads t = true)
     (hflat : terminalFlat t = true)
     (hh : here.region ∈ later) (hl : ∀ b ∈ laterRegions sites around, b ∈ later) (hr : ∀ x ∈ framesReads around, x ∈ reads) {p : At M} (hp : t.turn label around v = .goes p) :
-    GoesOn G role blocks all R (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) p := by
-  have frames {p : At M} (h : GoesOn G role blocks all R sites (laterRegions sites around) p) :
-      GoesOn G role blocks all R (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) p := by
+    GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) p := by
+  have frames {p : At M} (h : GoesOn G role blocks all R H sites (laterRegions sites around) p) :
+      GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) p := by
     obtain ⟨h', s', h₁, h₂, h₃⟩ := h
     exact ⟨h', s', h₁, fun σ hσ => List.mem_cons_of_mem _ (h₂ σ hσ), fun b hb => by simp only [List.cons_append, List.mem_cons, List.mem_append]; exact .inr (.inr (h₃ b hb))⟩
-  have rest : GoesOn G role blocks all R (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.stmts []) around v) :=
+  have rest : GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.stmts []) around v) :=
     rest_ok h hsite hv (fun _ h => h) fun b hb => by
       simp only [List.cons_append, List.mem_cons, List.mem_append] at hb ⊢; exact hb.imp_right .inr
   -- a loop begins
   have loop {u : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu : valueOK G role here blocks u = true) (ht : Takes G (valueReach G role here u) (here :: sites) (f :: around))
       (hf : FrameOK G role blocks all here (laterRegions sites around) (framesReads around) sites around f) (hg : ∀ b ∈ frameRegions f, b ∈ terminalRegions t) (hns : ∀ s, f ≠ .scope s) :
-      GoesOn G role blocks all R (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.value u) (f :: around) v) := by
+      GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.value u) (f :: around) v) := by
     refine value_ok (sites := here :: sites) hu ht ⟨⟨_, _, fun _ h => h, fun _ h => h, hf⟩, h, hsite⟩ (hsite.push hns) hv (fun σ hσ => ?_) fun b hb => ?_
     · rcases List.mem_cons.1 hσ with rfl | hσ
       · exact List.mem_cons_self
@@ -352,7 +361,7 @@ theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} {ar
     exact ⟨by rw [stmtsOK_any l [] r [] ss hb]; exact hs, hb⟩
   obtain ⟨sites', ⟨hl₁, hls⟩, hl₂, hl₃, hl₄⟩ := labeled_ok (G := G) (role := role) (blocks := blocks) (all := all) label here h hsite
   have body {ss : List (Stmt M.Op M.Ask)} (hs : stmtsOK G role blocks all here later reads ss = true) (hg : ∀ b ∈ stmtsRegions ss, b ∈ terminalRegions t) :
-      GoesOn G role blocks all R (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.stmts ss) (labeled label around) v) := by
+      GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.stmts ss) (labeled label around) v) := by
     refine stmts_ok hs hl₁ hls (fun b hb => ?_) (fun x hx => hr x (hl₄ ▸ hx)) hv (fun σ hσ => ?_) fun b hb => ?_
     · rcases List.mem_cons.1 (hl₃ b hb) with rfl | hb
       · exact hh
@@ -368,7 +377,7 @@ theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} {ar
   cases t with
   | «break» l how =>
     have left {label : Option Nat} (hp : (match breaks label around with | some around => .goes (.inside (.stmts []) around v) | none => .stops : Turn M (At M)) = .goes p) :
-        GoesOn G role blocks all R sites (laterRegions sites around) p := by
+        GoesOn G role blocks all R H sites (laterRegions sites around) p := by
       cases hb : breaks label around with
       | some a => rw [hb] at hp; cases hp; exact breaks_ok h hv hb
       | none => rw [hb] at hp; cases hp
@@ -377,7 +386,7 @@ theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} {ar
     | labeled | unlabeled => exact frames (left hp)
   | «continue» l how =>
     have left {label : Option Nat} (hp : (match continues label around with | some (loop, around) => .goes (loop.again around v) | none => .stops : Turn M (At M)) = .goes p) :
-        GoesOn G role blocks all R sites (laterRegions sites around) p := by
+        GoesOn G role blocks all R H sites (laterRegions sites around) p := by
       cases hb : continues label around with
       | some a => rw [hb] at hp; cases hp; exact continues_ok h hv hb
       | none => rw [hb] at hp; cases hp
@@ -392,7 +401,7 @@ theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} {ar
     cases hc : catches around with
     | some a =>
       rw [hc] at hp; cases hp
-      exact frames (catches_ok hR h hv (fun b hb => hR.more (within_iff.1 ht) (hv _ b hb)) hc)
+      exact frames (catches_ok hR hH h hv (fun b hb => hR.more (within_iff.1 ht) (hv _ b hb).1) hc)
     | none => rw [hc] at hp; simp only at hp; split at hp <;> cases hp
   | switch ask x cases =>
     simp only [Terminal.turn] at hp
@@ -517,12 +526,12 @@ theorem rest_seen {here : Site} {sites : List Site} {around : List (Frame M.Op M
   ⟨⟨⟨later, reads, hl, hr, hs⟩, h, hsite⟩, mem_more' hl, mem_more hr⟩
 
 /-- After a turn of the function the check has seen what is left, unless a block begins. -/
-theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : PlaceOK G role blocks all R here sites (.inside now around v))
+theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites, H σ.region) {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : PlaceOK G role blocks all R H here sites (.inside now around v))
     (hflat : nowFlat now = true) {p : At M} (hp : turn (.inside now around v) = .goes p) (hb : ∀ s body rest, now ≠ .stmts (.scope s body :: rest)) :
-    GoesOn G role blocks all R (newSites here now ++ here :: sites) (placeRegions here sites (.inside now around v)) p := by
+    GoesOn G role blocks all R H (newSites here now ++ here :: sites) (placeRegions here sites (.inside now around v)) p := by
   obtain ⟨⟨hn, ha, hsite⟩, hv, hgiven⟩ := h
-  have more {p : At M} (h : GoesOn G role blocks all R sites (laterRegions sites around) p) :
-      GoesOn G role blocks all R (newSites here now ++ here :: sites) (placeRegions here sites (.inside now around v)) p := by
+  have more {p : At M} (h : GoesOn G role blocks all R H sites (laterRegions sites around) p) :
+      GoesOn G role blocks all R H (newSites here now ++ here :: sites) (placeRegions here sites (.inside now around v)) p := by
     obtain ⟨h', s', h₁, h₂, h₃⟩ := h
     refine ⟨h', s', h₁, fun σ hσ => List.mem_append_right _ (List.mem_cons_of_mem _ (h₂ σ hσ)), fun b hb => ?_⟩
     simp only [placeRegions, List.cons_append, List.mem_cons, List.mem_append]; exact .inr (.inr (h₃ b hb))
@@ -532,7 +541,7 @@ theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : L
     · exact hσ
   cases now with
   | given short a =>
-    refine more (give_ok hR ha hv hn (fun b e => ?_) hp)
+    refine more (give_ok hR (fun σ h => hH σ (List.mem_cons_of_mem _ h)) ha hv hn (fun b e => ?_) hp)
     cases e; exact hgiven short b rfl
   | stmts ss =>
     obtain ⟨later, reads, hl, hr, hs⟩ := hn
@@ -585,7 +594,7 @@ theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : L
             · exact .inr (.inr (.inl (.inr hb)))
             · exact .inr (.inr (.inr hb))
       | terminal t label id loc =>
-        obtain ⟨h', s', h₁, h₂, h₃⟩ := terminal_ok hR label hr₁ (hsite.push nofun) hv hs.1 hflat.1 (by simp) hr₂ hr₃ hp
+        obtain ⟨h', s', h₁, h₂, h₃⟩ := terminal_ok hR label hH hr₁ (hsite.push nofun) hv hs.1 hflat.1 (by simp) hr₂ hr₃ hp
         refine ⟨h', s', h₁, fun σ hσ => twice σ (h₂ σ hσ), fun b hb => ?_⟩
         have := h₃ b hb
         simp only [placeRegions, nowRegions, laterRegions, frameRegions, stmtsRegions, stmtRegions, List.cons_append, List.mem_cons, List.mem_append] at this ⊢
@@ -599,7 +608,7 @@ theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : L
     obtain ⟨hu, ht⟩ := hn
     have same {u' : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu' : valueOK G role here blocks u' = true) (ht' : Takes G (valueReach G role here u') (here :: sites) (f :: around))
         (hf : FrameOK G role blocks all here (laterRegions sites around) (framesReads around) sites around f) (hg : frameRegions f = []) (hns : ∀ s, f ≠ .scope s) :
-        GoesOn G role blocks all R (here :: sites) (placeRegions here sites (.inside (.value u) around v)) (.inside (.value u') (f :: around) v) := by
+        GoesOn G role blocks all R H (here :: sites) (placeRegions here sites (.inside (.value u) around v)) (.inside (.value u') (f :: around) v) := by
       refine value_ok (sites := here :: sites) hu' ht' ⟨⟨_, _, fun _ h => h, fun _ h => h, hf⟩, ha, hsite⟩ (hsite.push hns) hv twice fun b hb => ?_
       simp only [placeRegions, nowRegions, laterRegions, hg, List.nil_append, List.cons_append, List.mem_cons] at hb ⊢
       rcases hb with hb | hb | hb
@@ -612,16 +621,18 @@ theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : L
       split at hp
       · next x v' hact =>
         cases hp
-        have hx : (∀ b, x = some b → R (actionReach G role here a) b) ∧ VarsOK G R v' := by
+        have hx : (∀ b, x = some b → R (actionReach G role here a) b) ∧ VarsOK G R H v' := by
           cases a with
-          | load y => cases hact; exact ⟨fun b hb => hv _ b hb, hv⟩
+          | load y => cases hact; exact ⟨fun b hb => (hv _ b hb).1, hv⟩
           | store k y z =>
             cases hact
-            refine ⟨fun b hb => hv _ b hb, hv.set hR (r := G.reach z.decl) (fun b hb => hv _ b hb) ?_⟩
+            have hw := writes_home (H := H) (show writesOK G here (actionReach G role here (.store k y z)) y.decl = true from hu) (hH here List.mem_cons_self)
+            refine ⟨fun b hb => (hv _ b hb).1, hv.set hR (r := G.reach z.decl) (fun b hb => (hv _ b hb).1) ?_ fun _ _ => hw⟩
             simp only [valueOK, actionOK, writesOK, Bool.and_eq_true, within_iff] at hu; exact hu.1
           | declare k y =>
             cases hact
-            exact ⟨fun b hb => by cases hb; exact hR.undefined _, hv.set hR (r := []) (fun b hb => by cases hb; exact hR.undefined _) fun b hb => by cases hb⟩
+            have hw := writes_home (H := H) (show writesOK G here (actionReach G role here (.declare k y)) y.decl = true from hu) (hH here List.mem_cons_self)
+            exact ⟨fun b hb => by cases hb; exact hR.undefined _, hv.set hR (r := []) (fun b hb => by cases hb; exact hR.undefined _) (fun b hb => by cases hb) fun _ _ => hw⟩
           | op => simp only [Action.act] at hact; split at hact <;> cases hact
         exact ⟨here, sites, ⟨⟨fun e => (by cases e), ha, hsite⟩, hx.2, fun _ b e => by cases e; exact ⟨_, ht, hx.1 b rfl⟩⟩, fun _ h => h, fun _ h => h⟩
       · cases hp
@@ -653,7 +664,7 @@ theorem turn_ok {here : Site} {sites : List Site} {now : Tree.Now M} {around : L
 omit hR in
 /-- At the beginning of a block the check has seen all that the block needs. `later` are the regions that are not over then. -/
 theorem begin_ok {here : Site} {sites : List Site} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {v : Vars M}
-    (h : PlaceOK G role blocks all R here sites (.inside (.stmts (.scope s body :: rest)) around v)) : here.block = false ∧ ∃ later reads,
+    (h : PlaceOK G role blocks all R H here sites (.inside (.stmts (.scope s body :: rest)) around v)) : here.block = false ∧ ∃ later reads,
       (∀ b ∈ here.region :: stmtsRegions rest ++ laterRegions sites around, b ∈ later) ∧ (s.id ∉ later ∧ ∀ b ∈ stmtsRegions body, b = s.id) ∧
       (∀ x ∈ stmtsReads rest ++ framesReads around, x ∈ reads) ∧ scopeOK G blocks all reads s body = true ∧
       stmtsOK G role blocks all { region := s.id, block := true, open_ := later } [] [] body = true ∧ AroundOK G role blocks all (here :: here :: sites) (.scope s :: .stmts rest :: around) := by
@@ -662,15 +673,15 @@ theorem begin_ok {here : Site} {sites : List Site} {s : Scope M.Ask} {body rest 
   exact ⟨hs.1.1.1.1, _, _, mem_more' hl, hs.1.1.1.2, mem_more hr, hs.1.1.2, hs.1.2, ⟨_, _, fun _ h => h, fun _ h => h, hs.1.1.1.1⟩, (rest_seen ha hsite hl hr hs.2).1, hsite.push nofun⟩
 
 /-- The same when its instruction has ended, with a value that the guide allows for it. -/
-theorem after_ok {here : Site} {sites : List Site} {op : M.Op} {args targets : List Place} {k : Kind} {around : List (Frame M.Op M.Ask)} {v : Vars M}
-    (h : PlaceOK G role blocks all R here sites (.inside (.value (.action (.op op args k targets))) around v)) {e : End M.Value}
+theorem after_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites, H σ.region) {op : M.Op} {args targets : List Place} {k : Kind} {around : List (Frame M.Op M.Ask)} {v : Vars M}
+    (h : PlaceOK G role blocks all R H here sites (.inside (.value (.action (.op op args k targets))) around v)) {e : End M.Value}
     (he : match e with | .value x => R (actionReach G role here (.op op args k targets)) x | .thrown x => R all x) :
-    GoesOn G role blocks all R (here :: sites) (placeRegions here sites (.inside (.value (.action (.op op args k targets))) around v))
+    GoesOn G role blocks all R H (here :: sites) (placeRegions here sites (.inside (.value (.action (.op op args k targets))) around v))
       (after (.inside (.value (.action (.op op args k targets))) around v) e) := by
   obtain ⟨⟨⟨hu, ht⟩, ha, hsite⟩, hv, _⟩ := h
   cases e with
   | value x =>
-    have hfin : R (actionReach G role here (.op op args k targets)) (v.finish x (targets.map Place.decl)).1 ∧ VarsOK G R (v.finish x (targets.map Place.decl)).2 := by
+    have hfin : R (actionReach G role here (.op op args k targets)) (v.finish x (targets.map Place.decl)).1 ∧ VarsOK G R H (v.finish x (targets.map Place.decl)).2 := by
       cases targets with
       | nil => exact ⟨he, hv⟩
       | cons y ys =>
@@ -679,17 +690,17 @@ theorem after_ok {here : Site} {sites : List Site} {op : M.Op} {args targets : L
           obtain ⟨t, ht, rfl⟩ := List.mem_map.1 hz
           exact hu.1.1.1 t ht
         have hparts : ∀ u ∈ M.parts x, R (actionReach G role here (.op op args k (y :: ys))) u := fun u hu => hR.parts he hu
-        refine ⟨?_, hv.setAll hR _ _ (fun u hu => hparts u (List.mem_of_mem_tail hu)) hw⟩
+        refine ⟨?_, hv.setAll hR (hH here List.mem_cons_self) _ _ (fun u hu => hparts u (List.mem_of_mem_tail hu)) hw⟩
         show R _ ((M.parts x).headD x)
         cases hpx : M.parts x with
         | nil => exact he
         | cons u us => exact hparts u (by rw [hpx]; exact List.mem_cons_self)
     exact ⟨here, sites, ⟨⟨fun e => (by cases e), ha, hsite⟩, hfin.2, fun _ b e => by cases e; exact ⟨_, ht, hfin.1⟩⟩, fun _ h => h, fun _ h => h⟩
   | thrown x =>
-    show GoesOn _ _ _ _ _ _ _ (match catches around with | some (x', handler, around) => .inside (.stmts handler) around (write v x' x) | none => .ends (.thrown x))
+    show GoesOn _ _ _ _ _ _ _ _ (match catches around with | some (x', handler, around) => .inside (.stmts handler) around (write v x' x) | none => .ends (.thrown x))
     cases hc : catches around with
     | some q =>
-      obtain ⟨h', s', h₁, h₂, h₃⟩ := catches_ok hR ha hv (a := some x) (fun b hb => by cases hb; exact he) hc
+      obtain ⟨h', s', h₁, h₂, h₃⟩ := catches_ok hR (fun σ h => hH σ (List.mem_cons_of_mem _ h)) ha hv (a := some x) (fun b hb => by cases hb; exact he) hc
       exact ⟨h', s', h₁, fun σ hσ => List.mem_cons_of_mem _ (h₂ σ hσ), fun b hb => List.mem_cons_of_mem _ (h₃ b hb)⟩
     | none => exact ⟨here, sites, trivial, fun _ h => h, fun b hb => by cases hb⟩
 

@@ -35,36 +35,23 @@ theorem steps_split {n k : Nat} (hk : k ≤ n) {c d : Conf (Tree.form M)} (h : S
 section
 variable {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {f : M.Fn}
 
-/-- A block that runs to its end does so with anything around it. -/
-theorem steps_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) {m : Nat} {v : Vars M} {w : M.World} (he : Steps P m e (bodyEnd f v w)) (hp : Plugged t below f c d) :
+/-- A block runs the same way with anything around it, as long as it isn't left. -/
+theorem steps_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) (hp : Plugged t below f c d) :
     ∃ d', Steps P n d d' ∧ Plugged t below f e d' := by
   induction h generalizing d with
   | zero => exact ⟨d, .zero, hp⟩
   | @succ n c c' e hs hr ih =>
-    have : ∃ k, Steps P k c' (bodyEnd f v w) := by
-      clear ih hp hs
-      induction hr with
-      | zero => exact ⟨m, he⟩
-      | succ h _ ih => obtain ⟨k, hk⟩ := ih he; exact ⟨k + 1, .succ h hk⟩
-    obtain ⟨k, hk⟩ := this
-    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs hk
+    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs (alive_steps hr he)
     obtain ⟨d', h₂, hp'⟩ := ih he hp₁
     exact ⟨d', .succ h₁ h₂, hp'⟩
 
 /-- The same as a run of the source, with what it remembers: the calls that are running are the same at the end. -/
-theorem goes_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) {m : Nat} {v : Vars M} {w : M.World} (he : Steps P m e (bodyEnd f v w)) (hp : Plugged t below f c d)
-    {o o₀ : Past mem} (hi : ∃ extra, o.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns c).length) :
+theorem goes_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) (hp : Plugged t below f c d) {o o₀ : Past mem} (hi : ∃ extra, o.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns c).length) :
     ∃ d' o', Goes mem P (d, o) (d', o') ∧ Plugged t below f e d' ∧ (∃ extra, o'.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns e).length) := by
   induction h generalizing d o with
   | zero => exact ⟨d, o, .here, hp, hi⟩
   | @succ n c c' e hs hr ih =>
-    have : ∃ k, Steps P k c' (bodyEnd f v w) := by
-      clear ih hp hs hi
-      induction hr with
-      | zero => exact ⟨m, he⟩
-      | succ h _ ih => obtain ⟨k, hk⟩ := ih he; exact ⟨k + 1, .succ h hk⟩
-    obtain ⟨k, hk⟩ := this
-    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs hk
+    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs (alive_steps hr he)
     obtain ⟨d', o', h₂, hp', hi'⟩ := ih he hp₁ (inner_step hp hs h₁ hi)
     exact ⟨d', o', .next h₁ h₂, hp', hi'⟩
 

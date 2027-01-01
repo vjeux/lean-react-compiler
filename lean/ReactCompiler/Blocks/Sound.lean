@@ -80,7 +80,7 @@ variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render
 
 /-- Nobody changes this object from here on: that is known, or it was made by a region of a render that is still running, and the region is over. -/
 def Settled (x : State (F := Tree.form M) mem) (ns : List (Note mem (Tree.form M))) (t : mem.Ref) : Prop :=
-  Fixed P x t ∨ ∃ κ here sites n f p k i, render f ∧ Stands P G role render F κ here sites n f p k x ns ∧ κ t = some i ∧ Over' here sites p i ∧ i ∉ (G f).lent
+  Fixed P x t ∨ ∃ κ here sites n f p k i, render f ∧ Stands P G role render F κ here sites n f p k x ns ∧ κ t = some i ∧ RegionOver here sites p i ∧ i ∉ (G f).lent
 
 /-- What holds in every state of a run. -/
 structure Right (z : Track mem) (ns : List (Note mem (Tree.form M))) : Prop where
@@ -133,26 +133,31 @@ theorem whole_writes (hF : F.Lawful) {c c' : Conf (Tree.form M)} (h : WholeConf 
 
 /-- A render begins. -/
 theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M.Value} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem} (hf : render f)
-    (hw : mem.Whole w) (hvs : ∀ v ∈ vs, Only mem.onValue (mem.Has w) v) (hmade : ∀ h t, o.made h t → mem.Has w t) :
+    (hw : mem.Whole w) (hvs : ∀ v ∈ vs, Only mem.onValue (mem.Has w) v) (hmade : ∀ h t, o.made h t → mem.Has w t)
+    (hx : After P x (⟨.function f ((Tree.form M).enter (P f) vs) w, b⟩, o)) :
     TopAt P G role render (fun _ => none) {} [] ⟨f, fun _ => False, x, none⟩ f ((Tree.form M).enter (P f) vs) w (⟨.function f ((Tree.form M).enter (P f) vs) w, b⟩, o) := by
-  obtain ⟨hflat, ⟨_, hone⟩, _, _, hok⟩ := check_holds hcheck hf
+  obtain ⟨hflat, ⟨_, hone⟩, hhome, _, hok⟩ := check_holds hcheck hf
   have hR := reached_allows (M := M) hF (fun _ : mem.Ref => none) w
-  have hvars : VarsOK (G f) (Reached mem (fun _ => none) w) (Vars.empty.setAll ((P f).context.map Place.decl ++ (P f).params.map (·.place.decl)) vs) := by
-    have : ∀ (xs : List Nat) (vs : List M.Value) (v : Vars M), VarsOK (G f) (Reached mem (fun _ => none) w) v → (∀ u ∈ vs, Only mem.onValue (mem.Has w) u) →
-        VarsOK (G f) (Reached mem (fun _ => none) w) (v.setAll xs vs) := by
+  have hvars (H : Nat → Prop) : VarsOK (G f) (Reached mem (fun _ => none) w) H (Vars.empty.setAll ((P f).context.map Place.decl ++ (P f).params.map (·.place.decl)) vs) := by
+    have : ∀ (xs : List Nat), (∀ x ∈ xs, (G f).home x = none) → ∀ (vs : List M.Value) (v : Vars M), VarsOK (G f) (Reached mem (fun _ => none) w) H v →
+        (∀ u ∈ vs, Only mem.onValue (mem.Has w) u) → VarsOK (G f) (Reached mem (fun _ => none) w) H (v.setAll xs vs) := by
       intro xs
       induction xs with
-      | nil => exact fun _ _ h _ => h
+      | nil => exact fun _ _ _ h _ => h
       | cons y xs ih =>
-        intro vs v h hvs
-        refine ih _ _ (h.set hR (r := []) (fun u hu => ?_) fun b hb => by cases hb) fun u hu => hvs u (List.mem_of_mem_tail hu)
+        intro hxs vs v h hvs
+        refine ih (fun x hx => hxs x (List.mem_cons_of_mem _ hx)) _ _ (h.set hR (r := []) (fun u hu => ?_) (fun b hb => by cases hb) fun _ _ c hc => by
+          rw [hxs y List.mem_cons_self] at hc; cases hc) fun u hu => hvs u (List.mem_of_mem_tail hu)
         cases vs with
         | nil => cases hu
         | cons a vs => cases hu; exact (hvs _ List.mem_cons_self).mono fun _ h => ⟨h, fun b hb => by cases hb⟩
-    exact this _ vs _ (fun _ _ h => by cases h) hvs
+    refine this _ (fun x hx => ?_) vs _ (fun _ _ h => by cases h) hvs
+    rcases List.mem_append.1 hx with hx | hx
+    · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx; exact hhome a (List.mem_append_left _ ha)
+    · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx; exact hhome a.place (List.mem_append_right _ (List.mem_map.2 ⟨a, ha, rfl⟩))
   have hsub : (stmtsBlocks (P f).body ++ []).Sublist (stmtsBlocks (P f).body) := by rw [List.append_nil]; exact .refl _
-  refine ⟨rfl, rfl, ⟨⟨⟨[], [], fun _ h => h, fun _ h => h, hok⟩, trivial, rfl⟩, hvars, fun _ _ e => by cases e⟩, ⟨hsub, hflat, rfl⟩, ?_, fun h => (by cases h), fun h => h.elim,
-    fun _ hm => ⟨rfl, hmade _ _ hm⟩, fun h => h.elim, hw, fun c hc => ?_, fun b hb => ⟨fun _ => nofun, fun σ hσ e => ?_⟩⟩
+  refine ⟨rfl, rfl, ⟨⟨⟨[], [], fun _ h => h, fun _ h => h, hok⟩, trivial, rfl⟩, hvars _, fun _ _ e => by cases e⟩, ⟨hsub, hflat, rfl⟩, ?_, fun h => (by cases h), fun h => h.elim,
+    fun _ hm => ⟨rfl, hmade _ _ hm⟩, fun h => h.elim, hw, fun c hc => ?_, fun b hb => ⟨fun _ => nofun, fun σ hσ e => ?_⟩, hx⟩
   · exact ⟨fun hx _ => (hw.cells hx).mono fun _ _ _ h => (by cases h), hw.rest.mono fun _ _ => rfl, fun h => (by cases h), fun h => (by cases h)⟩
   · have hc : c = 0 ∨ c ∈ stmtsRegions (P f).body := by
       have : c ∈ 0 :: stmtsRegions (P f).body ++ [] := hc
@@ -189,7 +194,7 @@ theorem right_writes {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)
       have hnotes : notes P (roleAt role) (⟨.instr g', b⟩, o) (⟨.function f ((Tree.form M).enter (P f) vs) w, .instr g' :: b⟩, o.after P ⟨.instr g', b⟩) ns =
           ⟨f, fun _ => False, (⟨.function f ((Tree.form M).enter (P f) vs) w, .instr g' :: b⟩, o.after P ⟨.instr g', b⟩), none⟩ :: ns := by simp only [notes, hg']
       rw [hnotes]
-      refine ⟨_, _, _, _, _, .top (render_begins hF K hcheck hf hw.1 hw.2 fun h' t ht => ?_) rfl⟩
+      refine ⟨_, _, _, _, _, .top (render_begins hF K hcheck hf hw.1 hw.2 (fun h' t ht => ?_) .here) rfl⟩
       have : (o.after P ⟨.instr g', b⟩).made = o.made := by simp only [Past.after, hg']
       rw [this] at ht
       exact hF.step_has (by rw [hg']; rfl) (h.there h' t ht)
@@ -215,16 +220,16 @@ end
 
 /-! ## Objects are replaced -/
 
-theorem PlaceOK.map {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {k : M.Value → M.Value} (hk : ∀ r v, R r v → R r (k v))
-    (hu : k M.undefined = M.undefined) {here : Site} {sites : List Site} {p : At M} (h : PlaceOK G role blocks all R here sites p) :
-    PlaceOK G role blocks all R here sites (p.map k) := by
+theorem PlaceOK.map {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {k : M.Value → M.Value} (hk : ∀ r v, R r v → R r (k v))
+    (hu : k M.undefined = M.undefined) {here : Site} {sites : List Site} {p : At M} (h : PlaceOK G role blocks all R H here sites p) :
+    PlaceOK G role blocks all R H here sites (p.map k) := by
   cases p with
   | ends | stops => trivial
   | inside now around v =>
     obtain ⟨⟨hn, ha⟩, hv, hg⟩ := h
-    have hv' : VarsOK G R (v.map k) := fun x a hx => by
+    have hv' : VarsOK G R H (v.map k) := fun x a hx => by
       obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 (show (v x).map k = some a from hx)
-      exact hk _ b (hv x b hb)
+      exact ⟨hk _ b (hv x b hb).1, (hv x b hb).2⟩
     cases now with
     | given short a =>
       refine ⟨⟨fun hs => by show a.map k = _; rw [hn hs]; exact congrArg some hu, ha⟩, hv', fun s b e => ?_⟩
@@ -234,10 +239,13 @@ theorem PlaceOK.map {G : Guide} {role : Action M.Op → Role} {blocks all : List
       | some a => cases e; obtain ⟨r, h₁, h₂⟩ := hg short a rfl; exact ⟨r, h₁, hk _ a h₂⟩
     | stmts | value => exact ⟨⟨hn, ha⟩, hv', fun _ _ e => by cases e⟩
 
-theorem map_regions (k : M.Value → M.Value) (here : Site) (sites : List Site) (p : At M) : placeRegions here sites (p.map k) = placeRegions here sites p := by
+theorem map_regions (k : M.Value → M.Value) (here : Site) (sites : List Site) (p : At M) : placeRegions here sites (p.map k) = placeRegions here sites p ∧
+    leftRegions here sites (p.map k) = leftRegions here sites p := by
   cases p with
-  | inside now => cases now <;> rfl
-  | _ => rfl
+  | inside now => cases now with
+    | stmts ss => cases ss <;> exact ⟨rfl, rfl⟩
+    | _ => exact ⟨rfl, rfl⟩
+  | _ => exact ⟨rfl, rfl⟩
 
 theorem AtRel.map {R R' : M.Value → M.Value → Prop} {k : M.Value → M.Value} (hk : ∀ a b, R a b → R' (k a) (k b)) {p q : At M} (h : AtRel R p q) : AtRel R' (p.map k) (q.map k) := by
   have value {a b : Option M.Value} (h : Maybe R a b) : Maybe R' (a.map k) (b.map k) := by
@@ -310,18 +318,19 @@ include hF hr₁ hc h
 theorem stands_replaces {ns : List (Note mem (Tree.form M))} {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {k : Nat}
     (hst : Stands P G role render F κ here sites n f p k (⟨.function f₁ p₁ w, b₁⟩, o) ns) :
     ∃ p', Stands P G role render F κ here sites n f p' k (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) ns ∧
-      placeRegions here sites p' = placeRegions here sites p := by
+      leftRegions here sites p' = leftRegions here sites p := by
   have hstep : After P (⟨.function f₁ p₁ w, b₁⟩, o) (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) := .more .here (.reuses hc h)
   cases hst with
   | top ht hk =>
-    refine ⟨p₁.map (mem.onValue σ), .top ?_ (by simpa using hk), map_regions _ _ _ _⟩
+    refine ⟨p₁.map (mem.onValue σ), .top ?_ (by simpa using hk), (map_regions _ _ _ _).2⟩
+    have hblocks := (map_code (P := P) (mem.onValue σ) f₁ p₁).2.1
     have himage : ∀ r t, mem.Has w t ∧ Allowed κ r t → mem.Has w (σ t) ∧ Allowed κ r (σ t) := fun r t hh => by
       by_cases hs : σ t = t
       · rw [hs]; exact hh
       · obtain ⟨hk, ht'⟩ := ht.made hr₁ (h.old t hs)
         exact ⟨ht', fun b hb => by rw [hk] at hb; cases hb⟩
-    refine ⟨ht.fn, ht.now, ht.seen.map (fun r v hv => hF.value_image hv (himage r)) (hF.undefined σ), (map_code _ _ _).1.2 ht.code, ht.heap, ht.own, fun ho hk => Fixed.later (ht.fixed ho hk) hstep,
-      ht.made, ht.mine, ht.whole, fun b hb => ht.regions b (by rw [map_regions] at hb; exact hb), fun b hb => ht.fresh b ((map_code (P := P) _ f₁ _).2.1 ▸ hb)⟩
+    refine ⟨ht.fn, ht.now, (ht.seen.map (fun r v hv => hF.value_image hv (himage r)) (hF.undefined σ)).mono (fun _ _ h => h) (fun b hb b' hb' => hb b' (hblocks ▸ hb')), (map_code _ _ _).1.2 ht.code, ht.heap, ht.own, fun ho hk => Fixed.later (ht.fixed ho hk) hstep,
+      ht.made, ht.mine, ht.whole, fun b hb => ht.regions b (by rw [(map_regions _ _ _ _).1] at hb; exact hb), fun b hb => ht.fresh b (hblocks ▸ hb), ht.since.trans hstep⟩
   | @works op vs w₀ y above b _ _ hw hi hk =>
     have hconf := hw.conf
     simp only at hconf

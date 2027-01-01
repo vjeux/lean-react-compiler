@@ -126,25 +126,33 @@ theorem plugged_step {c d : Conf (Tree.form M)} (h : Plugged t below f c d) {d' 
       | ends => rw [hx] at hd; exact back h (by simp only [step, hx]) hd
       | stops => rw [hx] at hd; cases hd
 
-/-- A function that has come to its end, or to where nothing is known, goes no further. -/
-theorem over_rests {p : At M} (hp : Over p) {w : M.World} {n : Nat} {f' : M.Fn} {v : Vars M} {w' : M.World} (h : Steps P n ⟨.function f p w, []⟩ (bodyEnd f' v w')) : False := by
-  cases h with
-  | zero => exact hp
-  | succ h => cases p with
-    | inside => exact hp
-    | ends e => rw [step_ends (show turn (.ends e) = .ends e from rfl)] at h; cases h
-    | stops => rw [step_stops (show turn (.stops : At M) = .stops from rfl)] at h; cases h
+/-- The last function hasn't come to its end yet, or to where nothing is known. -/
+def Alive (c : Conf (Tree.form M)) : Prop := ∀ f p w, c = ⟨.function f p w, []⟩ → ¬Over p
 
-/-- A step of the body of a block that comes to its end later is one in the block. -/
-theorem step_plugged {c c' d : Conf (Tree.form M)} (h : Plugged t below f c d) (hc : step P c = .next c') {n : Nat} {v : Vars M} {w' : M.World}
-    (hr : Steps P n c' (bodyEnd f v w')) : ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
+theorem alive_next {c c' : Conf (Tree.form M)} (h : step P c = .next c') : Alive c := by
+  rintro f p w rfl hp
+  cases p with
+  | inside => exact hp
+  | ends e => rw [step_ends (show turn (.ends e) = .ends e from rfl)] at h; cases h
+  | stops => rw [step_stops (show turn (.stops : At M) = .stops from rfl)] at h; cases h
+
+theorem alive_steps {n : Nat} {c e : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) : Alive c := by
+  cases h with
+  | zero => exact he
+  | succ h => exact alive_next h
+
+theorem alive_end (f : M.Fn) (v : Vars M) (w : M.World) : Alive (bodyEnd f v w) := by
+  intro _ _ _ h; cases h; exact id
+
+/-- A step of the body of a block that isn't at its end then is one in the block. -/
+theorem step_plugged {c c' d : Conf (Tree.form M)} (h : Plugged t below f c d) (hc : step P c = .next c') (hr : Alive c') : ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
   have back {ls ls'} (h : PluggedLayers t below f ls ls') {e w} (hc : goesBack P e w ls = .next c') (hd : step P d = goesBack P e w ls') :
       ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
     obtain ⟨c₁, d₁, h₁, h₂, h₃⟩ := goesBack_plugged (P := P) h e w
     rw [hc] at h₁; cases h₁
     rcases h₃ with h₃ | ⟨⟨p, rfl, hp⟩, _⟩
     · exact ⟨d₁, hd.trans h₂, h₃⟩
-    · exact (over_rests hp hr).elim
+    · exact (hr _ _ _ rfl hp).elim
   cases h with
   | @self now around v w hf =>
     have ho := turn_out t (now := now) (around := around) (v := v) hf.2.1
