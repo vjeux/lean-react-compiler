@@ -32,6 +32,8 @@ open EcmaEngine (withAnswers)
 structure Setting where
   M : Model
   P : Machine.Program
+  /-- It takes each step of each algorithm. -/
+  plain : IsPlain P
   H : HostOps M
   /-- The objects that the host keeps. -/
   [holds : Holds H.State]
