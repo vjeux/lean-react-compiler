@@ -70,4 +70,4 @@ So FR10 asks for no cases of single libraries. What they need beside hooks are c
 | steps of the machine for loading | 77,175,627 | 943,822 |
 | steps for a click | 4,874,594 to 5,026,260 | 183,155 to 194,663 |
 
-The check says that both show the same for any number of clicks, in the engines of all three browsers. It refuses a version that forgets to take the mark from the step before. It took six and a half minutes for both. For this lean-js-minifier's check was built with one guard loosened: names that no engine has on a built-in object are missing there, and the public one stops at them for now.
+The check says that both show the same for any number of clicks, in the engines of all three browsers. It refuses a version that forgets to take the mark from the step before. It took six and a half minutes for both.

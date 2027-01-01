@@ -4,7 +4,7 @@
 //
 // With `small` the app comes with the React of 50 lines in small-react.js, and with `real` with React DOM and the parts of a browser in browser.js. Both show their document as
 // text in the button of the page. A file whose name begins with `same` has to show the same as the page as it is written, however often somebody clicks, and one that begins with
-// `other` something else at some click. lean-js-minifier's `lake exe minify-check click <folder>/tea.js <folder>/tea/*.js` says whether that is so.
+// `other` something else at some click. `lake exe facts-check named --page button <folder>/tea.js <folder>/tea/*.js` in lean-web-facts says whether that is so.
 const { execFileSync } = require("child_process"), fs = require("fs"), path = require("path");
 const babel = require("@babel/core"), esbuild = require("esbuild");
 
