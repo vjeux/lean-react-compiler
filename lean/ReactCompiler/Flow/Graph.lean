@@ -234,7 +234,7 @@ end Graph
 
 variable {M : Meaning}
 
-/-- What the variables of a function are. One that has nothing yet can't be read: a run stops there. -/
+/-- What the variables of a function are. One that has nothing yet can be copied, but not used: a run stops there. -/
 abbrev Vars (M : Meaning) := Nat → Option M.Value
 
 namespace Vars
@@ -256,34 +256,39 @@ def read (vars : Vars M) : List Nat → Option (List M.Value)
   | [] => some []
   | x :: xs => (vars x).bind fun v => (vars.read xs).map (v :: ·)
 
+/-- The value of an instruction that ended with `v`, and the variables then, if it writes these `targets`. -/
+def finish (vars : Vars M) (v : M.Value) : List Nat → M.Value × Vars M
+  | [] => (v, vars)
+  | x :: xs => ((M.parts v).headD v, vars.setAll (x :: xs) (M.parts v).tail)
+
+/-- What belongs to the first variable whose value is the same as `v`, by the answer to `ask`. -/
+def pick {α : Type} (vars : Vars M) (ask : M.Ask) (v : M.Value) (otherwise : α) : List (Nat × α) → Option α
+  | [] => some otherwise
+  | (x, a) :: arms => (vars x).bind fun w => if M.answer ask [v, w] then some a else pick vars ask v otherwise arms
+
 end Vars
 
 /-- What an instruction comes to. -/
 inductive Act (M : Meaning) where
   /-- It has this value, and these are the variables after it. -/
-  | gives (v : M.Value) (vars : Vars M)
+  | gives (v : Option M.Value) (vars : Vars M)
   | runs (op : M.Op) (args : List M.Value)
   | stops
 
 /-- `key` says which number of a place is the variable. -/
 def Action.act (key : Place → Nat) (vars : Vars M) : Action M.Op → Act M
-  | .load x => match vars (key x) with
-    | some v => .gives v vars
-    | none => .stops
-  | .store _ x y => match vars (key y) with
-    | some v => .gives v (vars.set (key x) v)
-    | none => .stops
+  | .load x => .gives (vars (key x)) vars
+  | .store _ x y => .gives (vars (key y)) (vars.set (key x) (vars (key y)))
   | .declare _ x => .gives M.undefined (vars.set (key x) M.undefined)
   | .op o args _ _ => match vars.read (args.map key) with
     | some vs => .runs o vs
     | none => .stops
 
-/-- The value of an instruction that ended with `v`, and the variables then. One that throws writes none. -/
-def Action.finish (key : Place → Nat) (vars : Vars M) (v : M.Value) : Action M.Op → M.Value × Vars M
-  | .op _ _ _ (x :: xs) => match M.parts v with
-    | [] => (v, vars)
-    | w :: ws => (w, vars.setAll ((x :: xs).map key) ws)
-  | _ => (v, vars)
+/-- The variables that it writes beside the one for its result. -/
+def Action.targets {Op : Type} : Action Op → List Place
+  | .load _ => []
+  | .store _ x _ | .declare _ x => [x]
+  | .op _ _ _ xs => xs
 
 namespace Graph
 
@@ -294,7 +299,8 @@ inductive Exit (Ask : Type) where
   | returns (x : Place)
   | goes (block : Nat)
   | asks (ask : Ask) (x : Place) (yes no : Nat)
-  | picks (ask : Ask) (x : Place) (cases : List Case) (fallthrough : Nat)
+  /-- To the block of the first place whose value is the same as that of `x`. -/
+  | picks (ask : Ask) (x : Place) (arms : List (Place × Nat)) (otherwise : Nat)
 
 namespace Terminal
 variable {Ask : Type}
@@ -305,7 +311,7 @@ def exit : Terminal Ask → Exit Ask
   | .return _ x => .returns x
   | .goto _ b => .goes b
   | .if ask x yes no _ | .branch ask x yes no _ => .asks ask x yes no
-  | .switch ask x cases f => .picks ask x cases f
+  | .switch ask x cases f => .picks ask x (cases.filterMap fun c => c.test.map (·, c.block)) (((cases.find? (·.test.isNone)).map Case.block).getD f)
   | .doWhile loop _ _ => .goes loop
   | .while test _ _ => .goes test
   | .for init _ _ _ _ | .forOf init _ _ _ | .forIn init _ _ => .goes init
@@ -324,19 +330,17 @@ def fallthrough : Terminal Ask → Option Nat
   | .optional _ _ f | .label _ f | .sequence _ f | .try _ _ _ f | .scope _ _ f | .prunedScope _ _ f => some f
 
 /-- The blocks that a run can go to from here. -/
-def successors : Terminal Ask → List Nat
-  | .maybeThrow b h => b :: (h.map Handler.block).toList
-  | .if _ _ yes no _ | .branch _ _ yes no _ => [yes, no]
-  | .switch _ _ cases f => cases.map Case.block ++ if cases.any (·.test.isNone) then [] else [f]
-  | t => match t.exit with
+def successors (t : Terminal Ask) : List Nat := (match t.exit with
+    | .stops | .throws _ | .returns _ => []
     | .goes b => [b]
-    | _ => []
+    | .asks _ _ yes no => [yes, no]
+    | .picks _ _ arms otherwise => arms.map Prod.snd ++ [otherwise]) ++ (t.handler.map Handler.block).toList
 
 /-- The variables that it reads. -/
-def operands : Terminal Ask → List Place
-  | .throw x | .return _ x | .if _ x _ _ _ | .branch _ x _ _ _ => [x]
-  | .switch _ x cases _ => x :: cases.filterMap Case.test
-  | _ => []
+def operands (t : Terminal Ask) : List Place := match t.exit with
+  | .stops | .goes _ => []
+  | .throws x | .returns x | .asks _ x _ _ => [x]
+  | .picks _ x arms _ => x :: arms.map Prod.fst
 
 end Terminal
 
@@ -346,21 +350,11 @@ inductive At (M : Meaning) where
   | ends (e : End M.Value)
   | stops
 
-namespace Phi
-
 /-- The variables when a run comes in from `source`. -/
-def enter (phis : List Phi) (source : Nat) (vars : Vars M) : Vars M := fun x =>
+def Phi.enter (phis : List Phi) (source : Nat) (vars : Vars M) : Vars M := fun x =>
   match phis.find? (·.place.id == x) with
   | some φ => (φ.operands.lookup source).bind fun y => vars y.id
   | none => vars x
-
-end Phi
-
-/-- The block of the first case whose value is the same as `v`, or else that of the default, or else the one after the whole `switch`. -/
-def pick (vars : Vars M) (ask : M.Ask) (v : M.Value) (otherwise : Nat) : List Case → Option Nat
-  | [] => some otherwise
-  | ⟨none, b⟩ :: cases => pick vars ask v b cases
-  | ⟨some x, b⟩ :: cases => (vars x.id).bind fun w => if M.answer ask [v, w] then some b else pick vars ask v otherwise cases
 
 namespace Function
 
@@ -389,7 +383,7 @@ def leave (block : Nat) (vars : Vars M) : Exit M.Ask → Turn M (At M)
   | .asks ask x yes no => match vars x.id with
     | some v => .goes (f.jump block (if M.answer ask [v] then yes else no) vars)
     | none => .stops
-  | .picks ask x cases fallthrough => match (vars x.id).bind fun v => pick vars ask v fallthrough cases with
+  | .picks ask x arms otherwise => match (vars x.id).bind fun v => vars.pick ask v otherwise (arms.map fun (y, b) => (y.id, b)) with
     | some b => .goes (f.jump block b vars)
     | none => .stops
 
@@ -402,9 +396,10 @@ def turn : At M → Turn M (At M)
     | .runs o vs => .runs o vs
     | .stops => .stops
 
+/-- An instruction that throws writes nothing. -/
 def after : At M → End M.Value → At M
   | .block b (i :: rest) last vars, .value v =>
-    let (w, vars) := i.action.finish Place.id vars v
+    let (w, vars) := vars.finish v (i.action.targets.map Place.id)
     .block b rest last (vars.set i.lvalue.id w)
   | .block b (_ :: _) last vars, .thrown v => match last.handler with
     | some h => f.jump b h.block (match h.binding with
