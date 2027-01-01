@@ -143,10 +143,10 @@ structure Kept (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Prop w
   /-- What makes something, or only looks, changes nothing that was there, and `a.b = c` only `a`: a getter, `valueOf` and the like have no effects. -/
   quiet : ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → role n.fn p ≠ .calls → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
     mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → mem.New (y.1.world mem) (x.1.world mem) r ∨
-      role n.fn p = .stores ∧ ∃ v, vs.head? = some v ∧ ¬Only mem.onValue (· ≠ r) v
+      role n.fn p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v r
   /-- What one reads was there before. -/
-  reads : ∀ {x ns n p vs y g' e w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends e w →
-    Only mem.onValue (mem.Has (y.1.world mem)) e.val
+  reads : ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
+    Only mem.onValue (mem.Has (y.1.world mem)) v
   /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
   given : ∀ {f p w b o ns n op vs}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → ∀ r, n.own r → Reach mem w vs r → Fixed P (⟨.function f p w, b⟩, o) r

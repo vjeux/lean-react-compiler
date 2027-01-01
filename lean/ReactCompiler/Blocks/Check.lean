@@ -182,10 +182,12 @@ end
 
 /-! ## Functions -/
 
+def blockIds (f : Function Op Ask) : List Nat := (stmtsBlocks f.body).map (·.1.id)
+def regionIds (f : Function Op Ask) : List Nat := 0 :: 1 :: stmtsRegions f.body
+
 /-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
 def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
-  let blocks := (stmtsBlocks f.body).map (·.1.id)
-  stmtsFlat f.body && decide blocks.Nodup && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) &&
-    stmtsOK G role blocks (0 :: 1 :: stmtsRegions f.body) {} [] [] f.body
+  stmtsFlat f.body && decide (blockIds f).Nodup && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
+    stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
 
 end ReactCompiler.Blocks

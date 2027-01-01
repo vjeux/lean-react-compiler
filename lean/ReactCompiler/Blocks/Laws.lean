@@ -19,6 +19,9 @@ variable {M : Meaning}
 /-- Only these objects are in it: whatever becomes of the others, it's the same. -/
 def Only {Ref X : Type} (on : (Ref → Ref) → X → X) (S : Ref → Prop) (x : X) : Prop := ∀ s t : Ref → Ref, (∀ r, S r → s r = t r) → on s x = on t x
 
+/-- This object is in it. -/
+def Occurs {Ref X : Type} (on : (Ref → Ref) → X → X) (x : X) (r : Ref) : Prop := ¬Only on (· ≠ r) x
+
 /-- A replacement that leaves two of these objects two. -/
 def Apart {Ref : Type} (s : Ref → Ref) (S : Ref → Prop) : Prop := ∀ r t, S r → S t → s r = s t → r = t
 
@@ -116,6 +119,9 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   cell_comp : ∀ s t x, mem.onCell s (mem.onCell t x) = mem.onCell (s ∘ t) x
   rest_id : ∀ x, mem.onRest id x = x
   waiting_id : ∀ g, mem.onWaiting id g = g
+  /-- What is in something are single objects. -/
+  value_only : ∀ v, Only mem.onValue (Occurs mem.onValue v) v
+  cell_only : ∀ x, Only mem.onCell (Occurs mem.onCell x) x
   undefined : ∀ s, mem.onValue s M.undefined = M.undefined
   parts : ∀ s v, M.parts (mem.onValue s v) = (M.parts v).map (mem.onValue s)
   /-- A question about values doesn't depend on where the objects are. -/
@@ -162,6 +168,8 @@ namespace Only
 variable {Ref X : Type} {on : (Ref → Ref) → X → X} {S T : Ref → Prop} {x : X}
 
 theorem mono (h : Only on S x) (hs : ∀ r, S r → T r) : Only on T x := fun s t hst => h s t fun r hr => hst r (hs r hr)
+
+theorem occurs (h : Only on S x) {r : Ref} (hr : Occurs on x r) : S r := Classical.byContradiction fun hn => hr (h.mono fun _ ht e => hn (e ▸ ht))
 
 theorem same (h : Only on S x) (hid : ∀ x, on id x = x) {s : Ref → Ref} (hs : ∀ r, S r → s r = r) : on s x = x := (h s id hs).trans (hid x)
 
