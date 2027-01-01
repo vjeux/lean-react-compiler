@@ -48,6 +48,11 @@ function inTry(r) { try { see((Math) ?? (r)); see((void 0) && (r)); return ga.m?
 function defaultBeforeRest(p, r) { let a; ({ m: a = p, ...p } = r); return [a, p]; }
 function defaultBeforeCopy(r) { const { m = see(1), ...p } = r; return [m, p]; }
 
+// `-0` is a constant. Where nobody uses it, it does nothing.
+function unusedConstant(p) { let r; if (p) { r = 1; } else { const n = -0; r = 2; } return [r, 1 / -0, -5, -0.5]; }
+// The value of a template is text. What is text becomes no other one in the next template, and everything else becomes text once for each place.
+function textOnce(p, q) { const a = `${p}-`; return [`${a}${q}`, `${`${p}`}`, `${p}${q}${p}`, `${a}${q}${a}`]; }
+
 function attempt(f) { ga = { from: "outside" }; gb = 2; try { log.push("gives " + show(f())); } catch (e) { log.push("throws " + e.name); } print(log.splice(0).join(", ") + " | " + show(ga) + " " + show(gb)); }
 attempt(() => loopObject(1)); attempt(() => loopClosure(1));
 attempt(() => samePart({ b: void 0, k: 1 }, 2)); attempt(() => samePart({}, 2)); attempt(() => laterPart({ b: 1 }, 2, 3)); attempt(() => laterPart({ a: 0, b: 1 }, 2, 3));
@@ -59,4 +64,5 @@ attempt(writtenEarly); attempt(updatedEarly); attempt(() => loopsEarly({ a: 1 })
 attempt(() => keyThenPattern({ m: 4 }, 5)); attempt(() => readEarly()); attempt(() => outsideAlone()); attempt(() => namedByKey());
 attempt(() => nameInCatch({})); attempt(() => nameInCatch({ m: 1 })); attempt(() => unusedFunctions(1)); attempt(() => unusedParts(1));
 attempt(() => defaultBeforeRest(1, { k: 2 })); attempt(() => defaultBeforeCopy({ get k() { return see(2); } }));
+attempt(() => unusedConstant(1)); attempt(() => unusedConstant(0)); attempt(() => textOnce(K("p"), K("q"))); attempt(() => textOnce(1, null)); attempt(() => textOnce(1, Symbol()));
 attempt(() => writtenFunction({ m: 1, n: 2 })); attempt(() => inTry(3)); attempt(() => { ga = { m(x) { return see(x); } }; return inTry(3); });
