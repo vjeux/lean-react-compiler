@@ -1,16 +1,12 @@
 import Run.Test262
-import ReactCompiler.Code.Codegen
+import ReactCompiler.Code.Compile
 import ReactCompiler.Code.Meaning
-import ReactCompiler.Flow.BuildReactiveFunction
-import ReactCompiler.Flow.PruneUnusedLabels
-import Facts.Syntax.Print
-import Facts.Syntax.Read
 
 /-!
 # Runs of a source, as it is and as graphs
 
-What an instruction means is a part of what has to be trusted until `lower` is tied to the machine (spec 002 FR3). So whole scripts run three times: as lean-web runs their source, with their
-functions as graphs, and as the text that comes out when these graphs are made trees and printed. All three have to print the same.
+What an instruction means is a part of what has to be trusted until `lower` is tied to the machine (spec 002 FR3). So whole scripts run four times: as lean-web runs their source, with their
+functions as graphs, as the text that comes out when these graphs are made trees and printed, and with what the compiler makes of their functions. All four have to print the same.
 -/
 
 namespace Tests
@@ -135,7 +131,12 @@ def graphs (script : Script) : List (String × Except String Lowered) := Id.run 
 /-- The graphs of a function as trees, and the tree as text. -/
 def again (name : String) (l : Lowered) : Except String Func := do
   let trees ← l.functions.mapM fun (fn, g) => return (fn, (← g.buildReactiveFunction fun x => l.names.any (·.1 == x)).pruneUnusedLabels)
-  codegen trees l.main l.names l.shape (some name)
+  codegen trees l.main l.names l.variables l.shape (some name)
+
+/-- What the compiler makes of the functions of a script, all passes included, with their names. -/
+def compiled (script : Script) : List (String × Func) := script.filterMap fun
+  | .func f => f.name.bind fun x => (compileFunction .global (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name }).toOption.map (x, ·)
+  | _ => none
 
 /-- The script with other functions in the place of some. -/
 def withFunctions (script : Script) (fs : List (String × Func)) : Script := script.map fun

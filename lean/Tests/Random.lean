@@ -329,7 +329,7 @@ inductive Outcome where
   | stops (why : String)
   | wrong (what : String)
 
-/-- Runs the function with this number in all three ways. -/
+/-- Runs the function with this number in all four ways. -/
 def outcome (r : Ready) (seed : Nat) : Outcome := Id.run do
   let name := s!"f{seed}"
   let f := function seed
@@ -356,8 +356,13 @@ def outcome (r : Ready) (seed : Nat) : Outcome := Id.run do
   | .error why => return .unprinted s!"{why}\n  {text f}"
   | .ok g =>
     let b := r.asIs (Facts.Syntax.print (withFunctions s [(name, g)]))
-    if b.toOption == some a then return .same
-    return .wrong s!"  {text f}\n  {text g}\n{difference "printed again" b}"
+    if b.toOption != some a then return .wrong s!"  {text f}\n  {text g}\n{difference "printed again" b}"
+    match (compiled s).lookup name with
+    | none => return .unprinted s!"after the passes\n  {text f}"
+    | some g =>
+      let b := r.asIs (Facts.Syntax.print (withFunctions s [(name, g)]))
+      if b.toOption == some a then return .same
+      return .wrong s!"  {text f}\n  {text g}\n{difference "compiled" b}"
 
 def main (first count : Nat) : IO UInt32 := do
   let r ← IO.ofExcept ready
@@ -380,7 +385,7 @@ def main (first count : Nat) : IO UInt32 := do
     | .wrong what => wrong := s!"{seed} is wrong:\n{what}" :: wrong
   -- The shortest ones are the easiest to understand.
   for what in (wrong.mergeSort fun a b => a.length ≤ b.length).take 6 do IO.println what
-  IO.println s!"{count} functions: {same} do the same in all three ways, {wrong.length} are wrong"
+  IO.println s!"{count} functions: {same} do the same in all four ways, {wrong.length} are wrong"
   for (key, n, this) in others.toList.mergeSort fun a b => b.2.1 ≤ a.2.1 do
     IO.println s!"  {n}  {key}"
     if !key.startsWith "no graph" then IO.println s!"    {this}"

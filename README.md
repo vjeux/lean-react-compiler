@@ -4,14 +4,15 @@ The passes of [React Compiler](https://react.dev/learn/react-compiler), written 
 
 React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when a theorem says that the change is safe for it. Otherwise it comes out as it is. What the theorem takes for granted of the rest of the program, such as that nobody changes an object that went into JSX, is written down as [statements about its runs](lean/ReactCompiler/Rules.lean), each with the rule of React that it stands for.
 
-**Status: started on Dec 31 2026. Nothing compiles yet.** The [specs](specs) say what has to be proved.
+**Status: started on Dec 31 2026. It compiles, but remembers nothing yet:** a component goes through all passes that there are and comes out with the same meaning, and the passes that choose what to remember are missing. The [specs](specs) say what has to be proved.
 
 What there is so far:
 
 - **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean). The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The passes that choose the blocks are still missing.
 - **Thirteen passes that change a function keep what it does**, also when objects are reused: `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.DeadCodeElimination.correct` and the others in [Flow](lean/ReactCompiler/Flow). One check goes through a function before and after a pass at once and accepts only what does the same (`theorem ReactCompiler.Plan.simulates`). Where it refuses, the function stays as it was. What these theorems ask of the instructions holds for those of JavaScript (`theorem ReactCompiler.Code.Setting.known_right`).
 - **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
-- **From the source to the compiler's form, and back to text.** Tested, not proved: scripts and random functions run as their source, as the compiler's form, and as the text that comes out, and the three are compared. That has found more than ten mistakes so far, each a wrong graph without a word (`tests/runs/found.js`), and about one random function in some thousands still finds one. Until this part has a theorem, it's the weakest one.
+- **From the compiler's form to text** is checked for each function: the text is read again, and the check of the passes compares what came of it with the form that it was made from (`theorem ReactCompiler.Graph.agreesApart_agrees`).
+- **From the source to the compiler's form.** Tested, not proved: scripts and random functions run as their source, as the compiler's form, as the text that comes out, and compiled, and the four are compared. That has found more than ten mistakes so far, each a wrong graph without a word (`tests/runs/found.js`). Until this part has a theorem, it's the weakest one, and everything rests on it.
 
 ## Why a proof
 
@@ -66,6 +67,14 @@ lake exe react-compiler-check random 0 1000
 lake exe react-compiler-check fixtures <directory>
 ```
 
-The second line runs whole scripts three times: as they are, with their functions in the compiler's form, and with the functions that come out of it. All three have to print the same. The third one does that with functions that are made by chance. The last one counts how many functions of some modules get that form, and says why the others don't.
+The second line runs whole scripts four times: as they are, with their functions in the compiler's form, with the text that comes out of it, and compiled. All four have to print the same. The third one does that with functions that are made by chance. The last one counts how many functions of some modules go through the compiler, and says why the others don't.
+
+To compile a module in which JSX is calls of `react/jsx-runtime` already:
+
+```
+lake build react-compiler && lake exe react-compiler in.js -o out.js
+```
+
+It says of each component and hook what came of it: `exact` when it does the same as before, or why it's left alone.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

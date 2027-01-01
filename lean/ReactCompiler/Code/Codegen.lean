@@ -1,5 +1,6 @@
 import Facts.Syntax.Tree
 import ReactCompiler.Code.Lower
+import ReactCompiler.Code.Tidy
 import ReactCompiler.Flow.Tree
 
 /-!
@@ -242,7 +243,11 @@ def Waiting.here (w : Waiting) (gets : Option String := some "") : Expr :=
     | some x =>
       if some x == gets then w.expr
       else if x == "" then .seq [.num 0, w.expr]
-      else .member (.object [.value (literalKey x) w.expr]) false (.computed (.text x))
+      else match w.expr with
+        -- A function can say its own name, when it means nothing else by that.
+        | .func f => if f.arrow || !Facts.Syntax.isIdentifier x || (Tidy.occurrences f).contains x then .member (.object [.value (literalKey x) w.expr]) false (.computed (.text x))
+          else .func { f with name := some x }
+        | e => e
   if w.before.isEmpty then e else .seq (w.before ++ [e])
 
 def push (st : Stmt) : M Unit := do
@@ -313,7 +318,7 @@ def takeOne (x : Nat) (bound : Bool := false) : M Waiting := do
 
 /-- The value of an instruction, for whoever uses it. -/
 def gives (x : Option Place) (e : Expr) (name : Option String := none) (idle : Bool := isPlain e) (bound : Option String := none) : M Unit := do
-  let unused : M Unit := if idle || e matches .func _ then pure () else effect e
+  let unused : M Unit := if idle then pure () else effect ({ id := 0, expr := e, name } : Waiting).here
   match x with
   | none => unused
   | some x =>
@@ -643,8 +648,8 @@ partial def function (fn : Fn) (shape : FunctionShape) (captured : List Nat) : M
 partial def body (f : Tree.Function Op Ask) (shape : FunctionShape) (known : HashMap Nat Expr := {}) : M Func := do
   modify fun s => { names := s.names, free := s.free, taken := s.taken, late := s.late, loose := s.loose, known, counts := countsOf f }
   let params ← f.params.mapM fun p => return (p.rest, ← nameOf p.place.decl)
-  -- A parameter with a value of its own doesn't count for the property `length`.
-  let slots := (params.filter (!·.1)).zipIdx.map fun ((_, x), i) => Slot.slot (target x) (if i < shape.length then none else some .undefined)
+  -- The parameters before the first one with a default are the property `length`.
+  let slots := (params.filter (!·.1)).zipIdx.map fun ((_, x), i) => Slot.slot (target x) (if i == shape.length then some .undefined else none)
   let ss ← statements f.body
   return { name := none, arrow := shape.form == .arrow, async := f.async, generator := f.generator, params := slots, rest := (params.find? (·.1)).map fun p => target p.2,
            body := f.directives.map (fun d => Stmt.directive (Source.ofString d)) ++ dropReturn ss }
@@ -1036,10 +1041,13 @@ def globalsOf (fs : List (Tree.Function Op Ask)) : List String :=
     | .action (.op (.storeGlobal x) _ _ _) => x :: xs
     | _ => xs) fun xs _ => xs
 
-/-- The syntax tree of a function. `names` are those of the source: a variable keeps its own, but where that would hide a variable from outside that is used. -/
-def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names : List (Nat × String)) (shape : FunctionShape) (name : Option String) : Except String Func := do
+/-- The syntax tree of a function. `names` are those of the source: a variable keeps its own, but where that would hide another one that is used. `isShort` says whether patterns get their
+defaults back, and variables the names that they have in the source (`Code/Tidy.lean`). -/
+def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names : List (Nat × String)) (variables : Variables) (shape : FunctionShape) (name : Option String) (isShort : Bool := true) :
+    Except String Func := do
   let some f := functions.lookup main | throw "no function"
   let globals : HashSet String := .ofList (globalsOf (functions.map (·.2)) ++ name.toList)
+  let given := names
   let (taken, names) := names.foldl (init := (globals, ({} : HashMap Nat String))) fun (taken, names) (i, x) => Id.run do
     let mut y := x
     let mut k := 0
@@ -1050,6 +1058,8 @@ def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names :
   let all := names.toList.map (·.1) ++ functions.flatMap fun (_, f) => (f.context ++ f.params.map fun p : Graph.Param => p.place).map (·.decl) ++
     f.body.foldl (init := []) (Codegen.eachStmt (fun xs x v => xs ++ (x.toList ++ match v with | .action a => Codegen.argsOf a ++ Codegen.targetsOf a | _ => []).map (·.decl)) fun xs _ => xs)
   let (g, s) ← ((Codegen.body f shape).run (.ofList functions)).run { names, taken, free := all.foldl max 0 + 1 }
-  return { ← Codegen.settle s.late g with name }
+  let g := { ← Codegen.settle s.late g with name }
+  if !isShort then return g
+  return Tidy.run (.ofList (given.filterMap fun (i, x) => (names[i]?).map fun y => (y, ((variables[x]?).map (·.original)).getD x))) g
 
 end ReactCompiler.Code

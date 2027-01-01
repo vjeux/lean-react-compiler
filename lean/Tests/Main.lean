@@ -6,7 +6,8 @@ import Tests.Runs
 /-!
 # The checks that are programs
 
-- `lake exe react-compiler-check runs <file.js>…` runs each script three times: as it is, with its functions as graphs, and with the functions that come out. It says where these differ.
+- `lake exe react-compiler-check runs <file.js>…` runs each script four times: as it is, with its functions as graphs, with these as source again, and with its functions compiled. It says where
+  these differ.
 - `lake exe react-compiler-check print <file.js>` prints a script with the functions that come out.
 - `lake exe react-compiler-check random <first> <count>` does the same as `runs` with functions that are made by chance. Each has a number, and the same number gives the same function.
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
@@ -23,9 +24,10 @@ def main (args : List String) : IO UInt32 := do
     for file in files do
       let script ← IO.ofExcept (read (Facts.Source.ofString (← IO.FS.readFile file)))
       let (graphs, fs) ← functions file script
-      -- A program can see the text of its functions. So all three begin with the same text, which is printed, too.
+      -- A program can see the text of its functions. So all four begin with the same text, which is printed, too.
       let source := Facts.Syntax.print script
-      let all := [("as it is", r.asIs source), ("as graphs", r.withGraphs source graphs), ("printed again", r.asIs (Facts.Syntax.print (withFunctions script fs)))]
+      let all := [("as it is", r.asIs source), ("as graphs", r.withGraphs source graphs), ("printed again", r.asIs (Facts.Syntax.print (withFunctions script fs))),
+        ("compiled", r.asIs (Facts.Syntax.print (withFunctions script (compiled script))))]
       match all.map (·.2.toOption) with
       | some a :: others =>
         if others.all fun b => b == some a then
@@ -34,7 +36,12 @@ def main (args : List String) : IO UInt32 := do
       | _ => pure ()
       bad := bad + 1
       IO.println s!"{file}: different"
-      for (what, x) in all do IO.println s!"  {what}: {match x with | .ok a => s!"{repr a}" | .error e => e}"
+      let first := (all.head?.bind (·.2.toOption)).getD { printed := [], ended := "" }
+      for (what, x) in all do match x with
+        | .error e => IO.println s!"  {what}: {e}"
+        | .ok a => match (first.printed.zip a.printed).zipIdx.find? fun ((x, y), _) => x != y with
+          | some ((x, y), i) => IO.println s!"  line {i + 1}: {x}\n  {what}: {y}"
+          | none => if a != first then IO.println s!"  {what}: {a.printed.length} lines in place of {first.printed.length}, {a.ended}"
     return if bad == 0 then 0 else 1
   | ["print", file] =>
     let script ← IO.ofExcept (read (Facts.Source.ofString (← IO.FS.readFile file)))
@@ -43,6 +50,7 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["random", first, count] => Random.main (first.toNat?.getD 0) (count.toNat?.getD 0)
   | ["fixtures", dir] => Fixtures.main dir
+  | ["refused", dir] => Fixtures.refused dir
   | ["flow", dir] => Passes.main dir
   | _ =>
     IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>"

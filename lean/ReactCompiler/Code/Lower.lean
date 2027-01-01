@@ -442,9 +442,8 @@ where
   memberKey : Key → M ((String × Bool) ⊕ Place)
     | .name x => return .inl (x, true)
     | .computed (.str s) => match nameOfUnits s with
-      | some x => return .inl (x, false)
-      | none => return .inr (← expr (.str s))
-    | .computed (.num x) => return .inr (← expr (.num x))
+      | some x => return .inl (x, x != "__proto__")
+      | none => return .inr (← run .toKey [← expr (.str s)])
     | .computed e => return .inr (← run .toKey [← expr e])
     | .hidden _ => unsupported "a private name"
 
@@ -720,7 +719,8 @@ partial def canWait (p : Facts.Syntax.Pattern) (init : Option Expr) (later : Lis
 
 /-- The variable for a part of a pattern, and what is left to do with it. -/
 partial def part (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) : M (Place × Option (M Unit)) := do
-  match p, init with
+  -- `= void 0` changes nothing but the `length` of the function.
+  match p, init.filter fun | .unary .void (.num _) => false | _ => true with
   | .target (.name x), none =>
     if (← isLocal x) && !(← isShared x) then
       if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"a constant that is written: {x}"
@@ -842,7 +842,7 @@ partial def makeFunction (functions : List (String × Func)) (x : String) (f : F
   else
     modify fun s => { s with made := s.made.insert x }
     prepare functions ((usesOfFunc f).map (·, true))
-    let v ← function f (.ofString (← original x)) .declaration
+    let v ← function f (.ofString (← original x)) .expression
     discard <| assignName .function x v
     modify fun s => { s with later := s.later.erase x }
 
@@ -1015,10 +1015,16 @@ end
 
 end Lower
 
-/-- A variable that can be read before it has a value. The meaning of a graph says nothing about what happens then. -/
-def readEarly (f : Function Op Ask) : Option Nat :=
+/-- A variable that can be read or written before its declaration. Both throw then, and the meaning of a graph doesn't say so. `named` says which variables are those of the source. -/
+def usedEarly (named : Nat → Bool) (f : Function Op Ask) : Option Nat :=
   let given := (f.context ++ f.params.map fun p : Graph.Param => p.place).map (·.id)
-  ((f.live.getD f.entry {}).toList.filter (!given.contains ·)).head?
+  -- Whoever writes a variable that is there already needs its declaration as much as whoever reads it.
+  let needed (i : Instr Op) : List (Instr Op) := match i.action with
+    | .store .reassign x _ => if named x.id then [{ i with action := .load x }, i] else [i]
+    | .op _ _ .reassign xs => (xs.filter (named ·.id)).map (fun x => { i with action := .load x }) ++ [i]
+    | _ => [i]
+  let g := { f with blocks := f.blocks.map fun (b : Graph.Block Op Ask) => { b with instrs := b.instrs.flatMap needed } }
+  ((g.live.getD g.entry {}).toList.filter (!given.contains ·)).head?
 
 /-- The graph of a function of the source and of those within it. `first` is the first number that isn't used yet. -/
 def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Bool := true) (first : Fn := 0) : Except String Lowered := do
@@ -1029,9 +1035,10 @@ def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Boo
   let strict := strict || Lower.hasUseStrict f.body
   let (main, s) ← ((Lower.body f [] strict).run outside).run { variables, shared, strict, nextFn := first }
   let functions := s.functions.reverse.map fun (n, g) => (n, g.cleanUp.markPredecessors)
+  let named : HashSet Nat := .ofList (s.ids.toList.map (·.2))
   for (_, g) in functions do
-    if let some x := readEarly g then throw s!"a variable that can be read before it's declared: {((s.ids.toList.find? (·.2 == x)).map (·.1)).getD "a value"}"
-  let shape := Lower.shapeOf f (.ofString (f.name.getD "")) (if f.arrow then .arrow else if isExpr then .expression else .declaration) strict
+    if let some x := usedEarly named.contains g then throw s!"a variable that can be used before its declaration: {((s.ids.toList.find? (·.2 == x)).map (·.1)).getD "a value"}"
+  let shape := Lower.shapeOf f (.ofString (f.name.getD "")) (if f.arrow then .arrow else .expression) strict
   return { main, shape, functions, names := s.ids.toList.map fun (x, i) => (i, x), variables }
 
 end ReactCompiler.Code

@@ -28,3 +28,9 @@ globs = ["Tests.+"]
 name = "react-compiler-check"
 srcDir = "lean"
 root = "Tests.Main"
+
+# The compiler as a program: `lake exe react-compiler in.js -o out.js`.
+[[lean_exe]]
+name = "react-compiler"
+srcDir = "lean"
+root = "Main"
