@@ -258,4 +258,355 @@ theorem notes_is {role : Nat → Place → Role} {fuel : Nat} {x x' : SState} {n
       have hg' : lang.step g = .stops := hg
       rw [hg] at hn; simp only [hg'] at hn ⊢; cases hn; exact h
 
+/-! ## The rules at a state -/
+
+/-- Whether the instruction looks at no other objects than these. -/
+def seen (g : Going) (ok : Nat → Bool) : Bool := match g.task with
+  | .run (.get _) (.ref r :: _) | .run (.put _) (.ref r :: _) => ok r
+  | .run .state _ => false
+  | _ => true
+
+theorem seen_sees {g : Going} {ok : Nat → Bool} {V : Nat → Prop} (h : seen g ok = true) (hok : ∀ r, ok r = true → V r) : foot.sees V g := by
+  show Going.sees V g
+  unfold seen at h
+  unfold Going.sees
+  generalize g.task = t at h
+  cases t with
+  | gives => trivial
+  | run op vs => cases op with
+    | get | put => cases vs with
+      | nil => trivial
+      | cons v vs => cases v <;> first | trivial | exact hok _ h
+    | state => cases h
+    | _ => trivial
+
+/-- All that one finds going on from these objects. -/
+def found (w : World) : Nat → List Nat → List Nat
+  | 0, rs => rs
+  | n + 1, rs => found w n (rs ++ (rs.flatMap fun r => match w.store[r]? with | some xs => Holds.refs xs | none => []).filter (!rs.contains ·))
+
+/-- There is no way out of these. -/
+def shut (w : World) (rs : List Nat) : Bool := rs.all fun r => match w.store[r]? with
+  | some xs => (Holds.refs xs).all rs.contains
+  | none => true
+
+theorem reach_found {w : World} {vs : List Value} {rs : List Nat} (h : shut w rs = true) (hv : (Holds.refs vs).all rs.contains = true) {r : Nat} (hr : Reach mem w vs r) : r ∈ rs := by
+  simp only [List.all_eq_true, List.contains_iff_mem] at hv
+  refine hr (· ∈ rs) (fun t x ht hx => (only_iff (X := List Value)).2 fun u hu => ?_) fun v hv' => (only_iff (X := Value)).2 fun u hu => hv u (List.mem_flatMap.2 ⟨v, hv', hu⟩)
+  have := List.all_eq_true.1 h t ht
+  rw [show w.store[t]? = some x from hx] at this
+  simp only [List.all_eq_true, List.contains_iff_mem] at this
+  exact this u hu
+
+section
+variable (P) (role : Nat → Place → Role) (renders : Nat → Bool) (who : Num) (fuel : Nat)
+
+/-- The instruction of a render that is running, if it calls no hook. -/
+def SNote.working (n : SNote) : Option (Place × List Value × World) := match n.now with
+  | some (p, vs, w) => if renders n.fn && !(role n.fn p).isHook then some (p, vs, w) else none
+  | none => none
+
+def keeps (x : SState) (ns : List SNote) : Rule → Bool
+  | .looks => match x.1.now with
+    | .instr g => ns.all fun n => match n.working role renders with
+      | some (_, _, w) => seen g fun r => (Nat.blt r n.since.store.length && !n.own.contains r && !n.dirt.contains r) || n.own.contains r || (news w (x.1.world mem)).contains r
+      | none => true
+    | _ => true
+  | .quiet => ns.all fun n => match n.working role renders with
+    | some (p, vs, w) => decide (role n.fn p = .calls) || (writes P x.1).all fun c => (changed (x.1.world mem) (c.world mem)).all fun r =>
+        !Nat.blt r (x.1.world mem).store.length || (news w (x.1.world mem)).contains r || (decide (role n.fn p = .stores) && decide (vs.head? = some (.ref r)))
+    | none => true
+  | .reads => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (p, _, w) => !decide (role n.fn p = .reads) || match Going.step g with
+        | .ends (.value v) _ => (Holds.refs v).all (Nat.blt · w.store.length)
+        | _ => true
+      | none => true
+    | _, _ => true
+  | .given => match x.1.now, ns with
+    | .function f p w, n :: _ => !renders f || match turn p with
+      | .runs _ vs => !(decide (role f p = .shows) || decide (role f p = .hook)) ||
+        (let rs := found w (w.store.length + 1) (Holds.refs vs)
+        shut w rs && (Holds.refs vs).all rs.contains && match dirty P fuel x with
+          | some d => n.own.all fun r => !rs.contains r || !d.contains r
+          | none => false)
+      | _ => true
+    | _, _ => true
+  | .elements => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (p, _, w) => !(decide (role n.fn p = .shows) || decide (role n.fn p = .closes)) || match Going.step g with
+        | .ends _ w' => (writes P x.1).all fun c => match dirty P fuel (c, x.2.after x.1) with
+          | some d => (news w w').all (!d.contains ·)
+          | none => false
+        | _ => true
+      | none => true
+    | _, _ => true
+  | .ended => match x.1.now, ns with
+    | .function f p _, n :: _ => !renders f || match turn p with
+      | .ends _ => match dirty P fuel x with
+        | some d => n.own.all (!d.contains ·)
+        | none => false
+      | _ => true
+    | _, _ => true
+  | .alone => match x.1.now with
+    | .instr g => match Going.step g with
+      | .calls f _ _ => ns.all fun n => (n.working role renders).isNone || !renders f
+      | _ => true
+    | _ => true
+  | .asks => match x.1.now with
+    | .instr g => match Going.step g with
+      | .needs _ => ns.all fun n => (n.working role renders).isNone
+      | _ => true
+    | _ => true
+  | .rest => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (_, _, w) => match Going.step g with
+        | .ends _ w' => decide (w'.rest = w.rest)
+        | _ => true
+      | none => true
+    | _, _ => true
+  | .meets => match x.1.now with
+    | .function f _ w => !renders f || decide (w.rest.who = who)
+    | _ => true
+
+end
+
+theorem is_working {role : Nat → Place → Role} {renders : Nat → Bool} {n : SNote} {m : Note mem (Tree.form lang)} (h : n.Is P m) (hr : renders m.fn = true) {p : Place} {vs : List Value}
+    {y : State (F := Tree.form lang) mem} (hn : m.now = some (p, vs, y)) (hh : (role m.fn p).isHook = false) : n.working role renders = some (p, vs, y.1.world mem) := by
+  have hnow := h.now
+  unfold SNote.working
+  cases hn' : n.now with
+  | none => rw [hn', hn] at hnow; exact hnow.elim
+  | some q =>
+    obtain ⟨p', vs', w⟩ := q
+    rw [hn', hn] at hnow
+    obtain ⟨rfl, rfl, rfl⟩ := hnow
+    rw [← h.fn]
+    simp only [hr, hh, Bool.not_false, Bool.and_self, ite_true]
+
+theorem pairs_mem {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β} (h : Pairs R xs ys) {y : β} (hy : y ∈ ys) : ∃ x ∈ xs, R x y := by
+  induction h with
+  | nil => cases hy
+  | cons h _ ih =>
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact ⟨_, List.mem_cons_self, h⟩
+    · obtain ⟨x, hx, h⟩ := ih hy; exact ⟨x, List.mem_cons_of_mem _ hx, h⟩
+
+/-- A rule that holds at each state of the runs of `g`. -/
+theorem keeps_says {role : Nat → Place → Role} {renders : Nat → Bool} {who : Num} {fuel : Nat} {g : Going} {r : Rule}
+    (h : ∀ {X ms}, Told (mem := mem) P role g X ms → ∃ x ns, SState.real x = X ∧ Pairs (SNote.Is P) ns ms ∧ keeps P role renders who fuel x ns r = true) :
+    r.Says P role foot (renders · = true) g := by
+  have mem_of {d : List Nat} {t : Nat} (h : (!d.contains t) = true) : t ∉ d := by simpa using h
+  cases r with
+  | looks =>
+    intro X ms m p vs y g' hw hg
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    obtain ⟨n, hn, his⟩ := pairs_mem hp hw.note
+    have hwk := is_working his hw.render hw.now hw.noHook
+    have hg : x.1.now = .instr g' := hg
+    simp only [keeps, hg] at hk
+    have hk := List.all_eq_true.1 hk n hn
+    rw [hwk] at hk
+    refine seen_sees hk fun t ht => ?_
+    simp only [Bool.or_eq_true, Bool.and_eq_true, Nat.blt_eq, List.contains_iff_mem] at ht
+    rcases ht with (ht | ht) | ht
+    · refine .inl ⟨?_, fun ho => mem_of ht.1.2 ((his.own t).1 ho), his.fixed t (mem_of ht.2)⟩
+      rw [his.since]; exact has_iff.2 ht.1.1
+    · exact .inr (.inl ((his.own t).2 ht))
+    · exact .inr (.inr (mem_news.1 ht))
+  | quiet =>
+    intro X ms m p vs y c hw hrole hs t ht hne
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    obtain ⟨n, hn, his⟩ := pairs_mem hp hw.note
+    have hwk := is_working his hw.render hw.now hw.noHook
+    have hk := List.all_eq_true.1 hk n hn
+    rw [hwk] at hk
+    rw [his.fn] at hrole ⊢
+    simp only [Bool.or_eq_true, decide_eq_true_eq, hrole, false_or] at hk
+    have hk := List.all_eq_true.1 (List.all_eq_true.1 hk c (nexts_writes P hs)) t (mem_changed hne)
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hk
+    rcases hk with (hk | hk) | hk
+    · exact absurd (Nat.blt_eq.mpr (has_iff.1 ht)) fun e => by have := hk.symm.trans e; cases this
+    · exact .inl (mem_news.1 hk)
+    · refine .inr ⟨hk.1, .ref t, hk.2, fun ho => ?_⟩
+      exact (only_iff (X := Value)).1 ho t List.mem_cons_self rfl
+  | reads =>
+    intro X ms m p vs y g' v w hw hrole hg hs
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends (.value v) w := hs
+      rw [his.fn] at hrole
+      simp only [keeps, hg, hwk, hrole, hs, decide_true, Bool.not_true, Bool.false_or] at hk
+      exact (only_iff (X := Value)).2 fun t ht => has_iff.2 (all_lt.1 hk t ht)
+  | given =>
+    intro f p w b o ms m op vs hT hr ht hrole t ho hreach
+    obtain ⟨x, ns, hx, hp, hk⟩ := h hT
+    cases hp with
+    | cons his =>
+      have hc : x.1 = ⟨.function f p w, b⟩ := congrArg Prod.fst hx
+      have hr : renders f = true := hr
+      have ht : turn p = .runs op vs := ht
+      simp only [keeps, hc, hr, ht, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
+      have hk := hk.resolve_left fun h => hrole.elim h.1 h.2
+      obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hk
+      split at h₃
+      · next d hd =>
+        have h₃ := List.all_eq_true.1 h₃ t ((his.own t).1 ho)
+        rcases Bool.or_eq_true_iff.1 h₃ with h₃ | h₃
+        · exact absurd (reach_found h₁ h₂ hreach) (mem_of h₃)
+        · exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of h₃⟩
+      · cases h₃
+  | elements =>
+    intro X ms m p vs y g' e w c hw hrole hg hs hc t ht
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends e w := hs
+      rw [his.fn] at hrole
+      simp only [keeps, hg, hwk, hs, Bool.or_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
+      have hk := List.all_eq_true.1 (hk.resolve_left fun h => hrole.elim h.1 h.2) c (nexts_writes P hc)
+      split at hk
+      · next d hd =>
+        refine clean_fixed ⟨fuel, (c, x.2.after x.1), d, ?_, hd, mem_of (List.all_eq_true.1 hk t (mem_news.2 ht))⟩
+        show (c, _) = (c, _); rw [real_after P]; rfl
+      · cases hk
+  | ended =>
+    intro f p w b o ms m e hT hr ht t ho
+    obtain ⟨x, ns, hx, hp, hk⟩ := h hT
+    cases hp with
+    | cons his =>
+      have hc : x.1 = ⟨.function f p w, b⟩ := congrArg Prod.fst hx
+      have hr : renders f = true := hr
+      have ht : turn p = .ends e := ht
+      simp only [keeps, hc, hr, ht, Bool.not_true, Bool.false_or] at hk
+      split at hk
+      · next d hd => exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of (List.all_eq_true.1 hk t ((his.own t).1 ho))⟩
+      · cases hk
+  | alone =>
+    intro X ms m p vs y g' f us w hw hg hs hr
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    obtain ⟨n, hn, his⟩ := pairs_mem hp hw.note
+    have hwk := is_working his hw.render hw.now hw.noHook
+    have hg : x.1.now = .instr g' := hg
+    have hs : Going.step g' = .calls f us w := hs
+    simp only [keeps, hg, hs] at hk
+    have hk := List.all_eq_true.1 hk n hn
+    have hr : renders f = true := hr
+    simp only [hwk, hr, Option.isNone_some, Bool.not_true, Bool.or_self] at hk
+    cases hk
+  | asks =>
+    intro X ms m p vs y g' k hw hg hs
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    obtain ⟨n, hn, his⟩ := pairs_mem hp hw.note
+    have hwk := is_working his hw.render hw.now hw.noHook
+    have hg : x.1.now = .instr g' := hg
+    have hs : Going.step g' = .needs k := hs
+    simp only [keeps, hg, hs] at hk
+    have hk := List.all_eq_true.1 hk n hn
+    rw [hwk] at hk; cases hk
+  | rest =>
+    intro X ms m p vs y g' e w hw hg hs
+    obtain ⟨x, ns, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends e w := hs
+      simp only [keeps, hg, hwk, hs, decide_eq_true_eq] at hk
+      exact hk
+  | meets =>
+    intro f p p' w w' b b' o o' hA hB hr
+    have told {Y} (h : After P (⟨.instr g, []⟩, .none mem) Y) : ∃ ms, Told (mem := mem) P role g Y ms := by
+      induction h with
+      | here => exact ⟨_, .start⟩
+      | more _ hs ih =>
+        obtain ⟨ms, ih⟩ := ih
+        cases hs with
+        | writes hs hk => exact ⟨_, .writes ih hs hk⟩
+        | reuses hc hr => exact ⟨_, .reuses ih hc hr⟩
+    have hr : renders f = true := hr
+    have one {p w b o} (h' : After P (⟨.instr g, []⟩, .none mem) (⟨.function f p w, b⟩, o)) : (World.rest w).who = who := by
+      obtain ⟨ms, hT⟩ := told h'
+      obtain ⟨x, ns, hx, _, hk⟩ := h hT
+      have hc : x.1 = ⟨.function f p w, b⟩ := congrArg Prod.fst hx
+      simp only [keeps, hc, hr, Bool.not_true, Bool.false_or, decide_eq_true_eq] at hk
+      exact hk
+    exact (one (hA.trans hB)).trans (one hA).symm
+
+/-! ## All states -/
+
+section
+variable (P) (role : Nat → Place → Role) (renders : Nat → Bool) (who : Num) (fuel : Nat) (rules : List Rule)
+
+/-- All runs from here come to an end after at most so many steps, and these rules hold all the way. -/
+def explore : Nat → SState → List SNote → Bool
+  | 0, _, _ => false
+  | n + 1, x, ns =>
+    rules.all (keeps P role renders who fuel x ns) &&
+    ((writes P x.1).filter (leaves x.2 x.1)).all (fun c => match snotes P role fuel x (c, x.2.after x.1) ns with
+      | some ns' => explore n (c, x.2.after x.1) ns'
+      | none => false) &&
+    (reuses x).all fun x' => explore n x' ns
+
+/-- The state that a run of `g` begins in. -/
+def begin_ (g : Going) : SState := (⟨.instr g, []⟩, {})
+
+end
+
+/-- A program whose runs are all explored keeps the rules that were looked at. -/
+theorem explore_says {role : Nat → Place → Role} {renders : Nat → Bool} {who : Num} {fuel n : Nat} {rules : List Rule} {g : Going}
+    (h : explore P role renders who fuel rules n (begin_ g) [] = true) {r : Rule} (hr : r ∈ rules) : r.Says P role foot (renders · = true) g := by
+  refine keeps_says (who := who) (fuel := fuel) fun {X ms} hT => ?_
+  have : ∃ n x ns, SState.real x = X ∧ Pairs (SNote.Is P) ns ms ∧ explore P role renders who fuel rules n x ns = true := by
+    induction hT with
+    | start =>
+      refine ⟨n, begin_ g, [], ?_, .nil, h⟩
+      show (_, SPast.real {}) = (_, _)
+      unfold SPast.real
+      congr 2
+      · funext _ _; exact propext ⟨fun h => (by cases h), fun h => h.elim⟩
+      · funext _; exact propext ⟨fun h => (by cases h), fun h => h.elim⟩
+    | @writes c o c' ms _ hs hk ih =>
+      obtain ⟨n, x, ns, hx, hp, he⟩ := ih
+      cases n with
+      | zero => cases he
+      | succ n =>
+        obtain ⟨c₀, o₀⟩ := x
+        cases hx
+        unfold explore at he
+        simp only [Bool.and_eq_true] at he
+        have he := List.all_eq_true.1 he.1.2 c' (List.mem_filter.2 ⟨nexts_writes P hs, leaves_iff.2 hk⟩)
+        split at he
+        · next ns' hn =>
+          have hreal : SState.real (c', o₀.after c₀) = (c', o₀.real.after P c₀) := by show (c', _) = (c', _); rw [real_after P]
+          refine ⟨n, _, ns', hreal, ?_, he⟩
+          have := notes_is hp hn
+          rw [hreal] at this
+          exact this
+        · cases he
+    | @reuses f p w w' below o call calls s ms _ hc hr' ih =>
+      obtain ⟨n, x, ns, hx, hp, he⟩ := ih
+      cases n with
+      | zero => cases he
+      | succ n =>
+        obtain ⟨c₀, o₀⟩ := x
+        cases hx
+        rcases nexts_reuses hc hr' with h' | ⟨x', hx', h'⟩
+        · exact ⟨n + 1, _, ns, h'.symm, hp, he⟩
+        · unfold explore at he
+          simp only [Bool.and_eq_true] at he
+          exact ⟨n, x', ns, h', hp, List.all_eq_true.1 he.2 x' hx'⟩
+  obtain ⟨n, x, ns, hx, hp, he⟩ := this
+  cases n with
+  | zero => cases he
+  | succ n =>
+    unfold explore at he
+    simp only [Bool.and_eq_true] at he
+    exact ⟨x, ns, hx, hp, List.all_eq_true.1 he.1.1 r hr⟩
+
 end ReactCompiler.Small
