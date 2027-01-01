@@ -177,10 +177,11 @@ abbrev SCache := List (Nat × Entry lang)
 def cache (l : SCache) : Cache lang := fun b => (l.find? fun q => Nat.beq b q.1).map Prod.snd
 
 structure SCaches where
-  now : List (World × SCache) := []
-  left : List (Nat × World × SCache) := []
+  next : Option (Ticket lang) := none
+  now : List (Ticket lang × SCache) := []
+  left : List (Ticket lang × SCache) := []
 
-def SCaches.real (k : SCaches) : Caches lang := ⟨k.now.map fun q => (q.1, cache q.2), fun f u κ => ∃ q ∈ k.left, f = q.1 ∧ u = q.2.1 ∧ κ = cache q.2.2⟩
+def SCaches.real (k : SCaches) : Caches lang := ⟨k.next, k.now.map fun q => (q.1, cache q.2), fun t κ => ∃ q ∈ k.left, t = q.1 ∧ κ = cache q.2⟩
 
 def keep (l : SCache) (p : Place) : SCache := match Blocks.leaves p with
   | some (s, vars) => match dependencies s vars with
@@ -205,17 +206,25 @@ theorem cache_keep (l : SCache) (p : Place) : cache (keep l p) = (cache l).after
       · rw [ite_eq_left h, show Nat.beq b s.id = true from h ▸ Nat.beq_refl b]; rfl
       · rw [ite_eq_right h, show Nat.beq b s.id = false from Bool.eq_false_iff.2 fun e => h (Nat.eq_of_beq_eq_true e)]; rfl
 
+section
+variable (P : Prog) (component : Nat → Bool)
+
+def SCaches.ticket (k : SCaches) (below : List (Layer (Tree.form lang))) (w : World) : Ticket lang := k.real.ticket (reacts component) below w
+
 def SCaches.after (κ : SCache) (k : SCaches) : Conf (Tree.form lang) → SCaches
-  | ⟨.instr g, _⟩ => match Going.step g with
-    | .calls _ _ w => { k with now := (w, κ) :: k.now }
+  | ⟨.instr g, b⟩ => match Going.step g with
+    | .calls f _ w =>
+      let t := k.ticket component b w
+      { k with next := some { t with number := if asks (P f) then t.number + 1 else t.number }, now := (t, κ) :: k.now }
     | _ => k
   | ⟨.function f p _, _⟩ => match k.now with
     | [] => k
-    | (u, κ) :: now => match turn p with
-      | .ends _ => ⟨now, (f, u, κ) :: k.left⟩
-      | _ => { k with now := (u, keep κ p) :: now }
+    | (t, κ) :: now => match turn p with
+      | .ends _ => { k with now, left := if asks (P f) then (t, κ) :: k.left else k.left }
+      | _ => { k with now := (t, keep κ p) :: now }
 
-theorem caches_after (κ : SCache) (k : SCaches) (c : Conf (Tree.form lang)) : (k.after κ c).real = k.real.after (cache κ) c := by
+
+theorem caches_after (κ : SCache) (k : SCaches) (c : Conf (Tree.form lang)) : (k.after P component κ c).real = k.real.after (reacts component) P (cache κ) c := by
   obtain ⟨now, b⟩ := c
   cases now with
   | instr g =>
@@ -226,29 +235,31 @@ theorem caches_after (κ : SCache) (k : SCaches) (c : Conf (Tree.form lang)) : (
       have hk' : k.real.now = [] := by show k.now.map _ = _; rw [hk]; rfl
       simp only [SCaches.after, Caches.after, hk, hk']
     | cons q now =>
-      obtain ⟨u, l⟩ := q
-      have hk' : k.real.now = (u, cache l) :: now.map fun q => (q.1, cache q.2) := by show k.now.map _ = _; rw [hk]; rfl
-      have same : SCaches.real { k with now := (u, keep l p) :: now } = { k.real with now := (u, (cache l).after p) :: now.map fun q => (q.1, cache q.2) } := by
+      obtain ⟨t, l⟩ := q
+      have hk' : k.real.now = (t, cache l) :: now.map fun q => (q.1, cache q.2) := by show k.now.map _ = _; rw [hk]; rfl
+      have same : SCaches.real { k with now := (t, keep l p) :: now } = { k.real with now := (t, (cache l).after p) :: now.map fun q => (q.1, cache q.2) } := by
         unfold SCaches.real
-        exact congrArg (fun κ' => (⟨(u, κ') :: now.map fun q => (q.1, cache q.2), fun f u κ => ∃ q ∈ k.left, f = q.1 ∧ u = q.2.1 ∧ κ = cache q.2.2⟩ : Caches lang)) (cache_keep l p)
+        exact congrArg (fun κ' => (⟨k.next, (t, κ') :: now.map fun q => (q.1, cache q.2), fun t κ => ∃ q ∈ k.left, t = q.1 ∧ κ = cache q.2⟩ : Caches lang)) (cache_keep l p)
       cases hp : turn p with
       | ends e =>
         simp only [SCaches.after, Caches.after, hk, hk', hp]
         unfold SCaches.real
         congr 1
-        funext h v κ'
-        refine propext ⟨?_, ?_⟩
-        · rintro ⟨q, hq, h₁, h₂, h₃⟩
-          rcases List.mem_cons.1 hq with rfl | hq
-          · exact .inr ⟨h₁, h₂, h₃⟩
-          · exact .inl ⟨q, hq, h₁, h₂, h₃⟩
-        · rintro (⟨q, hq, h₁, h₂, h₃⟩ | ⟨h₁, h₂, h₃⟩)
-          · exact ⟨q, List.mem_cons_of_mem _ hq, h₁, h₂, h₃⟩
-          · exact ⟨_, List.mem_cons_self, h₁, h₂, h₃⟩
+        funext v κ'
+        cases ha : asks (P f) with
+        | false => exact propext ⟨.inl, fun h => h.elim id fun h => by cases h.1⟩
+        | true =>
+          refine propext ⟨?_, ?_⟩
+          · rintro ⟨q, hq, h₁, h₂⟩
+            rcases List.mem_cons.1 hq with rfl | hq
+            · exact .inr ⟨rfl, h₁, h₂⟩
+            · exact .inl ⟨q, hq, h₁, h₂⟩
+          · rintro (⟨q, hq, h₁, h₂⟩ | ⟨_, h₁, h₂⟩)
+            · exact ⟨q, List.mem_cons_of_mem _ hq, h₁, h₂⟩
+            · exact ⟨_, List.mem_cons_self, h₁, h₂⟩
       | goes | runs | stops => simp only [SCaches.after, Caches.after, hk, hk', hp]; exact same
 
-section
-variable (P : Prog) (same : Value → Value → Prop) [∀ v w, Decidable (same v w)]
+variable (same : Value → Value → Prop) [∀ v w, Decidable (same v w)]
 
 def sameAll : List Value → List Value → Bool
   | [], [] => true
@@ -256,29 +267,34 @@ def sameAll : List Value → List Value → Bool
   | _, _ => false
 
 /-- A block is skipped if it can be. -/
-def skip (x : Conf (Tree.form lang) × SCaches) : Option (Conf (Tree.form lang) × SCaches) := match x with
-  | (⟨.function f (.inside (.stmts (.scope s _ :: rest)) around vars) w, below⟩, k) => match k.now with
-    | (_, κ) :: _ => match cache κ s.id, dependencies s vars with
-      | some e, some deps => match sameAll same e.deps deps with
-        | true => match done (vars.setEach (outputs s) e.gives) (.scope s :: .stmts rest :: around) with
-          | .goes p => some (⟨.function f p w, below⟩, k)
-          | _ => none
-        | false => none
-      | _, _ => none
-    | [] => none
+def skip (x : Conf (Tree.form lang) × SCaches) : Option (Conf (Tree.form lang)) := match x.1, x.2.now with
+  | ⟨.function f (.inside (.stmts (.scope s _ :: rest)) around vars) w, below⟩, (_, κ) :: _ => match cache κ s.id, dependencies s vars with
+    | some e, some deps => match sameAll same e.deps deps with
+      | true => match done (vars.setEach (outputs s) e.gives) (.scope s :: .stmts rest :: around) with
+        | .goes p => some ⟨.function f p w, below⟩
+        | _ => none
+      | false => none
+    | _, _ => none
+  | _, _ => none
+
+/-- The call that begins with the next step, and the ticket that it has. -/
+def call (x : Conf (Tree.form lang) × SCaches) : Option (Nat × Ticket lang) := match x.1.now with
+  | .instr g => match Going.step g with
+    | .calls f _ w => some (f, x.2.ticket component x.1.below w)
+    | _ => none
   | _ => none
 
-/-- What the last call of this function has left. -/
-def newest (k : SCaches) (c : Conf (Tree.form lang)) : SCache := match c.now with
-  | .instr g => match Going.step g with
-    | .calls f _ _ => match k.left.find? fun q => Nat.beq q.1 f with
-      | some q => q.2.2
-      | none => []
-    | _ => []
-  | _ => []
+/-- The newest cache with the ticket of the next call. -/
+def newest (x : Conf (Tree.form lang) × SCaches) : SCache := match call component x with
+  | some (f, t) => match asks (P f), x.2.left.find? fun q => Nat.beq q.1.number t.number && near q.1.began t.began with
+    | true, some q => q.2
+    | _, _ => []
+  | none => []
 
-/-- There is one instance of each component. -/
-abbrev near : World → World → Prop := fun _ _ => True
+/-- React refuses a cache. -/
+def refuses (x : Conf (Tree.form lang) × SCaches) : Bool := match call component x with
+  | some (f, t) => asks (P f) && !near t.began t.began
+  | none => false
 
 theorem sameAll_pairs : ∀ {vs ws : List Value}, sameAll same vs ws = true → Pairs same vs ws
   | [], [], _ => .nil
@@ -286,79 +302,132 @@ theorem sameAll_pairs : ∀ {vs ws : List Value}, sameAll same vs ws = true → 
     simp only [sameAll, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .cons h.1 (sameAll_pairs h.2)
 
-theorem skip_skips {x y : Conf (Tree.form lang) × SCaches} (h : skip same x = some y) : Skips same (x.1, x.2.real) (y.1, y.2.real) := by
+theorem skip_skips {x : Conf (Tree.form lang) × SCaches} {c : Conf (Tree.form lang)} (h : skip same x = some c) : ∃ t κ now, x.2.real.now = (t, κ) :: now ∧ Skips same κ x.1 c := by
+  obtain ⟨d, k⟩ := x
   unfold skip at h
   split at h
-  · next f s body rest around vars w below k =>
+  · next f s body rest around vars w below t κ now hd hk =>
+    simp only at hd hk
+    subst hd
     split at h
-    · next u κ now hk =>
+    · next e deps he hdeps =>
       split at h
-      · next e deps he hd =>
+      · next hs =>
         split at h
-        · next hs =>
-          split at h
-          · next p hp =>
-            cases h
-            exact .mk (by show k.now.map _ = _; rw [hk]; rfl) he hd (sameAll_pairs same hs) hp
-          · cases h
+        · next p hp =>
+          cases h
+          exact ⟨t, cache κ, now.map fun q => (q.1, cache q.2), by show k.now.map _ = _; rw [hk]; rfl, .mk he hdeps (sameAll_pairs same hs) hp⟩
         · cases h
       · cases h
     · cases h
   · cases h
 
-/-- The log at the end of the run that skips all that it can, when these numbers come from outside. -/
-def shows : Nat → List Num → Conf (Tree.form lang) × SCaches → Option (List Value)
+theorem call_some {x : Conf (Tree.form lang) × SCaches} {f : Nat} {t : Ticket lang} (h : call component x = some (f, t)) :
+    ∃ g vs w, x.1.now = .instr g ∧ Going.step g = .calls f vs w ∧ t = x.2.ticket component x.1.below w := by
+  unfold call at h
+  split at h
+  · next g hn =>
+    split at h
+    · next f' vs w hg => cases h; exact ⟨g, vs, w, hn, hg, rfl⟩
+    · cases h
+  · cases h
+
+theorem refuses_real {x : Conf (Tree.form lang) × SCaches} (h : refuses P component x = true) : x.2.real.Refuses (reacts component) P x.1 := by
+  unfold refuses at h
+  split at h
+  · next f t hc =>
+    obtain ⟨g, vs, w, hn, hg, rfl⟩ := call_some component hc
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨g, f, vs, w, hn, hg, h.1, fun hnear => by have := h.2.symm.trans hnear; cases this⟩
+  · cases h
+
+theorem newest_gives (x : Conf (Tree.form lang) × SCaches) : x.2.real.Gives (reacts component) P x.1 (cache (newest P component x)) := by
+  intro g hn f vs w hg
+  have hc : call component x = some (f, x.2.ticket component x.1.below w) := by
+    have hg : Going.step g = .calls f vs w := hg
+    unfold call
+    simp only [hn, hg]
+  unfold newest
+  simp only [hc]
+  cases ha : asks (P f) with
+  | false => exact .inl rfl
+  | true =>
+    cases hq : x.2.left.find? fun q => Nat.beq q.1.number (x.2.ticket component x.1.below w).number && near q.1.began (x.2.ticket component x.1.below w).began with
+    | none => exact .inl rfl
+    | some q =>
+      have h := List.find?_some (p := fun q : Ticket lang × SCache => Nat.beq q.1.number (x.2.ticket component x.1.below w).number && near q.1.began (x.2.ticket component x.1.below w).began) hq
+      simp only [Bool.and_eq_true] at h
+      refine .inr ⟨rfl, q.1.began, ⟨q, List.mem_of_find?_eq_some hq, ?_, rfl⟩, h.2⟩
+      obtain ⟨⟨u, n⟩, l⟩ := q
+      exact congrArg (Ticket.mk u) (Nat.eq_of_beq_eq_true h.1).symm
+
+/-- How a run comes to its end. -/
+inductive Shown where
+  | log (l : List Value)
+  | refused
+deriving DecidableEq, Repr
+
+/-- The end of the run that skips all that it can, when these numbers come from outside. -/
+def shows : Nat → List Num → Conf (Tree.form lang) × SCaches → Option Shown
   | 0, _, _ => none
   | n + 1, answers, x => match skip same x with
-    | some y => shows n answers y
-    | none => match step P x.1 with
-      | .next c => shows n answers (c, x.2.after (newest x.2 x.1) x.1)
-      | .needs _ k => match answers with
-        | a :: answers => match k a with
-          | some c => shows n answers (c, x.2)
-          | none => none
-        | [] => none
-      | .ended _ w => match answers with
-        | [] => some w.rest.log
+    | some c => shows n answers (c, x.2)
+    | none => match refuses P component x with
+      | true => match answers with
+        | [] => some .refused
         | _ => none
-      | .stopped => none
+      | false => match step P x.1 with
+        | .next c => shows n answers (c, x.2.after P component (newest P component x) x.1)
+        | .needs _ k => match answers with
+          | a :: answers => match k a with
+            | some c => shows n answers (c, x.2)
+            | none => none
+          | [] => none
+        | .ended _ w => match answers with
+          | [] => some (.log w.rest.log)
+          | _ => none
+        | .stopped => none
 
-theorem shows_to {n : Nat} {answers : List Num} {x : Conf (Tree.form lang) × SCaches} {l : List Value} (h : shows P same n answers x = some l) :
-    ∃ t b e w, (remembering near same P).To (x.1, x.2.real) t b ∧ (remembering near same P).ends b e w ∧ t.map Prod.snd = answers ∧ (World.rest w).log = l := by
+/-- A run that is here comes to this end. -/
+def ShownAt (b : (remembering (reacts component) P same).State) : Shown → Prop
+  | .log l => ∃ e w, (remembering (reacts component) P same).ends b e w ∧ (World.rest w).log = l
+  | .refused => (remembering (reacts component) P same).stops b
+
+theorem shows_to {n : Nat} {answers : List Num} {x : Conf (Tree.form lang) × SCaches} {l : Shown} (h : shows P component same n answers x = some l) :
+    ∃ t b, (remembering (reacts component) P same).To (x.1, x.2.real) t b ∧ t.map Prod.snd = answers ∧ ShownAt P component same b l := by
   induction n generalizing answers x with
   | zero => cases h
   | succ n ih =>
     unfold shows at h
     split at h
-    · next y hy =>
-      obtain ⟨t, b, e, w, h₁, h₂⟩ := ih h
-      exact ⟨t, b, e, w, .next (R := remembering near same P) (s' := (y.1, y.2.real)) (.inr (skip_skips same hy)) h₁, h₂⟩
+    · next c hc =>
+      obtain ⟨t, b, h₁, h₂⟩ := ih h
+      obtain ⟨t', κ, now, hn, hs⟩ := skip_skips same hc
+      exact ⟨t, b, .next (R := remembering (reacts component) P same) (s' := (c, x.2.real)) (.inr ⟨t', κ, now, hn, hs, rfl⟩) h₁, h₂⟩
     · split at h
-      · next c hc =>
-        obtain ⟨t, b, e, w, h₁, h₂⟩ := ih h
-        refine ⟨t, b, e, w, .next (R := remembering near same P) (.inl ⟨cache (newest x.2 x.1), ?_, hc, caches_after _ _ _⟩) h₁, h₂⟩
-        intro g hg f vs u hs
-        have hg : x.1.now = .instr g := hg
-        have hs : Going.step g = .calls f vs u := hs
-        unfold newest
-        simp only [hg, hs]
-        cases hf : x.2.left.find? fun q => Nat.beq q.1 f with
-        | none => exact .inl rfl
-        | some q => exact .inr ⟨q.2.1, ⟨q, List.mem_of_find?_eq_some hf, (Nat.eq_of_beq_eq_true (List.find?_some (p := fun q : Nat × World × SCache => Nat.beq q.1 f) hf)).symm, rfl, rfl⟩, trivial⟩
-      · next g k hk =>
+      · next hr =>
         split at h
-        · next a answers =>
+        · cases h; exact ⟨[], _, .here, rfl, .inr (refuses_real P component hr)⟩
+        · cases h
+      · split at h
+        · next c hc =>
+          obtain ⟨t, b, h₁, h₂⟩ := ih h
+          exact ⟨t, b, .next (R := remembering (reacts component) P same) (.inl ⟨cache (newest P component x), newest_gives P component x, hc, caches_after P component _ _ _⟩) h₁, h₂⟩
+        · next g k hk =>
           split at h
-          · next c hc =>
-            obtain ⟨t, b, e, w, h₁, h₂, h₃, h₄⟩ := ih h
-            exact ⟨(g, a) :: t, b, e, w, .gets (R := remembering near same P) (s := (x.1, x.2.real)) (s' := (c, x.2.real)) ⟨k, hk⟩ ⟨g, k, hk, hc, rfl⟩ h₁, h₂, by rw [List.map_cons, h₃], h₄⟩
+          · next a answers =>
+            split at h
+            · next c hc =>
+              obtain ⟨t, b, h₁, h₂, h₃⟩ := ih h
+              exact ⟨(g, a) :: t, b, .gets (R := remembering (reacts component) P same) (s := (x.1, x.2.real)) (s' := (c, x.2.real)) ⟨k, hk⟩ ⟨g, k, hk, hc, rfl⟩ h₁,
+                by rw [List.map_cons, h₂], h₃⟩
+            · cases h
+          · cases h
+        · next e w hs =>
+          split at h
+          · cases h; exact ⟨[], _, .here, rfl, e, w, hs, rfl⟩
           · cases h
         · cases h
-      · next e w hs =>
-        split at h
-        · cases h; exact ⟨[], _, e, w, .here, hs, rfl, rfl⟩
-        · cases h
-      · cases h
 
 end
 
@@ -382,15 +451,21 @@ theorem log_same {m : Match} {d e : End Value} {u w : World} (h : likeness.Sees 
 /-- No object is in one of these logs. -/
 def bare (ls : List (List Value)) : Bool := ls.all fun l => (Holds.refs l).isEmpty
 
+/-- Something else than these logs. -/
+def Shown.other (ls : List (List Value)) : Shown → Bool
+  | .log l => !ls.contains l
+  | .refused => true
+
 section
-variable {P : Prog} {same : Value → Value → Prop} [∀ v w, Decidable (same v w)] {g : Going} {logs : List Num → List (List Value)} {n : Nat} {answers : List Num} {l : List Value}
+variable {P : Prog} {component : Nat → Bool} {same : Value → Value → Prop} [∀ v w, Decidable (same v w)] {g : Going} {logs : List Num → List (List Value)} {n : Nat} {answers : List Num}
+  {l : Shown}
 
 omit [∀ v w, Decidable (same v w)] in
-theorem starts_real : ((⟨.instr g, []⟩, ({} : SCaches).real) : Conf (Tree.form lang) × Caches lang) = (remembering near same P).start g := by
+theorem starts_real : ((⟨.instr g, []⟩, ({} : SCaches).real) : Conf (Tree.form lang) × Caches lang) = (remembering (reacts component) P same).start g := by
   show (_, _) = (_, _)
   unfold SCaches.real
   congr 2
-  funext _ _ _
+  funext _ _
   exact propext ⟨fun ⟨_, h, _⟩ => (by cases h), fun h => h.elim⟩
 
 theorem heard_same {t t' : List (Going × Num)} (h : Heard likeness t' t) : t'.map Prod.snd = t.map Prod.snd := by
@@ -398,43 +473,40 @@ theorem heard_same {t t' : List (Going × Num)} (h : Heard likeness t' t) : t'.m
   | nil => rfl
   | cons h _ ih => rw [List.map_cons, List.map_cons, ih, h.2]
 
+/-- When all runs of `A` come to an end with one of these logs, and this program shows something else, `A` doesn't cover it. -/
+theorem not_covered {A : Runs lang} (hends : ∀ {t a}, A.To (A.start g) t a → ∀ e w, A.ends a e w → (logs (t.map Prod.snd)).contains (World.rest w).log = true)
+    (hstops : ∀ {t a}, A.To (A.start g) t a → ¬A.stops a) (hs : shows P component same n answers (⟨.instr g, []⟩, {}) = some l) (hb : bare (logs answers) = true)
+    (hl : l.other (logs answers) = true) : ¬Covers likeness g A (remembering (reacts component) P same) := by
+  intro hc
+  cases l with
+  | refused =>
+    obtain ⟨t, b, ht, ha, hend⟩ := shows_to P component same hs
+    rw [starts_real] at ht
+    obtain ⟨_, _, _, _, _, _, hto, hst⟩ := hc.stops ht hend
+    exact hstops hto hst
+  | log l =>
+    obtain ⟨t, b, ht, ha, e, w, he, rfl⟩ := shows_to P component same hs
+    rw [starts_real] at ht
+    rcases hc.shows ht (.ended he) with ⟨t', a, m, s', hh, hto, hsh, hse⟩ | ⟨_, _, _, _, _, _, hto, hst⟩
+    · cases hsh with
+      | waits => cases hse
+      | @ended e' w' hw' =>
+        have hgood := hends hto e' w' hw'
+        rw [heard_same hh, ha] at hgood
+        have hbare : Holds.refs (World.rest w').log = [] := List.isEmpty_iff.1 (List.all_eq_true.1 hb _ (List.contains_iff_mem.1 hgood))
+        simp only [Shown.other, log_same hse hbare, hgood, Bool.not_true] at hl
+        cases hl
+    · exact hstops hto hst
+
 /-- A program that shows something else when it remembers its blocks: none of its runs with reuse has this log. -/
-theorem wrong (h : outcomes P (fun heard l => (logs heard).contains l) n [] (begin_ g) = true) (hs : shows P same n answers (⟨.instr g, []⟩, {}) = some l)
-    (hb : bare (logs answers) = true) (hl : (logs answers).contains l = false) : ¬Safe mem likeness g P (remembering near same P) := by
-  intro ⟨hc, _⟩
-  obtain ⟨t, b, e, w, ht, he, ha, hw⟩ := shows_to P same hs
-  rw [starts_real] at ht
-  rcases hc.shows ht (.ended he) with ⟨t', a, m, s', hh, hto, hsh, hse⟩ | ⟨t₁, t₂, t', a, _, _, hto, hst⟩
-  · cases hsh with
-    | waits => cases hse
-    | @ended e' w' hends =>
-      have hgood := (outcomes_all h hto).1 e' w' hends
-      rw [heard_same hh, ha] at hgood
-      have hmem := List.contains_iff_mem.1 hgood
-      have hbare : Holds.refs (World.rest w').log = [] := List.isEmpty_iff.1 (List.all_eq_true.1 hb _ hmem)
-      rw [log_same hse hbare] at hw
-      rw [hw, hl] at hgood
-      cases hgood
-  · exact (outcomes_all h hto).2 hst
+theorem wrong (h : outcomes P (fun heard l => (logs heard).contains l) n [] (begin_ g) = true) (hs : shows P component same n answers (⟨.instr g, []⟩, {}) = some l)
+    (hb : bare (logs answers) = true) (hl : l.other (logs answers) = true) : ¬Safe mem likeness g P (remembering (reacts component) P same) := fun hsafe =>
+  not_covered (A := reusing mem P) (fun ht => (outcomes_all h ht).1) (fun ht => (outcomes_all h ht).2) hs hb hl hsafe.1
 
 /-- The same for the runs without reuse. -/
-theorem not_exact (h : outcome P (fun heard l => (logs heard).contains l) n [] ⟨.instr g, []⟩ = true) (hs : shows P same n answers (⟨.instr g, []⟩, {}) = some l)
-    (hb : bare (logs answers) = true) (hl : (logs answers).contains l = false) : ¬Exact likeness g P (remembering near same P) := by
-  intro ⟨hc, _⟩
-  obtain ⟨t, b, e, w, ht, he, ha, hw⟩ := shows_to P same hs
-  rw [starts_real] at ht
-  rcases hc.shows ht (.ended he) with ⟨t', a, m, s', hh, hto, hsh, hse⟩ | ⟨t₁, t₂, t', a, _, _, hto, hst⟩
-  · cases hsh with
-    | waits => cases hse
-    | @ended e' w' hends =>
-      have hgood := (outcome_all hto h).1 e' w' hends
-      rw [List.nil_append, heard_same hh, ha] at hgood
-      have hmem := List.contains_iff_mem.1 hgood
-      have hbare : Holds.refs (World.rest w').log = [] := List.isEmpty_iff.1 (List.all_eq_true.1 hb _ hmem)
-      rw [log_same hse hbare] at hw
-      rw [hw, hl] at hgood
-      cases hgood
-  · exact (outcome_all hto h).2 hst
+theorem not_exact (h : outcome P (fun heard l => (logs heard).contains l) n [] ⟨.instr g, []⟩ = true) (hs : shows P component same n answers (⟨.instr g, []⟩, {}) = some l)
+    (hb : bare (logs answers) = true) (hl : l.other (logs answers) = true) : ¬Exact likeness g P (remembering (reacts component) P same) := fun hexact =>
+  not_covered (A := plain P) (fun ht => by have := (outcome_all ht h).1; simpa only [List.nil_append] using this) (fun ht => (outcome_all ht h).2) hs hb hl hexact.1
 
 end
 

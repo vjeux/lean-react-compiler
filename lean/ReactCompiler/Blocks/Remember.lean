@@ -95,17 +95,17 @@ def Caches.ticket (k : Caches M) (below : List (Layer (Tree.form M))) (w : M.Wor
   | true, some t => t
   | _, _ => ⟨w, 0⟩
 
-/-- The caches after a step. A call that begins has got `κ`, and a call that ends leaves its cache. -/
+/-- The caches after a step. A call that begins has got `κ`, and a call that asked for its cache leaves it when it ends. -/
 def Caches.after (κ : Cache M) (k : Caches M) : Conf (Tree.form M) → Caches M
   | ⟨.instr g, b⟩ => match M.step g with
     | .calls f _ w =>
       let t := k.ticket R b w
       { k with next := some { t with number := if asks (P f) then t.number + 1 else t.number }, now := (t, κ) :: k.now }
     | _ => k
-  | ⟨.function _ p _, _⟩ => match k.now with
+  | ⟨.function f p _, _⟩ => match k.now with
     | [] => k
     | (t, κ) :: now => match turn p with
-      | .ends _ => { k with now, left := fun t' κ' => k.left t' κ' ∨ t' = t ∧ κ' = κ }
+      | .ends _ => { k with now, left := fun t' κ' => k.left t' κ' ∨ asks (P f) = true ∧ t' = t ∧ κ' = κ }
       | _ => { k with now := (t, κ.after p) :: now }
 
 /-- What React gives to a call that begins with the next step: an empty cache, or one that a call with the same number has left in the same instance of the component. -/

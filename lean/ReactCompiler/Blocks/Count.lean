@@ -61,7 +61,7 @@ theorem Tickets.grows {l l' : List (M.World × List M.Fn)} (hg : Grows P l l') {
 /-- React's count goes together with what was rendered in the first run, `l`, in which the functions `fs` are running. `k` are the caches without the count. -/
 structure Counted (L : Likeness M) (P : Program (Tree.form M)) (component : M.Fn → Bool) (l : List (M.World × List M.Fn)) (fs : List M.Fn) (K : Caches M) (k : Named M) : Prop where
   now : Tickets L P l fs K.now k.now
-  left : ∀ t κ, K.left t κ → κ = .empty ∨ ∃ f, Asked L P l f t ∧ k.left f κ
+  left : ∀ t κ, K.left t κ → ∃ f, Asked L P l f t ∧ k.left f κ
   next : fs.any component = true → ∃ u hs tl t, l = (u, hs) :: tl ∧ K.next = some t ∧ (∃ m, L.world m u t.began) ∧ t.number = (asking P hs).length
 
 /-! ## Nobody asks -/
@@ -86,7 +86,7 @@ theorem Still.trans {on : Bool} {l l' l'' : List (M.World × List M.Fn)} (h : St
 theorem Counted.still {component : M.Fn → Bool} {l l' : List (M.World × List M.Fn)} {fs : List M.Fn} {K : Caches M} {k : Named M} (h : Counted L P component l fs K k)
     (hs : Still P (fs.any component) l l') : Counted L P component l' fs K k where
   now := h.now.grows hs.grows
-  left t κ ht := (h.left t κ ht).imp_right fun ⟨f, hf, hk⟩ => ⟨f, hf.grows hs.grows, hk⟩
+  left t κ ht := by obtain ⟨f, hf, hk⟩ := h.left t κ ht; exact ⟨f, hf.grows hs.grows, hk⟩
   next hon := by
     obtain ⟨u, us, tl, t, hl, ht, hw, hn⟩ := h.next hon
     obtain ⟨us', hl', e⟩ := hs.top hon u us tl hl
@@ -227,8 +227,7 @@ theorem asked_last {l tl : List (M.World × List M.Fn)} {v : M.World} {hs : List
 
 /-- The count goes on with a step of both runs. -/
 theorem counted_step (hL : L.Lawful) (hF : F.Lawful) (hrender : ∀ f, asks (P f) = true → render f = true) {m : L.Match} {c d c' : Conf (Tree.form M)} (hc : ConfBoth L F m c d)
-    (hs : step P c = .next c') {l : List (M.World × List M.Fn)} {K : Caches M} {k : Named M} (h : Counted L P R.component l (names c) K k) {κ : Cache M}
-    (hempty : ∀ f p w b κ₀ κs, d = ⟨.function f p w, b⟩ → k.now = κ₀ :: κs → asks (P f) = false → κ₀ = .empty) :
+    (hs : step P c = .next c') {l : List (M.World × List M.Fn)} {K : Caches M} {k : Named M} (h : Counted L P R.component l (names c) K k) {κ : Cache M} :
     Counted L P R.component (rendered R.component render c l) (names c') (K.after R P κ d) (k.after κ d) := by
   have hnames := names_eq hc
   obtain ⟨Kn, Know, Kleft⟩ := K
@@ -260,11 +259,9 @@ theorem counted_step (hL : L.Lawful) (hF : F.Lawful) (hrender : ∀ f, asks (P f
       refine ⟨hnow, fun t' κ' ht => ?_, fun hon => hnext (by
         obtain ⟨f', hf', hc⟩ := List.any_eq_true.1 hon
         exact List.any_eq_true.2 ⟨f', List.mem_cons_of_mem _ hf', hc⟩)⟩
-      rcases ht with ht | ⟨rfl, rfl⟩
-      · exact (hleft t' κ' ht).imp_right fun ⟨f', h₁, h₂⟩ => ⟨f', h₁, .inl h₂⟩
-      · cases hask : asks (P f) with
-        | true => exact .inr ⟨f, ha hask, .inr ⟨rfl, rfl⟩⟩
-        | false => exact .inl (hempty f q w b' _ _ rfl rfl hask)
+      rcases ht with ht | ⟨hask, rfl, rfl⟩
+      · obtain ⟨f', h₁, h₂⟩ := hleft t' κ' ht; exact ⟨f', h₁, .inl h₂⟩
+      · exact ⟨f, ha hask, .inr ⟨rfl, rfl⟩⟩
     | stops => rw [step_stops hx] at hs; cases hs
   | @instr g h' b b' hgo hu hb =>
     have hst := hL.step hgo
@@ -299,7 +296,7 @@ theorem counted_step (hL : L.Lawful) (hF : F.Lawful) (hrender : ∀ f, asks (P f
         obtain ⟨v, hs, tl, hl, hv, hn⟩ := ticket_asked (R := R) (render := render) h hrun hg hw
         have hgrows : Grows P l (rendered R.component render (⟨.instr g, b⟩ : Conf (Tree.form M)) l) := rendered_grows
         simp only [Caches.after, Named.after, hq]
-        refine ⟨.cons (fun ha => asked_last (hrender f ha) ha hl hv hn) (h.now.grows hgrows), fun t' κ' ht => (h.left t' κ' ht).imp_right fun ⟨f', h₁, h₂⟩ => ⟨f', h₁.grows hgrows, h₂⟩,
+        refine ⟨.cons (fun ha => asked_last (hrender f ha) ha hl hv hn) (h.now.grows hgrows), fun t' κ' ht => by obtain ⟨f', h₁, h₂⟩ := h.left t' κ' ht; exact ⟨f', h₁.grows hgrows, h₂⟩,
           fun _ => ⟨v, _, tl, _, hl, rfl, hv, ?_⟩⟩
         simp only [asking_append, List.length_append, hn]
         cases ha : asks (P f) with

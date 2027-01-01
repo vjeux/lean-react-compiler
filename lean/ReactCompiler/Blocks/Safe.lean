@@ -33,31 +33,6 @@ theorem needs_now {c : Conf (Tree.form M)} {g : M.Going} {k : M.Choice → Optio
     | stops => rw [hg] at h; cases h
     | needs l => rw [hg] at h; cases h; exact ⟨rfl, l, hg, rfl⟩
 
-/-- A function without blocks has nothing in its cache. -/
-theorem empty_cache {x : Track mem} {m : L.Match} {d : Conf (Tree.form M)} {k : Named M} (hc : Common L F P g₀ x m (d, k)) {f : M.Fn} {p : At M} {w : M.World}
-    {b : List (Layer (Tree.form M))} {κ : Cache M} {κs : List (Cache M)} (hd : d = ⟨.function f p w, b⟩) (hk : k.now = κ :: κs) (ha : asks (P f) = false) : κ = .empty := by
-  subst hd
-  obtain ⟨⟨c, o⟩, ℓ⟩ := x
-  have hconf := hc.conf
-  have hcalls := hc.calls
-  simp only at hconf hcalls
-  rw [hk] at hcalls
-  cases hconf with
-  | @function _ q _ u _ b' _ hp hw hu hb =>
-    generalize hcs : o.calls = cs at hcalls
-    have hcalls : CallsOK L mem P ℓ o.made u m ((f, q) :: layerFns b') cs (κ :: κs) := hcalls
-    cases hcalls with
-    | cons hcall =>
-      funext i
-      show κ i = none
-      cases he : κ i with
-      | none => rfl
-      | some e =>
-        obtain ⟨r, hr, _, hf, _⟩ := hcall.entries i e he
-        have := (hc.runs r hr).code
-        rw [show r.f = f from hf] at this
-        exact absurd (asks_blocks.2 (List.ne_nil_of_mem this)) (by rw [ha]; exact nofun)
-
 /-- A call that asks begins in both runs, and in the first one it is on the list of the component with this ticket. -/
 theorem call_asked (hL : L.Lawful) (hrender : ∀ f, asks (P f) = true → render f = true) {m : L.Match} {c d c' : Conf (Tree.form M)} (hc : ConfBoth L F m c d) (hs : step P c = .next c')
     {l : List (M.World × List M.Fn)} {K : Caches M} {k : Named M} (h : Counted L P R.component l (names c) K k) {g : M.Going} {f : M.Fn} {vs : List M.Value} {w : M.World}
@@ -108,16 +83,15 @@ theorem safe (hwhole : F.whole g₀) : Safe mem L g₀ P (remembering R P Eq) :=
         have hgives' : k.Gives d κ := fun g hg f vs w hcall => by
           rcases hgives g hg f vs w hcall with h | ⟨ha, u, hleft, hn⟩
           · exact .inl h
-          · rcases hcount.left _ _ hleft with h | ⟨f', hasked, hleft'⟩
-            · exact .inl h
-            · have hasked' := call_asked hL hrender hab.common.conf hs hcount hg hcall ha
-              rw [← gives_named hnear hcounts hl' hasked' (hasked.grows rendered_grows) hn]
-              exact .inr hleft'
+          · obtain ⟨f', hasked, hleft'⟩ := hcount.left _ _ hleft
+            have hasked' := call_asked hL hrender hab.common.conf hs hcount hg hcall ha
+            rw [← gives_named hnear hcounts hl' hasked' (hasked.grows rendered_grows) hn]
+            exact .inr hleft'
         rcases beside_step hL hF hP hfine hab hgives' hstep with ⟨⟨⟨c'', o'⟩, ℓ'⟩, n, ⟨h₁, h₂, h₃⟩, hab'⟩ | hs
         · simp only at h₁ h₂ h₃
           subst h₃
           exact .inl ⟨(c'', _), ⟨_, ⟨(a, o), .nothing, h₁, h₂, rfl⟩, .here⟩, ℓ', n, k.after κ d, _, hab', .writes hl (.inl h₁) h₂,
-            counted_step hL hF hrender hab.common.conf h₁ hcount fun f p w b κ₀ κs hd hk ha => empty_cache hab.common hd hk ha⟩
+            counted_step hL hF hrender hab.common.conf h₁ hcount⟩
         · exact .inr (.inr (stop hs))
     · obtain ⟨know, kleft⟩ := k
       have hnow := hcount.now
