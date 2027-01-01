@@ -42,21 +42,18 @@ def Loaded.ask {W : Pages} {src : Source} (l : Loaded W src) (out : Source) : Op
 
 /-! ## The functions of a page -/
 
-/-- A component or a hook, and where it is. -/
+/-- A component or a hook, where it is, and the names of what it needs to remember something. -/
 structure Part where
   found : Found
   place : Place
-  /-- How it can remember something, or why it can't. -/
-  tools : Except String Memo.Tools
-
-def Part.name (p : Part) : String := p.found.top.name.getD "a function without a name"
+  tools : Memo.Tools
 
 /-- The components and hooks of a page. -/
 def partsOf (src : Source) : Except String (List Part) := do
   let tree ← (parseScript src).mapError reprStr
   let b := Bundle.of (← viewOf src tree)
   let tools : Memo.Tools := { cache := b.fresh "_c", changed := b.fresh "_changed" }
-  return (located b.found (placesIn src.toArray tree).toList).map fun (f, place) => { found := f, place, tools := whoRemembers f.around.beside tools f.top }
+  return (located b.found (placesIn src.toArray tree).toList).map fun (found, place) => { found, place, tools }
 
 /-- The expressions that the names stand for which the function had while it was compiled. -/
 partial def backVisit (f : Found) (t : Memo.Tools) : Visit Id where
@@ -70,15 +67,14 @@ partial def backVisit (f : Found) (t : Memo.Tools) : Visit Id where
 
 /-- The text of the function, where it remembers only these blocks, and which ones it remembers. A function that remembers nothing stays as it is. -/
 def Part.text (p : Part) (allowed : Nat → Bool) : Except String (Source × List Nat) := do
-  let tools ← p.tools
-  let w ← (compileFunction p.found.outside p.found.around.strict p.found.top (.ok tools) (allowed := allowed)).mapError Refusal.reasons
+  let w ← (compileFunction p.found.outside p.found.around.strict p.found.top (.ok p.tools) (allowed := allowed)).mapError Refusal.reasons
   if w.blocks.isEmpty then
     throw (match w.verdict with | .exact (some why) => why | _ => "it remembers nothing")
-  let f := (backVisit p.found tools).func w.text
+  let f := (backVisit p.found p.tools).func w.text
   -- A variable of its own must not hide what it uses from outside.
   let own := (resolve w.text p.found.top.isExpr).2.toList.map (·.2.original)
   let stands : StateM (HashSet String) Unit := p.found.aliases.toList.forM fun (_, e, _) => discard ((Scopes.namesVisit ()).expr e)
-  let used := (stands.run (.ofList (tools.changed :: p.found.needs))).2
+  let used := (stands.run (.ofList (p.tools.changed :: p.found.needs))).2
   if let some x := own.find? used.contains then throw s!"one of its variables hides a name that it needs: {x}"
   let text := if p.place.isDeclaration then print [.func f] else ((Print.expr (.func f) Print.ofAssign).run {}).2.units.toList
   return (text, w.blocks)
@@ -107,7 +103,7 @@ def splice (src : Source) (edits : List (Nat × Nat × Source)) : Source :=
 def pageWith (src : Source) (parts : List Part) (blocks : List Block) : Source :=
   let texts := (parts.zip (textsWith parts blocks)).filterMap fun (p, t) => t.map fun (t, _) => (p, t)
   let ends := (texts.map fun (p, _) => p.place.inside).eraseDups
-  let declaration := ((parts.findSome? fun p => p.tools.toOption).map fun t => print [t.declaration]).getD []
+  let declaration := (parts.head?.map fun p => print [p.tools.declaration]).getD []
   splice src (texts.map (fun (p, t) => (p.place.start, p.place.stop, t)) ++ ends.map fun e => (e, e, Source.ofString "\n" ++ declaration ++ Source.ofString "\n"))
 
 /-! ## The search -/
@@ -151,7 +147,7 @@ def compileWith {m : Type → Type} [Monad m] (say : Event → m Unit) (W : Page
   let each := blocksOf parts
   let all : List Block := each.zipIdx.flatMap fun (bs, i) => (bs.toOption.getD []).map (i, ·)
   let outcome (kept : List Block) (page : Checked W src) : Outcome W src :=
-    { page, functions := (parts.zip (each.zip (textsWith parts kept))).map fun (p, bs, t) => (p.name, bs.map fun bs => ((t.map (·.2)).getD 0, bs.length)) }
+    { page, functions := (parts.zip (each.zip (textsWith parts kept))).map fun (p, bs, t) => (p.found.name, bs.map fun bs => ((t.map (·.2)).getD 0, bs.length)) }
   if all.isEmpty then return outcome [] (.itself W src)
   let loaded := load W src
   let ask (blocks : List Block) : StateT Nat m (Option (Checked W src)) := do

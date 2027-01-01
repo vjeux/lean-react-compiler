@@ -165,6 +165,12 @@ render(Joined, [{ things: named, o: { n: 1 }, title: "x" }, { things: named, o: 
 // Nobody uses this `-0`.
 function Unused({ flag, text }) { let n = 1; if (flag) { n = 2; } else { const m = -0; } return jsxs("p", { children: [text, n] }); }
 render(Unused, [{ flag: true, text: "a" }, { flag: false, text: "a" }, { flag: false, text: "b" }]);
+// One declaration for several variables, the way that a minifier writes them.
+function Minified({ items, by }) {
+  const box = { list: items }, read = () => box.list.length, [n, set] = useState(0), last = () => set(n + by), text = `${read()}-${n}`;
+  return jsx("button", { onClick: last, children: text });
+}
+render(Minified, [{ items: [1, 2], by: 1 }, { items: [1, 2], by: 1 }, { items: [1, 2], by: 2 }, { items: [], by: 2 }], (x) => x.props.onClick());
 
 let saved = [];
 const save = (items) => saved.push(items.length);

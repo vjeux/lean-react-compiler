@@ -128,9 +128,23 @@ The answer comes from a check in [lean-web-facts](https://github.com/vjeux/lean-
 | a component that tells *0* and *-0* apart | **not the same** | the same | 3 of 3 |
 | an assignment that throws and is caught | **not the same** | the same | 2 of 2 |
 
-These take 3 to 13 seconds each. The block that the second one gives up is the one that remembers `items.map(…)`. They are in [tests/whole](tests/whole), and so is a page that asks a server for something: the check can't follow that, so the page comes out as it was. The same goes for timers, and for what somebody types.
+These take 3 to 13 seconds each. The block that the second one gives up is the one that remembers `items.map(…)`. They are in [tests/whole](tests/whole), and one of them is there minified, too.
 
-[tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them. **The same with the real React DOM 19.3.1 in the page:** 710 KB of script, and the same answers, also for an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). An app takes it 5 to 30 minutes. A page that gets something from outside, such as an answer of a server, isn't possible yet. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+**With the real React DOM 19.3.1 in the page** it's the same question about 710 KB of script, and the answer takes longer. One run each, all three at the same time on one machine, so a run alone is faster:
+
+| | Blocks | Pages that were checked | Time | Memory |
+|---|---|---|---|---|
+| the component that tells *0* and *-0* apart | 3 of 3 | 1 | 6 minutes | 9 GB |
+| an app with context, `memo`, a reducer, refs and effects ([hooks.jsx](tests/page/hooks.jsx)) | 14 of 14 | 1 | 12 minutes | 13 GB |
+| the app that breaks the rules | 4 of 6 | 7 | 22 minutes | 9 GB |
+
+The last one has to give up one block more here: when the element `<List items={items} />` is the same one as before, this React doesn't call `List` again.
+
+**What the page is.** The theorem is about [lean-web](https://github.com/vjeux/lean-web)'s model of the three engines, and about a page with one button, or with `--dom` about lean-web's own DOM. React DOM asks a browser for more than a button, so in these three pages 77 lines of JavaScript play the browser ([browser.js](tests/page/browser.js)). What a real browser does beyond that is not said.
+
+**What it can't do yet** is a page that gets something from outside: an answer of a server, a timer, or a text that somebody types. The check can't follow that, so such a page comes out as it was, and the program says so ([tests/whole/asks.js](tests/whole/asks.js)). [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+
+[tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them.
 
 ## Without React
 

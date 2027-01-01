@@ -283,6 +283,9 @@ def shapeOf (f : Func) (name : Utf16) (form : FunctionForm) (strict : Bool) : Fu
   let isPlain : Slot → Bool | .slot _ none | .hole => true | _ => false
   { form, name, length := (f.params.takeWhile isPlain).length, params := f.params.length, rest := f.rest.isSome, strict }
 
+/-- Each variable with a declaration of its own. -/
+def oneByOne (ss : List Stmt) : List Stmt := ss.flatMap fun | .decl kind ds => ds.map fun d => .decl kind [d] | s => [s]
+
 def hasUseStrict (ss : List Stmt) : Bool := ss.any fun
   | .directive t => t == Source.ofString "'use strict'" || t == Source.ofString "\"use strict\"" || t == Source.ofString "use strict"
   | _ => false
@@ -844,7 +847,8 @@ partial def declareVar (x : String) : M Unit := do
 
 -- Statements
 
-/-- Some statements with what they declare. `isBody` says that they are the whole body of a function. -/
+/-- Some statements with what they declare. `isBody` says that they are the whole body of a function. In `const x = make(), read = () => x.a` each variable has a statement of its own: when `read`
+is made, `x` is there. -/
 partial def block (ss : List Stmt) (isBody : Bool := false) : M Unit := do
   -- Outside of strict code the name is a variable of the whole function, too (Annex B.3.2).
   if !isBody && !(← get).strict && ss.any (fun | .func _ => true | _ => false) then unsupported "a function declaration within a block of sloppy code"
@@ -852,7 +856,7 @@ partial def block (ss : List Stmt) (isBody : Bool := false) : M Unit := do
   let declared := (Scopes.lexical ss).map (·.1)
   modify fun s => { s with later := declared.foldl .insert s.later }
   let functions := ss.filterMap fun | .func f => f.name.map (·, f) | _ => none
-  list functions ss
+  list functions (oneByOne ss)
   modify fun s => { s with later := before }
 
 /-- The statements of a block, one after the other. Those of a region and those of a block that is remembered belong together (`Code/Memo.lean`). -/
@@ -1034,7 +1038,7 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
       let to := target
       let block ← enter .block do
         within { label, breaks := next.id } do
-          for s in c.body do
+          for s in oneByOne c.body do
             prepare [] (usesOfStmt s)
             stmt s
         return .goto .break to
