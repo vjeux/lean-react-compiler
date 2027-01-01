@@ -303,10 +303,12 @@ inductive Spot (Op Ask : Type) where
   | stmts (rest : List (Stmt Op Ask))
   | value (value : Value Op Ask)
   | given (short : Bool)
+deriving DecidableEq
 
 structure Point (Op Ask : Type) where
   spot : Spot Op Ask
   around : List (Frame Op Ask)
+deriving DecidableEq
 
 section
 variable {Op Ask : Type}

@@ -271,7 +271,7 @@ theorem footing_lawful : S.footing.Lawful where
   waiting_later {s s' g h T} hg ho hs := Eq.trans hg (Holds.on_congr fun r hr => (hs r (waiting_only.1 ho r hr)).symm)
 
 /-- An instruction begins and goes on in the world that it gets, for the passes that run the same instructions (spec 002 FR1). -/
-theorem starts : S.memory.Starts := ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
+theorem starts : S.memory.Starts := ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ => rfl⟩
 
 /-- spec 002 FR2: more garbage makes no difference, and only one value of the first world is like one of the second. -/
 theorem sweeps : S.likeness.Sweeps S.memory where

@@ -666,10 +666,11 @@ end Simulates
 
 /-! ## Equal worlds -/
 
-/-- An instruction begins and goes on in the world that it gets. -/
+/-- An instruction begins and goes on in the world that it gets, and there is no object in *undefined*. -/
 structure Memory.Starts (mem : Memory M) : Prop where
   start : ∀ op vs u r, mem.cell (mem.world (M.start op vs u)) r = mem.cell u r
   back : ∀ g e u r, mem.cell (mem.world (M.back g e u)) r = mem.cell u r
+  undefined : ∀ s, mem.onValue s M.undefined = M.undefined
 
 /-- Two runs in the same world that remember the same. -/
 def Recalls.equal {mem : Memory M} (hm : mem.Starts) : Recalls (.equal M) mem where
@@ -799,6 +800,73 @@ theorem mayStop_none (hF : F.Maps) {a : Conf F × Past (Memory.none world)} (h :
   exact ⟨_, star_none hF hr, hs⟩
 
 end
+
+/-- Without a world no function ever runs. -/
+theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Program F} {Q : Program G} (h : M.World → False) : Same L P Q := by
+  refine .of_covers hL fun g => ?_
+  obtain ⟨m, hg⟩ := hL.self g
+  refine .of_states (A := plain P) (B := plain Q) (fun a b => ∃ m g h, a = ⟨.instr g, []⟩ ∧ b = ⟨.instr h, []⟩ ∧ L.going m g h) (fun _ => 0) ⟨m, g, g, rfl, rfl, hg⟩ ?_ ?_ ?_ ?_
+  · rintro _ _ b' ⟨m, g, g', rfl, rfl, hg⟩ hn
+    have hs := hL.step hg
+    generalize hx : M.step g = x at hs
+    generalize hy : M.step g' = y at hs
+    cases hs with
+    | next hm hg' =>
+      have hn : step Q _ = _ := hn
+      simp only [step, hy] at hn
+      cases hn
+      exact .inl ⟨_, ⟨_, show step P _ = _ by simp only [step, hx], .here⟩, _, _, _, rfl, rfl, hg'⟩
+    | needs => have hn : step Q _ = _ := hn; simp only [step, hy] at hn; cases hn
+    | calls _ _ hw => exact (h ‹_›).elim
+    | ends _ _ hw => exact (h ‹_›).elim
+    | stops => exact .inr (.inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩)
+  · rintro _ _ s ⟨m, g, g', rfl, rfl, hg⟩ hs
+    have hst := hL.step hg
+    generalize hx : M.step g = x at hst
+    generalize hy : M.step g' = y at hst
+    cases hs with
+    | ended he => exact (h ‹_›).elim
+    | waits hw =>
+      obtain ⟨k, hk⟩ := hw
+      cases hst with
+      | needs =>
+        simp only [step, hy] at hk
+        cases hk
+        exact .inl ⟨_, m, _, .here, .waits ⟨_, by simp only [step, hx]; rfl⟩, .waits (hL.going_asks hg)⟩
+      | next => simp only [step, hy] at hk; cases hk
+      | calls | ends => exact (h ‹_›).elim
+      | stops => exact .inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
+  · rintro _ _ g'' x b' ⟨m, g, g', rfl, rfl, hg⟩ hw hgets
+    have hst := hL.step hg
+    generalize hx : M.step g = y at hst
+    generalize hy : M.step g' = z at hst
+    obtain ⟨g₃, k, hk, hb⟩ := hgets
+    obtain ⟨_, hw⟩ := hw
+    rw [hk] at hw
+    cases hw
+    cases hst with
+    | needs hn =>
+      simp only [step, hy] at hk
+      cases hk
+      rcases hn x with ⟨_, h₂⟩ | ⟨n, g₁, g₂, h₁, h₂, _, hg'⟩
+      · dsimp only at hb; rw [h₂] at hb; cases hb
+      · dsimp only at hb
+        rw [h₂] at hb
+        cases hb
+        refine .inl ⟨_, g, m, ⟨.instr g₁, []⟩, .here, ⟨_, by simp only [step, hx]; rfl⟩, hL.going_asks hg, ⟨g, _, by simp only [step, hx]; rfl, ?_⟩, n, g₁, g₂, rfl, rfl, hg'⟩
+        rw [h₁]; rfl
+    | next => simp only [step, hy] at hk; cases hk
+    | calls | ends => exact (h ‹_›).elim
+    | stops => exact .inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
+  · rintro _ _ ⟨m, g, g', rfl, rfl, hg⟩ hs
+    have hst := hL.step hg
+    generalize hx : M.step g = y at hst
+    generalize hy : M.step g' = z at hst
+    have hs : step Q _ = _ := hs
+    cases hst with
+    | next | needs => simp only [step, hy] at hs; cases hs
+    | calls | ends => exact (h ‹_›).elim
+    | stops => exact ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
 
 /-- spec 002 FR1: the two programs are the same. -/
 theorem Simulates.same {L : Likeness M} (hL : L.Lawful) {F G : Form M} (hF : F.Maps) {P : Program F} {Q : Program G} {world : M.Going → M.World}
