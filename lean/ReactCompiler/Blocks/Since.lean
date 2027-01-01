@@ -100,22 +100,27 @@ variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (T : Tab
 /-- What holds at a point, if it has an entry. -/
 def Table.facts (p : Point Op Ask) : Option (List Fact) := (T.find p).findSome? fun i => (T.entries[i]?).bind fun (q, fs) => if p = q then some fs else none
 
-/-- Goes on from a point to the next entries, on all ways. An entry doesn't arrive at itself: `hasMoved` says whether there was a step. -/
-def follow : Nat → Bool → Point Op Ask → List Fact → Bool
-  | 0, _, _, _ => false
-  | n + 1, hasMoved, p, fs => match if hasMoved then T.facts p else none with
-    | some gs => gs.all fs.contains
-    | none => knownAt fs p && match p.act with
-      | .stops | .returns _ | .throws _ => true
-      | .goes e => follow n true e.to (moved e.moves fs)
-      | .asks _ _ yes no => follow n true yes.to (moved yes.moves fs) && follow n true no.to (moved no.moves fs)
-      | .picks _ _ arms otherwise => arms.all (fun a => follow n true a.2.to (moved a.2.moves fs)) && follow n true otherwise.to (moved otherwise.moves fs)
-      | .runs _ args x xs after caught => follow n true after (ran (p.role role) args x xs fs) && match caught with
-        | some (y, e) => follow n true e.to (moved e.moves (kept (p.role role) y.toList fs))
-        | none => true
+omit [DecidableEq Op] [DecidableEq Ask] in
+/-- Where it goes on, with what is known there. -/
+def onward (role : Role) (fs : List Fact) : Chart.Act Op Ask (Point Op Ask) → List (Point Op Ask × List Fact)
+  | .stops | .returns _ | .throws _ => []
+  | .goes e => [(e.to, moved e.moves fs)]
+  | .asks _ _ yes no => [(yes.to, moved yes.moves fs), (no.to, moved no.moves fs)]
+  | .picks _ _ arms otherwise => arms.map (fun a => (a.2.to, moved a.2.moves fs)) ++ [(otherwise.to, moved otherwise.moves fs)]
+  | .runs _ args x xs after caught => (after, ran role args x xs fs) :: match caught with
+    | some (y, e) => [(e.to, moved e.moves (kept role y.toList fs))]
+    | none => []
+
+/-- Goes on from some points to the next entries, on all ways, one after the other. An entry doesn't arrive at itself: the Boolean says whether there was a step. -/
+def follow : Nat → List (Bool × Point Op Ask × List Fact) → Bool
+  | _, [] => true
+  | 0, _ :: _ => false
+  | n + 1, (hasMoved, p, fs) :: todo => match if hasMoved then T.facts p else none with
+    | some gs => gs.all fs.contains && follow n todo
+    | none => knownAt fs p && follow n ((onward (p.role role) fs p.act).map (fun q => (true, q.1, q.2)) ++ todo)
 
 /-- All that the function says is known is so. -/
-def saysRight (f : Function Op Ask) : Bool := follow role T T.fuel true ⟨.stmts f.body, []⟩ [] && T.entries.all fun (p, fs) => follow role T T.fuel false p fs
+def saysRight (f : Function Op Ask) : Bool := follow role T T.fuel [(true, ⟨.stmts f.body, []⟩, [])] && T.entries.all fun (p, fs) => follow role T T.fuel [(false, p, fs)]
 
 /-! ## What that comes to -/
 
@@ -136,48 +141,62 @@ structure Follows (role : Action Op → Role) (f : Function Op Ask) (S : Point O
   known : ∀ {p fs}, S p fs → knownAt fs p = true
   next : ∀ {p fs}, S p fs → NextOK S (p.role role) fs p.act
 
-theorem saysRight_follows {role : Action Op → Role} {T : Table Op Ask} {f : Function Op Ask} (h : saysRight role T f = true) : Follows role f fun p fs => ∃ n, follow role T n false p fs = true := by
+/-- What comes later is done, too. -/
+theorem follow_rest {role : Action Op → Role} {T : Table Op Ask} {todo : List (Bool × Point Op Ask × List Fact)} :
+    ∀ {n : Nat} {xs : List (Bool × Point Op Ask × List Fact)}, follow role T n (xs ++ todo) = true → ∃ m, follow role T m todo = true
+  | n, [], h => ⟨n, h⟩
+  | 0, _ :: _, h => by cases h
+  | n + 1, (b, p, fs) :: xs, h => by
+    rw [List.cons_append, follow] at h
+    split at h
+    · exact follow_rest (Bool.and_eq_true_iff.1 h).2
+    · rw [← List.append_assoc] at h; exact follow_rest (Bool.and_eq_true_iff.1 h).2
+
+theorem saysRight_follows {role : Action Op → Role} {T : Table Op Ask} {f : Function Op Ask} (h : saysRight role T f = true) :
+    Follows role f fun p fs => ∃ n todo, follow role T n ((false, p, fs) :: todo) = true := by
   simp only [saysRight, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at h
-  have onward {n p fs} (hf : follow role T n true p fs = true) : Onward (fun p fs => ∃ n, follow role T n false p fs = true) p fs := by
+  have arrives {n p fs todo} (hf : follow role T n ((true, p, fs) :: todo) = true) : Onward (fun p fs => ∃ n todo, follow role T n ((false, p, fs) :: todo) = true) p fs := by
     cases n with
     | zero => cases hf
     | succ n =>
       rw [follow] at hf
       split at hf
       · next gs hg =>
-        simp only [List.all_eq_true, List.contains_iff_mem] at hf
+        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hf
         obtain ⟨i, _, hi⟩ := List.exists_of_findSome?_eq_some (show T.facts p = some gs from hg)
         obtain ⟨⟨q, gs'⟩, hj, hq⟩ := Option.bind_eq_some_iff.1 hi
         by_cases he : p = q
         · subst he
           simp only [ite_true, Option.some.injEq] at hq
           subst hq
-          exact ⟨gs', hf, _, h.2 (p, gs') (Array.mem_of_getElem? hj)⟩
+          exact ⟨gs', hf.1, _, _, h.2 (p, gs') (Array.mem_of_getElem? hj)⟩
         · simp only [he, ite_false, reduceCtorEq] at hq
-      · refine ⟨fs, fun _ h => h, n + 1, ?_⟩
+      · refine ⟨fs, fun _ h => h, n + 1, todo, ?_⟩
         rw [follow]
         simpa using hf
-  refine ⟨onward h.1, fun {p fs} ⟨n, hp⟩ => ?_, fun {p fs} ⟨n, hp⟩ => ?_⟩
-  · cases n with
+  have goes {p fs} (hp : ∃ n todo, follow role T n ((false, p, fs) :: todo) = true) :
+      knownAt fs p = true ∧ ∀ q ∈ onward (p.role role) fs p.act, Onward (fun p fs => ∃ n todo, follow role T n ((false, p, fs) :: todo) = true) q.1 q.2 := by
+    obtain ⟨n, todo, hp⟩ := hp
+    cases n with
     | zero => cases hp
     | succ n =>
       rw [follow] at hp
       simp only [Bool.false_eq_true, ite_false, Bool.and_eq_true] at hp
-      exact hp.1
-  cases n with
-  | zero => cases hp
-  | succ n =>
-    rw [follow] at hp
-    simp only [Bool.false_eq_true, ite_false, Bool.and_eq_true] at hp
-    have hp := hp.2
-    cases ha : p.act <;> rw [ha] at hp <;> simp only [Bool.and_eq_true, List.all_eq_true] at hp <;> simp only [NextOK]
-    · exact onward hp
-    · exact ⟨onward hp.1, onward hp.2⟩
-    · exact ⟨fun a ha => onward (hp.1 a ha), onward hp.2⟩
-    · refine ⟨onward hp.1, fun y e he => ?_⟩
-      have := hp.2
-      rw [he] at this
-      exact onward this
+      refine ⟨hp.1, fun q hq => ?_⟩
+      obtain ⟨xs, ys, e⟩ := List.append_of_mem hq
+      have hf := hp.2
+      rw [e, List.map_append, List.append_assoc] at hf
+      obtain ⟨m, hm⟩ := follow_rest hf
+      exact arrives hm
+  refine ⟨arrives h.1, fun hp => (goes hp).1, fun {p fs} hp => ?_⟩
+  have hn := (goes hp).2
+  cases ha : p.act <;> rw [ha] at hn <;> simp only [NextOK, onward] at hn ⊢
+  · exact hn _ List.mem_cons_self
+  · exact ⟨hn _ List.mem_cons_self, hn _ (List.mem_cons_of_mem _ List.mem_cons_self)⟩
+  · exact ⟨fun a ha => hn _ (List.mem_append_left _ (List.mem_map.2 ⟨a, ha, rfl⟩)), hn _ (List.mem_append_right _ List.mem_cons_self)⟩
+  · refine ⟨hn _ List.mem_cons_self, fun y e he => ?_⟩
+    subst he
+    exact hn _ (List.mem_cons_of_mem _ List.mem_cons_self)
 
 end
 

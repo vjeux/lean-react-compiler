@@ -93,10 +93,14 @@ def nested : Op → Option Fn
 /-- A number that no variable has. -/
 def next (fs : Graphs) : Nat := fs.foldl (fun n (_, f) => (f.returns :: f.places).foldl (fun n x => max n (max x.id x.decl + 1)) n) 0
 
-/-- The types by the variables of the source. The operands of an instruction that runs are variables that are written once, so there is one type for each of them. -/
-def declared (types : Types) (fs : Graphs) : Types := { types with of := fs.foldl (init := {}) fun of (_, f) => f.places.foldl (init := of) fun of x => match types.of[x.id]? with
-  | some t => of.insert x.decl t
-  | none => of }
+/-- The types by the variables of the source. One that is written more than once has a type when all its values have the same one. -/
+def declared (types : Types) (fs : Graphs) : Types :=
+  let ids : Std.TreeMap Nat (List Nat) := fs.foldl (init := {}) fun m (_, f) => f.places.foldl (init := m) fun m x =>
+    let old := m.getD x.decl []
+    if old.contains x.id then m else m.insert x.decl (x.id :: old)
+  { types with of := ids.foldl (init := {}) fun of d is => match is.map (types.of[·]?) with
+    | some t :: ts => if ts.all fun u => u.any (InferTypes.same t) then of.insert d t else of
+    | _ => of }
 
 end Passes
 
@@ -121,7 +125,8 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
     let early := Validate.early config C types f
     let (inners, n) ← analyseFunctions config C types f {} (next fs)
     let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
-    let calm := calm sources.look types doings f
+    let sure := types.certain
+    let hidden := hiddenIn sources.look sure doings f (fs.filterMap fun (n, g) => if n = main then none else some g)
     all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
     let { graph := f, ranges, complaints, .. } := inferMutationAliasingRanges C types inners false doings {} (← found ((← get).graphs.lookup main))
@@ -151,7 +156,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
       outermost "buildReactiveScopeTerminalsHIR" f
       let f := f.flattenReactiveLoopsHIR
       outermost "flattenReactiveLoopsHIR" f
-      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role types calm matches .hook | .lends
+      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role sure hidden matches .hook | .lends
       outermost "flattenScopesWithHooksOrUseHIR" f
       let f := propagateScopeDependenciesHIR config C types inners s reactive f
       outermost "propagateScopeDependenciesHIR" f
@@ -171,8 +176,8 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
         (n, pruneAlwaysInvalidatingScopes C t)
       made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
       let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
-      let types' := declared types fs
-      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types' calm, mistakes, advice }
+      let sure := declared sure fs
+      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => roleOf sure hidden look (a.mapReads fun x => { x with id := x.decl }), mistakes, advice }
     tryCatch blocks fun why => throw (mistakes ++ why)
   return (← run.run start).1
 

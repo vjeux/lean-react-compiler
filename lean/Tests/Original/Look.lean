@@ -146,6 +146,7 @@ def configOf (on : List String) : Config where
   settersByName := on.contains "enableTreatSetIdentifiersAsStateSetters"
   macros := on.filterMap fun s => if s.startsWith "customMacros " then some (afterPrefix s 13) else none
   keyedState := on.contains "enableUseKeyedState"
+  hiddenCode := false
   validateHooksUsage := on.contains "validateHooksUsage"
   validateRefAccessDuringRender := on.contains "validateRefAccessDuringRender"
   validateNoSetStateInRender := on.contains "validateNoSetStateInRender"

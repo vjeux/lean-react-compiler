@@ -16,13 +16,18 @@ open Std (TreeMap)
 /-- What is known of the values of a function and those within it. -/
 structure Types where
   shapes : Shapes.Table
-  /-- By the number of the variable. What a function returns is that of its `returns`. -/
+  /-- By the number of the variable. What a function returns is that of its `returns`. Some of it is guessed from how something is used: of `a + b` that neither of them is an object. -/
   of : TreeMap Nat Ty := {}
+  /-- The same without guesses: only what follows from how a value was made. -/
+  sure : TreeMap Nat Ty := {}
 deriving Inhabited
 
 namespace Types
 
 def get (t : Types) (x : Place) : Ty := t.of.getD x.id (.var x.id)
+
+/-- Without what is guessed. -/
+def certain (t : Types) : Types := { t with of := t.sure }
 
 def signature? (t : Types) : Ty → Option Call
   | .function (some s) _ _ => (t.shapes[s]?.bind Shape.function).map Signature.call
@@ -245,25 +250,28 @@ partial def instr (names : TreeMap Nat String) (i : Graph.Instr Op) : M (TreeMap
     is x (typeOf y)
   | .storeGlobal _ x | .typeCast x => unify config left (typeOf x)
   | .binary operator x y =>
-    if ["+", "-", "/", "%", "*", "**", "&", "|", ">>", "<<", "^", ">", "<", ">=", "<=", "|>"].contains operator then
+    if config.typesByUse && ["+", "-", "/", "%", "*", "**", "&", "|", ">>", "<<", "^", ">", "<", ">=", "<=", "|>"].contains operator then
       is x .primitive
       is y .primitive
     unify config left .primitive
   | .update x y =>
-    is y .primitive
+    if config.typesByUse then is y .primitive
     is x .primitive
     unify config left .primitive
   | .updateContext x =>
-    is x .primitive
+    if config.typesByUse then is x .primitive
     unify config left .primitive
   | .loadGlobal b => if let some t := global config (← get) b then unify config left t
   | .call callee _ => calls callee (if config.settersByName && (nameOf callee).startsWith "set" then some "BuiltInSetState" else none) false
   | .taggedTemplate tag => calls tag none false
   | .callMethod _ m _ => calls m none false
   | .new callee _ => calls callee none true
-  | .object keys _ | .extend _ keys _ =>
-    for k in keys do is k .primitive
-    unify config left (.object "BuiltInObject")
+  | .object keys _ _ hasPrototype =>
+    if config.typesByUse then for k in keys do is k .primitive
+    if config.typesByUse || !hasPrototype then unify config left (.object "BuiltInObject")
+  | .extend o keys _ _ =>
+    if config.typesByUse then for k in keys do is k .primitive
+    unify config left (if config.typesByUse then .object "BuiltInObject" else typeOf o)
   | .array _ => unify config left (.object "BuiltInArray")
   | .loadProperty o n => unify config left (.property (typeOf o) (nameOf o) (some n))
   | .loadElement o _ => unify config left (.property (typeOf o) (nameOf o) none)
@@ -299,7 +307,7 @@ partial def function (f : Graph.Function Op Ask) : M Unit := do
     match f.params with
     | p :: ps =>
       if !p.rest then unify config (typeOf p.place) (.object "BuiltInProps")
-      if let q :: _ := ps then if !q.rest then unify config (typeOf q.place) (.object "BuiltInUseRefId")
+      if config.typesByUse then if let q :: _ := ps then if !q.rest then unify config (typeOf q.place) (.object "BuiltInUseRefId")
     | [] => pure ()
   let mut names : TreeMap Nat String := {}
   let mut returned := []
@@ -322,7 +330,9 @@ open InferTypes in
 /-- Of a function and those within it. `next` is a number that no variable has. -/
 def inferTypes {Op Ask : Type} (config : Config) (C : Context Op Ask) (next : Nat) (f : Graph.Function Op Ask) : Except String Types := do
   let (shapes, globals) := Shapes.tables
-  let (_, s) ← (InferTypes.function config C f).run { shapes, globals, next }
-  return { shapes, of := .ofList (s.known.keys.map fun v => (v, resolve s.known (.var v))) }
+  let run (config : Config) : Except String (TreeMap Nat Ty) := do
+    let (_, s) ← (InferTypes.function config C f).run { shapes, globals, next }
+    return .ofList (s.known.keys.map fun v => (v, resolve s.known (.var v)))
+  return { shapes, of := ← run config, sure := ← run { config with typesByUse := false, refsByName := false, settersByName := false } }
 
 end ReactCompiler.Choose

@@ -1,0 +1,13 @@
+{
+  "name": "pages",
+  "private": true,
+  "description": "What build.js needs: the real React, React Compiler, Babel for JSX, and a bundler.",
+  "dependencies": {
+    "@babel/core": "8.1.9",
+    "@babel/preset-react": "8.1.5",
+    "babel-plugin-react-compiler": "1.0.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

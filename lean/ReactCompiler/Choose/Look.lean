@@ -94,10 +94,11 @@ inductive Look where
   | deleteProperty (object : Place) (name : Property)
   | deleteElement (object key : Place)
   | array (elements : List Arg)
-  /-- `keys` are the names that are computed, and `members` the values. -/
-  | object (keys members : List Place)
+  /-- `keys` are the names that are computed, and `members` the values. `spreads` are those of them after `...`. With `hasPrototype` there is a `__proto__: value`, and what one reads from the object
+  can come from that. -/
+  | object (keys members : List Place) (spreads : List Place := []) (hasPrototype : Bool := false)
   /-- More members for an object that isn't complete, which is the value as well. -/
-  | extend (object : Place) (keys members : List Place)
+  | extend (object : Place) (keys members : List Place) (spreads : List Place := [])
   | pattern (kind : Kind) (isArray : Bool) (parts : List Part) (x : Place)
   | call (callee : Place) (args : List Arg)
   | callMethod (receiver method : Place) (args : List Arg)
@@ -159,6 +160,10 @@ structure Config where
   macros : List String := []
   /-- There is `useKeyedState`, for a message. -/
   keyedState : Bool := false
+  /-- Code that runs although nobody calls it can change something (`Look.hidden`). The original doesn't expect that everywhere. -/
+  hiddenCode : Bool := true
+  /-- How something is used says what it is (`Types.sure`). -/
+  typesByUse : Bool := true
   /- The mistakes that it looks for. -/
   validateHooksUsage : Bool := true
   validateRefAccessDuringRender : Bool := true
