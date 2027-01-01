@@ -7,6 +7,9 @@ Until when each value can change (`InferMutationAliasingRanges.ts`). The effects
 value changes all that it is, and for a deep change also all that is in it. So each change goes along these arrows, and every value that it comes to can change until then.
 
 For a function within another one that also says what a call of it does: which of the values that it captures or gets it changes, and which ones it puts into others.
+
+And it finds the mistakes: a change of something that nobody may change, in the component itself or in a function that is called while it renders. The same in a function that is called later, such as
+the handler of an event, is none.
 -/
 
 namespace ReactCompiler.Choose
@@ -42,6 +45,7 @@ structure State where
   nodes : TreeMap Nat Node := {}
   /-- The first and the last instruction at which a value can change. 0 is for one that isn't known yet. -/
   ranges : TreeMap Nat Range := {}
+  found : Array Complaint := #[]
 
 def State.range (s : State) (x : Nat) : Range := s.ranges.getD x ⟨0, 0⟩
 
@@ -65,29 +69,52 @@ structure Going where
   back : Bool
   sure : Bool
 
-/-- A change at `time`. `stop` is the instruction after it, and there is none when it's only to see what it comes to. -/
-partial def State.change (time : Nat) (stop : Option Nat) (loc : Loc) (assignsCurrent : Option Bool) (s : State) : List Going → TreeMap Nat Bool → State
+/-- A change at `time`. `stop` is the instruction after it, and there is none when it's only to see what it comes to. A function that is changed can be called then, and `inside` has its
+mistakes. -/
+partial def State.change (inside : Nat → List Complaint) (time : Nat) (stop : Option Nat) (loc : Loc) (assignsCurrent : Option Bool) (s : State) : List Going → TreeMap Nat Bool → State
   | [], _ => s
   | g :: rest, seen =>
-    if (seen[g.x]?).any fun sure => sure || !g.sure then change time stop loc assignsCurrent s rest seen
+    if (seen[g.x]?).any fun sure => sure || !g.sure then change inside time stop loc assignsCurrent s rest seen
     else
       let seen := seen.insert g.x g.sure
       match s.nodes[g.x]? with
-      | none => change time stop loc assignsCurrent s rest seen
+      | none => change inside time stop loc assignsCurrent s rest seen
       | some n =>
         let note (old : Option (Bool × Loc)) : Option (Bool × Loc) := match old with
           | none => some (g.sure, loc)
           | some (sure, _) => if !sure && g.sure then some (g.sure, loc) else old
         let m := { n with
           assignsCurrent := n.assignsCurrent <|> assignsCurrent, lastChanged := max n.lastChanged time, deep := if g.deep then note n.deep else n.deep, itself := if g.deep then n.itself else note n.itself }
-        let s := { s with nodes := s.nodes.insert g.x m, ranges := match stop with
-          | some e => let r := s.range g.x; s.ranges.insert g.x { r with stop := max r.stop e }
-          | none => s.ranges }
+        let s := { s with
+          nodes := s.nodes.insert g.x m
+          ranges := match stop with
+            | some e => let r := s.range g.x; s.ranges.insert g.x { r with stop := max r.stop e }
+            | none => s.ranges
+          found := match n.made, n.deep, n.itself with
+            | .function f, none, none => s.found ++ inside f
+            | _, _, _ => s.found }
         let before (xs : List (Nat × Nat)) (deep sure : Bool) : List Going := (xs.filter (·.2 < time)).map fun (x, _) => { x, deep, back := true, sure }
         -- the last one goes on first
         let next := ((n.arrows.reverse.takeWhile (·.1 < time)).map fun (_, x, how) => { x, deep := g.deep, back := false, sure := g.sure && how != .maybeAlias : Going }) ++ before n.createdFrom true g.sure ++
           (if g.back || n.made != .phi then before n.aliases g.deep g.sure ++ before n.maybeAliases g.deep false else []) ++ (if g.deep then before n.captures true g.sure else [])
-        change time stop loc assignsCurrent s (next.reverse ++ rest) seen
+        change inside time stop loc assignsCurrent s (next.reverse ++ rest) seen
+
+/-- What is shown at `time`. The functions among it and in it are called in this render, too. -/
+partial def State.render (inside : Nat → List Complaint) (time : Nat) (s : State) : List Nat → TreeSet Nat → State
+  | [], _ => s
+  | x :: rest, seen =>
+    if seen.contains x then render inside time s rest seen
+    else
+      let seen := seen.insert x
+      match s.nodes[x]? with
+      | none => render inside time s rest seen
+      | some n =>
+        if n.deep.isSome || n.itself.isSome then render inside time s rest seen
+        else
+          let s := match n.made with
+            | .function f => { s with found := s.found ++ inside f }
+            | _ => s
+          render inside time s ((((n.createdFrom ++ n.aliases ++ n.captures).filter (·.2 < time)).map Prod.fst).reverse ++ rest) seen
 
 /-- A change that an instruction makes, until all others are known, too. -/
 structure Pending where
@@ -100,14 +127,30 @@ structure Pending where
 
 end Ranges
 
+/-- The mistake that it is. -/
+def Fx.complaint : Fx → Option Complaint
+  | .mutateFrozen _ why | .mutateGlobal _ why | .impure _ why => some why
+  | _ => none
+
+/-- What comes out. -/
+structure Ranged (Op Ask : Type) where
+  /-- The same function with the effect of each place. -/
+  graph : Graph.Function Op Ask
+  /-- Until when each of its values can change. -/
+  ranges : TreeMap Nat Range
+  /-- What a call of it does. -/
+  calls : List Fx
+  complaints : List Complaint
+
 open Ranges in
-/-- The same function with the effect of each place, until when each of its values can change, and what a call of it does. -/
 def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Types) (inners : Inners Op Ask) (isInner : Bool) (effects : Doings) (ranges : TreeMap Nat Range) (f : Graph.Function Op Ask) :
-    Except String (Graph.Function Op Ask × TreeMap Nat Range × List Fx) := do
+    Ranged Op Ask := Id.run do
+  let inside (g : Nat) : List Complaint := if isInner then [] else ((inners[g]?.map Inner.effects).getD []).filterMap Fx.complaint
   let mut s : State := { ranges }
   let mut time := 0
   let mut calls : List Fx := []
   let mut changes : List Pending := []
+  let mut shown : List (Nat × Place) := []
   let mut later : TreeMap Nat (List (Nat × Place × Place)) := {}
   let mut seen : TreeSet Nat := {}
   let params := f.params.map (·.place)
@@ -144,9 +187,12 @@ def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Ty
         | .mutate how conditionally x assignsCurrent =>
           changes := { time, id := i.id, deep := how = .transitive, sure := !conditionally, x, assignsCurrent := if assignsCurrent then some true else none } :: changes
           time := time + 1
-        | .mutateFrozen .. | .mutateGlobal .. | .impure .. => calls := calls ++ [e]
-        | .render _ =>
+        | .mutateFrozen .. | .mutateGlobal .. | .impure .. =>
           calls := calls ++ [e]
+          if !isInner then s := { s with found := s.found ++ e.complaint.toList }
+        | .render x =>
+          calls := calls ++ [e]
+          shown := (time, x) :: shown
           time := time + 1
         | .immutableCapture .. | .freeze .. | .apply .. => pure ()
     if let .try _ (some x) .. := b.last then if !s.nodes.contains x.id then s := s.make x
@@ -160,7 +206,8 @@ def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Ty
         time := time + 1
   -- the changes
   for c in changes.reverse do
-    s := s.change c.time (some (c.id + 1)) c.x.loc c.assignsCurrent [{ x := c.x.id, deep := c.deep, back := true, sure := c.sure }] {}
+    s := s.change inside c.time (some (c.id + 1)) c.x.loc c.assignsCurrent [{ x := c.x.id, deep := c.deep, back := true, sure := c.sure }] {}
+  for (t, x) in shown.reverse do s := s.render inside t [x.id] {}
   let mut captured : TreeSet Nat := {}
   for x in f.context ++ params do
     let some n := s.nodes[x.id]? | continue
@@ -214,12 +261,13 @@ def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Ty
   calls := calls ++ [.create f.returns (if types.isPrimitive f.returns then .primitive else if types.isJsx f.returns then .frozen else .mutable) .knownReturnSignature]
   let tracked := params ++ f.context ++ [f.returns]
   for into in tracked do
-    s := s.change time none into.loc none [{ x := into.id, deep := true, back := true, sure := false }] {}
+    s := s.change (fun _ => []) time none into.loc none [{ x := into.id, deep := true, back := true, sure := false }] {}
     for x in tracked do
       if x.id = into.id || x.id = f.returns.id then continue
       if (s.nodes[x.id]?).any (·.lastChanged = time) then calls := calls ++ [if into.id = f.returns.id then .alias x into else .capture x into]
     time := time + 1
   let context := f.context.map fun x => if captured.contains x.id then { x with effect := .capture } else x
-  return ({ f with context, blocks := blocks.reverse, params := f.params.map fun p => if captured.contains p.place.id then { p with place := { p.place with effect := .capture } } else p }, r, calls)
+  let params := f.params.map fun p => if captured.contains p.place.id then { p with place := { p.place with effect := .capture } } else p
+  return { graph := { f with context, blocks := blocks.reverse, params }, ranges := r, calls, complaints := s.found.toList }
 
 end ReactCompiler.Choose

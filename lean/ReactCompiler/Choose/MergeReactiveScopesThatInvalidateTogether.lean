@@ -102,7 +102,7 @@ def step (C : Context Op Ask) (types : Types) (last : Last) (s : State Op Ask) (
     | some (.load x), _ =>
       to.forM fun y => modify (·.insert y.decl x.decl)
       return (s.write to).push stmt
-    | some (.binary ..), _ | some (.loadElement ..), _ | some .jsxText, _ | some (.loadGlobal _), _ | some (.primitive _), _ | some (.loadProperty ..), _ | some (.template _), _ | some (.unary _), _ =>
+    | some (.binary ..), _ | some (.loadElement ..), _ | some .jsxText, _ | some (.loadGlobal _), _ | some (.primitive ..), _ | some (.loadProperty ..), _ | some (.template _), _ | some (.unary ..), _ =>
       return (s.write to).push stmt
     | some (.store .const x y), _ =>
       modify fun m => m.insert x.decl (m.getD y.decl y.decl)

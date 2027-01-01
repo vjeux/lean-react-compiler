@@ -27,6 +27,7 @@ import ReactCompiler.Flow.RewriteInstructionKindsBasedOnReassignment
 import ReactCompiler.Flow.Scopes
 import ReactCompiler.Flow.StabilizeBlockIds
 import ReactCompiler.Flow.Versions
+import ReactCompiler.Validate.Mistakes
 
 /-!
 # All passes, one after the other
@@ -57,6 +58,9 @@ structure Passed where
   types : Types
   /-- What each instruction is for the rules of React, in all versions. -/
   role : Action Op → Rules.Role
+  /-- What is wrong with the function. Then it stays as it is in the source. -/
+  mistakes : List Complaint := []
+  advice : List Complaint := []
 
 namespace Passes
 
@@ -64,7 +68,12 @@ structure State where
   graphs : Graphs
   versions : List (Fn × List (Version Op Ask)) := []
 
-abbrev M := StateT State (Except String)
+abbrev M := StateT State (Except Refusal)
+
+/-- What has to be there. -/
+def found {α : Type} : Option α → M α
+  | some a => return a
+  | none => throw (Refusal.broken "there is no function")
 
 /-- All functions go through a pass. -/
 def all (pass : String) (g : Graphs → Graphs) (drops : Bool := false) : M Unit := modify fun s =>
@@ -93,9 +102,9 @@ end Passes
 
 open Passes in
 /-- `names` are those of the variables in the source. The passes that choose the blocks look at the outermost function only, since the others are made anew with it. -/
-def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Except String Passed := do
+def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Except Refusal Passed := do
   let named (d : Nat) : Bool := (names d).isSome
-  let (main, _) :: _ := fs | throw "there is no function"
+  let (main, _) :: _ := fs | throw (Refusal.broken "there is no function")
   let start : State := { graphs := fs, versions := fs.map fun (n, _) => (n, []) }
   let run : M Passed := do
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
@@ -105,60 +114,65 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
     all "constantPropagation" (Family.constantPropagation knows nested)
     -- what is known of the values
     let fs := (← get).graphs
-    let some f := fs.lookup main | throw "there is no function"
+    let f ← found (fs.lookup main)
     let sources := Sources.of (fs.map Prod.snd)
     let C : Context Op Ask := { look := sources.look, function := fun n => fs.lookup n, name := names, idle := knows.idle }
     let types ← inferTypes config C (next fs) f
+    let early := Validate.early config C types f
     let (inners, n) ← analyseFunctions config C types f {} (next fs)
     let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
     let calm := calm sources.look types doings f
     all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
-    let some f := (← get).graphs.lookup main | throw "there is no function"
-    let (f, ranges, _) ← inferMutationAliasingRanges C types inners false doings {} f
+    let { graph := f, ranges, complaints, .. } := inferMutationAliasingRanges C types inners false doings {} (← found ((← get).graphs.lookup main))
+    -- an element and the object that is made for it can have the same mistake
+    let mistakes := (early ++ complaints ++ (← Validate.late { config, context := C, types, inners } f doings)).eraseDups
+    let advice := Validate.advice config C f
     let reactive := inferReactivePlaces C types inners ranges f
     let outermost (pass : String) (f : Graph.Function Op Ask) : M Unit := all pass fun fs => fs.map fun (n, g) => (n, if n = main then f else g)
-    outermost "inferMutationAliasingRanges" f
-    all "rewriteInstructionKindsBasedOnReassignment" (each fun f => match f.rewriteInstructionKindsBasedOnReassignment named with
-      | .ok g => g
-      | .error _ => f)
-    let some f := (← get).graphs.lookup main | throw "there is no function"
-    -- which instructions go together
-    let s ← inferReactiveScopeVariables C types inners ranges 2 f
-    let s := memoizeFbtAndMacroOperandsInSameScope config C inners ranges f s
-    let s := s.alignMethodCallScopes (· matches .methodCall _) f
-    let s ← s.alignObjectMethodScopes (· matches .objectMethod ..) (· matches .object _ | .extend _ | .jsx .. | .jsxFragment ..) f
-    all "pruneUnusedLabelsHIR" (each (·.pruneUnusedLabelsHIR))
-    let some f := (← get).graphs.lookup main | throw "there is no function"
-    let s ← s.alignReactiveScopesToBlockScopesHIR f
-    let s := s.mergeOverlappingReactiveScopesHIR (fun o x => (o matches .function .. | .objectMethod ..) && types.isPrimitive x) f
-    let f ← f.buildReactiveScopeTerminalsHIR (s.list f)
-    let s := s.renumbered f
-    outermost "buildReactiveScopeTerminalsHIR" f
-    let f := f.flattenReactiveLoopsHIR
-    outermost "flattenReactiveLoopsHIR" f
-    let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role types calm matches .hook | .lends
-    outermost "flattenScopesWithHooksOrUseHIR" f
-    let f := propagateScopeDependenciesHIR config C types inners s reactive f
-    outermost "propagateScopeDependenciesHIR" f
-    -- the trees
-    let trees ← (← get).graphs.mapM fun (n, f) => return (n, ← f.buildReactiveFunction named)
-    let made (pass : String) (trees : List (Fn × Tree.Function Op Ask)) : M Unit := modify fun s => { s with versions := s.versions.map fun (n, vs) => match trees.lookup n with
-      | some t => (n, .tree pass t :: vs)
-      | none => (n, vs) }
-    made "buildReactiveFunction" trees
-    let trees := trees.map fun (n, t) => (n, t.pruneUnusedLabels)
-    made "pruneUnusedLabels" trees
-    let trees := trees.map fun (n, t) => if n ≠ main then (n, t) else
-      let t := pruneNonEscapingScopes config C types s t
-      let t := pruneNonReactiveDependencies C types reactive t
-      let t := pruneUnusedScopes t
-      let t := mergeReactiveScopesThatInvalidateTogether C types t
-      (n, pruneAlwaysInvalidatingScopes C t)
-    made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
-    let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
-    let types' := declared types fs
-    return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types' calm }
+    let blocks : M Passed := do
+      outermost "inferMutationAliasingRanges" f
+      all "rewriteInstructionKindsBasedOnReassignment" (each fun f => match f.rewriteInstructionKindsBasedOnReassignment named with
+        | .ok g => g
+        | .error _ => f)
+      let f ← found ((← get).graphs.lookup main)
+      -- which instructions go together
+      let s ← inferReactiveScopeVariables C types inners ranges 2 f
+      let s := memoizeFbtAndMacroOperandsInSameScope config C inners ranges f s
+      let s := s.alignMethodCallScopes (· matches .methodCall _) f
+      let s ← s.alignObjectMethodScopes (· matches .objectMethod ..) (· matches .object _ | .extend _ | .jsx .. | .jsxFragment ..) f
+      all "pruneUnusedLabelsHIR" (each (·.pruneUnusedLabelsHIR))
+      let f ← found ((← get).graphs.lookup main)
+      let s ← s.alignReactiveScopesToBlockScopesHIR f
+      let s := s.mergeOverlappingReactiveScopesHIR (fun o x => (o matches .function .. | .objectMethod ..) && types.isPrimitive x) f
+      let f ← f.buildReactiveScopeTerminalsHIR (s.list f)
+      let s := s.renumbered f
+      outermost "buildReactiveScopeTerminalsHIR" f
+      let f := f.flattenReactiveLoopsHIR
+      outermost "flattenReactiveLoopsHIR" f
+      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role types calm matches .hook | .lends
+      outermost "flattenScopesWithHooksOrUseHIR" f
+      let f := propagateScopeDependenciesHIR config C types inners s reactive f
+      outermost "propagateScopeDependenciesHIR" f
+      -- the trees
+      let trees ← (← get).graphs.mapM fun (n, f) => return (n, ← f.buildReactiveFunction named)
+      let made (pass : String) (trees : List (Fn × Tree.Function Op Ask)) : M Unit := modify fun s => { s with versions := s.versions.map fun (n, vs) => match trees.lookup n with
+        | some t => (n, .tree pass t :: vs)
+        | none => (n, vs) }
+      made "buildReactiveFunction" trees
+      let trees := trees.map fun (n, t) => (n, t.pruneUnusedLabels)
+      made "pruneUnusedLabels" trees
+      let trees := trees.map fun (n, t) => if n ≠ main then (n, t) else
+        let t := pruneNonEscapingScopes config C types s t
+        let t := pruneNonReactiveDependencies C types reactive t
+        let t := pruneUnusedScopes t
+        let t := mergeReactiveScopesThatInvalidateTogether C types t
+        (n, pruneAlwaysInvalidatingScopes C t)
+      made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
+      let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
+      let types' := declared types fs
+      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types' calm, mistakes, advice }
+    tryCatch blocks fun why => throw (mistakes ++ why)
   return (← run.run start).1
 
 /-! ## The blocks that are remembered -/
@@ -207,22 +221,23 @@ structure Compiled where
   guide : Blocks.Guide
   accepted : ∀ p ∈ functions, Blocks.stmtsBlocks p.2.tree.body = [] ∨ p.1 = main ∧ Blocks.check p.2.role guide p.2.tree = true
 
-/-- What the passes made of `fs`, a function and those within it, and the blocks that it can remember, when all of that passes the checks. -/
-def accept (fs : Graphs) (p : Passed) (main : Fn) (r : Remembering) : Except String Compiled := do
+/-- What the passes made of `fs`, a function and those within it, and the blocks that it can remember, when nothing is wrong with the function and all of that passes the checks. -/
+def accept (fs : Graphs) (p : Passed) (main : Fn) (r : Remembering) : Except Refusal Compiled := do
+  unless p.mistakes.isEmpty do throw p.mistakes
   let functions ← fs.mapM fun (f, g) => do
-    let some vs := p.versions.lookup f | throw "there is no function"
+    let some vs := p.versions.lookup f | throw (Refusal.broken "there is no function")
     let vs := if f = main then vs ++ r.versions else vs
-    let some d := finish knows p.role g vs | throw s!"{((Version.graph "" false g).refused knows p.role vs).getD ""} has changed what the function does"
+    let some d := finish knows p.role g vs | throw (Refusal.broken s!"{((Version.graph "" false g).refused knows p.role vs).getD ""} has changed what the function does")
     return (f, d)
   if h : ∀ p ∈ functions, Blocks.stmtsBlocks p.2.tree.body = [] ∨ p.1 = main ∧ Blocks.check p.2.role r.guide p.2.tree = true then
     return { main, functions, guide := r.guide, accepted := h }
-  else throw "its blocks don't pass the check"
+  else throw (Refusal.broken "its blocks don't pass the check")
 
 /-- The outermost function is the first one of `fs`. When a function within it can't be compiled, it stays as it is in the source, too: the two are one text. -/
-def compile (config : Config) (names : Nat → Option String) (fs : Graphs) : Except String Compiled := do
+def compile (config : Config) (names : Nat → Option String) (fs : Graphs) : Except Refusal Compiled := do
   let p ← passes config names fs
-  let (main, _) :: _ := fs | throw "there is no function"
-  let some t := p.trees.lookup main | throw "there is no function"
+  let (main, _) :: _ := fs | throw (Refusal.broken "there is no function")
+  let some t := p.trees.lookup main | throw (Refusal.broken "there is no function")
   accept fs p main (remember (fun d => (names d).isSome) p.look p.role t)
 
 /-! ## What comes out is safe -/

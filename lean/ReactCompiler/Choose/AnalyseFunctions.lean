@@ -24,7 +24,7 @@ def _root_.ReactCompiler.Graph.Function.withUsed {Op Ask : Type} (C : Context Op
       | _, _ => i } }
 
 /-- The functions within `f`, each after those within it. -/
-partial def analyseFunctions {Op Ask : Type} (config : Config) (C : Context Op Ask) (types : Types) (f : Graph.Function Op Ask) (inners : Inners Op Ask) (next : Nat) : Except String (Inners Op Ask × Nat) := do
+partial def analyseFunctions {Op Ask : Type} (config : Config) (C : Context Op Ask) (types : Types) (f : Graph.Function Op Ask) (inners : Inners Op Ask) (next : Nat) : Except Refusal (Inners Op Ask × Nat) := do
   let mut inners := inners
   let mut next := next
   for b in f.blocks do
@@ -32,13 +32,13 @@ partial def analyseFunctions {Op Ask : Type} (config : Config) (C : Context Op A
       let some n := (match C.look i with
         | .function n | .objectMethod n => some n
         | _ => none) | continue
-      let some g := C.function n | throw s!"the function {n} isn't there"
+      let some g := C.function n | throw (Refusal.broken s!"the function {n} isn't there")
       (inners, next) ← analyseFunctions config C types g inners next
       let (effects, more, k) ← inferMutationAliasingEffects config C types true next inners g
       inners := more
       next := k
       let g := (g.withUsed C inners).deadCodeElimination C.idle fun d => (C.name d).isSome
-      let (g, ranges, calls) ← inferMutationAliasingRanges C types inners true effects {} g
+      let { graph := g, ranges, calls, .. } := inferMutationAliasingRanges C types inners true effects {} g
       let s ← inferReactiveScopeVariables C types inners ranges 0 g
       let ranges := s.of.foldl (init := ranges) fun m x c => match s.ranges[c]? with
         | some r => m.insert x r
@@ -46,7 +46,7 @@ partial def analyseFunctions {Op Ask : Type} (config : Config) (C : Context Op A
       let touched : TreeSet Nat := .ofList ((calls.filterMap Fx.touches).map Place.id)
       let used : TreeSet Nat := .ofList (g.blocks.flatMap fun b => b.phis.flatMap (fun φ => φ.operands.map (·.2.id)) ++ b.instrs.flatMap (fun i => (i.writes ++ i.action.reads).map Place.id) ++ b.last.variables.map Place.id)
       let context := (g.context.filter fun x => used.contains x.id).map fun x => { x with effect := if touched.contains x.id || x.effect = .capture then .capture else .read }
-      inners := inners.insert n { graph := { g with context }, context, effects := calls, ranges }
+      inners := inners.insert n { graph := { g with context }, context, doings := effects, effects := calls, ranges }
   return (inners, next)
 
 end ReactCompiler.Choose

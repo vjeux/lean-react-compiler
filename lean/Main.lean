@@ -26,7 +26,8 @@ def parse : List String → Options → Option Options
 
 def main (args : List String) : IO UInt32 := do
   let some { input := some input, output, mode } := parse args {} | IO.eprintln usage; return 2
-  match compileText mode (← IO.FS.readFile input) with
+  let source ← IO.FS.readFile input
+  match compileText mode source with
   | .error why =>
     IO.eprintln s!"{input} can't be read: {why}"
     return 1
@@ -41,5 +42,6 @@ def main (args : List String) : IO UInt32 := do
         | .exact none => "the same"
         | .exact (some why) => s!"the same, and remembers nothing: {why}"
         | .alone why => s!"left alone: {why}"
+        | .wrong said => s!"left alone, since it has a mistake.\n\n{said.printed source input}\n"
       IO.eprintln s!"{name}: {what}"
     return 0

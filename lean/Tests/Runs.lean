@@ -150,7 +150,7 @@ def compile (script : Script) : List (String × Except String Written) :=
   script.filterMap fun
     | .func f => f.name.map fun x =>
       let t : Top := { func := f, isExpr := false, name := f.name }
-      (x, compileFunction (if isReact then react else .global) (Lower.hasUseStrict script) t (if isReact then remembers t else .error ""))
+      (x, (compileFunction (if isReact then react else .global) (Lower.hasUseStrict script) t (if isReact then remembers t else .error "")).mapError ReactCompiler.Refusal.reasons)
     | _ => none
 
 def compiled (script : Script) : List (String × Func) := (compile script).filterMap fun (x, f) => f.toOption.map fun w => (x, w.text)
