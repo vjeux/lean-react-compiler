@@ -78,7 +78,7 @@ def plain (E : Env Op Ask) (n : Nat) (a : Action Op) (to : Option Place) : List 
   | .jsx .. | .jsxFragment .. => (to .memoized, all)
   | .advance it x y => ((y, .conditional) :: to .conditional, it :: x.toList)
   | .getProperties x => (to .conditional, [x])
-  | .close _ => (to .never, [])
+  | .close .. => (to .never, [])
   | .loadForUpdate x _ y => ((y, .conditional) :: to .conditional, [x])
   | .nextPropertyOf _ | .startMemoize .. | .finishMemoize .. | .debugger | .deleteElement .. | .deleteProperty .. | .loadGlobal _ | .metaProperty | .template _ | .primitive _ | .jsxText | .binary .. | .unary _ =>
     if E.config.preserveManualMemoization then (to .conditional, all) else (to .never, [])

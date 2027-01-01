@@ -69,7 +69,14 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
     return <p>{first}</p>;
   }
   ```
-  Ours isn't right for this one, either, in a second render: it logs both, but the generator is remembered and empty by then, so that nothing is shown. TODO: what goes through an iterator changes it.
+- `inferMutationAliasingEffects`: an array pattern is taken for a look at what it gets. But that can be its own iterator, and then something is missing in it afterwards. So the block has only the call. This shows `1a` and then `1b` when `name` changes, and `1a` and then `b` when it's compiled:
+  ```jsx
+  function* numbers() { yield 1; yield 2; }
+  function Component({ name }) {
+    const [first] = numbers();
+    return <p>{first}{name}</p>;
+  }
+  ```
 - `propagateEarlyReturns`: a function returns early when a variable isn't a certain symbol, and everybody can get that symbol. This shows `Symbol(react.early_return_sentinel)`, and nothing when it's compiled:
   ```jsx
   const none = Symbol.for('react.early_return_sentinel');
@@ -114,24 +121,24 @@ In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler
 - decides: `inferTypes`, `analyseFunctions`, `inferMutationAliasingEffects`, `inferMutationAliasingRanges`, `inferReactivePlaces`, `inferReactiveScopeVariables`, `memoizeFbtAndMacroOperandsInSameScope`, `propagateScopeDependenciesHIR`, `pruneNonEscapingScopes`, `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes`
 - refuses: `assertValidMutableRanges`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`; as advice `validateExhaustiveDependencies`, `validateNoDerivedComputationsInEffects`, `validateNoSetStateInEffects`
 
-The passes that decide are in `ReactCompiler.Choose`, and do the same as the original. Nobody has to trust them, and no theorem speaks of them. They look at an instruction as `InstructionValue` does (`ReactCompiler.Choose.Look`), so that they can be run on the graphs of the original.
+The passes that decide are in `ReactCompiler.Choose`, and do the same as the original, but for one thing: an array pattern can change what it goes over, unless that is an array, a map or a set. The original knows this of `[...x]` and `for (const a of x)`. Nobody has to trust these passes, and no theorem speaks of them. They look at an instruction as `InstructionValue` does (`ReactCompiler.Choose.Look`), so that they can be run on the graphs of the original.
 
 Each pass gets what the original has before it, for each of its own test inputs, and what it gives is compared with what the original has after it: the types, what each instruction does with its values, until when each of them can change, the scopes with what they depend on and what they give.
 
 | Pass | Inputs | The same | Another one |
 |---|---|---|---|
-| `inferTypes` | 1,996 | 1,994 | 2: what the original knows of Reanimated is left out |
-| `analyseFunctions` | 1,995 | 1,995 | 0 |
-| `inferMutationAliasingEffects` | 1,978 | 1,976 | the same 2 |
-| `inferMutationAliasingRanges` | 1,978 | 1,976 | the same 2 |
-| `inferReactivePlaces` | 1,978 | 1,978 | 0 |
-| `inferReactiveScopeVariables` | 1,971 | 1,971 | 0 |
-| `memoizeFbtAndMacroOperandsInSameScope` | 1,971 | 1,971 | 0 |
-| `propagateScopeDependenciesHIR` | 1,977 | 1,976 | 1: `a?.b` there and `a.b` here, where something reads from `a` in any case |
-| `pruneNonEscapingScopes` | 1,976 | 1,975 | 1 with Reanimated |
-| `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes` | 1,976 | 1,976 | 0 |
+| `inferTypes` | 1,997 | 1,995 | 2: what the original knows of Reanimated is left out |
+| `analyseFunctions` | 1,996 | 1,994 | 2: array patterns |
+| `inferMutationAliasingEffects` | 1,988 | 1,980 | 2 with Reanimated, 6: array patterns |
+| `inferMutationAliasingRanges` | 1,988 | 1,982 | 2 with Reanimated, 4: array patterns |
+| `inferReactivePlaces` | 1,988 | 1,988 | 0 |
+| `inferReactiveScopeVariables` | 1,981 | 1,977 | 4: array patterns |
+| `memoizeFbtAndMacroOperandsInSameScope` | 1,981 | 1,977 | the same 4 |
+| `propagateScopeDependenciesHIR` | 1,987 | 1,986 | 1: `a?.b` there and `a.b` here, where something reads from `a` in any case |
+| `pruneNonEscapingScopes` | 1,986 | 1,985 | 1 with Reanimated |
+| `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes` | 1,986 | 1,986 | 0 |
 
-To get these numbers, where the compiler is that of a build of React's sources at the commit above and the inputs are its `src/__tests__/fixtures/compiler`:
+To get these numbers, where the compiler is that of a build of React's sources at the commit above, with Babel 7.29, and the inputs are its `src/__tests__/fixtures/compiler`:
 
 ```
 node tests/original/graphs.js <compiler> <inputs> <output>
@@ -140,9 +147,9 @@ lake exe react-compiler-check original <output>
 
 One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
 
-**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 194 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on any path, as in the original, 101 of them will be left. Today it depends on `props.a` when it loads that before it does anything else (`loadBefore`): then the load comes before the block. Of the 434 blocks that have a path in the original that's so in 242. What it refuses in the other 108, whatever the blocks are:
+**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 194 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on any path, as in the original, 101 of them will be left. Today it depends on `props.a` when it loads that before it does anything else (`loadBefore`): then the load comes before the block. Of the 436 blocks that have a path in the original that's so in 242. What it refuses in the other 108, whatever the blocks are:
 
-- a call of an unknown function with an object of another scope (57). Many of these objects were given to a hook or to JSX before, and nobody may change them then.
+- a call of an unknown function with an object of another scope (57). About a third of these objects were given to a hook or to JSX before, and nobody may change them then.
 - a change of an object of another scope (25).
 - a call of `a.map(f)` and the like with an object of another scope, where nothing is known of `f` (8).
 
@@ -247,7 +254,7 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 - `closes`: it makes a function. When that captures an object of this render, it's taken for an object that has it in it, as with `makes`.
 - `shows`: it makes an element: JSX.
 - `stores`: it changes its first operand, and puts the others into it: `a.b = c`.
-- `calls`: it calls something that is no hook, and that can change all that it reaches from its operands.
+- `calls`: it calls something that is no hook, and that can change all that it reaches from its operands. Going over something is such a call: `[a] = x`, `[...x]`, `f(...x)`, `new Set(x)`, `for (const a of x)`. When `x` is an array, a map or a set, or when nobody may change it any more, since it came from a hook or the props, or went to one or into JSX, the instruction is what it looks like.
 - `hook`: it calls a hook. `lends`: the hook lets anybody change what it gets, as `useRef` does.
 
 **Regions.** Each instruction belongs to a region: the number of the scope that it is in, given up or not, and 0 when it's in none. Within a block that is remembered, one that was given up has no number of its own. Scopes have numbers from 2 on, and no two blocks that are remembered have the same one. Scopes that were given up can share a number, and are one region then.
@@ -280,7 +287,7 @@ What it doesn't see: the order of the instructions in a region, and that an obje
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, `theorem ReactCompiler.RewriteInstructionKindsBasedOnReassignment.correct`, `theorem ReactCompiler.PruneUnusedLValues.correct`, `theorem ReactCompiler.ExtractScopeDeclarationsFromDestructuring.correct`, `theorem ReactCompiler.StabilizeBlockIds.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; `theorem ReactCompiler.Done.correct` for all passes one after the other; `theorem ReactCompiler.Code.Setting.known_right`: what these passes know of single instructions of JavaScript is so, for `def ReactCompiler.Code.Setting.known`, with two wrong versions beside it; TODO the passes under Code | proof |
-| FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on), and so does a small language (`theorem ReactCompiler.Small.footing_lawful`, `theorem ReactCompiler.Small.sweeps`), in which Lean goes through all runs of a program: eleven programs that keep all rules and come out wrong, each for another reason, and `theorem ReactCompiler.Small.Examples.Wrong.refused`: no guide makes the check accept one of them | proof |
+| FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on), and so does a small language (`theorem ReactCompiler.Small.footing_lawful`, `theorem ReactCompiler.Small.sweeps`), in which Lean goes through all runs of a program: eleven programs that keep all rules and come out wrong, each for another reason, and `theorem ReactCompiler.Small.Examples.Wrong.refused`: no guide makes the check accept one of them; `lean/ReactCompiler/Code/Wrong.lean` has one in JavaScript, which remembers a generator and takes something out of it in each render | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph, and `def ReactCompiler.Code.codegen` the syntax tree; `lake exe react-compiler-check runs tests/runs/*.js` compares the runs of whole scripts as they are, as graphs, as the text that comes out of these, and compiled; `lake exe react-compiler-check random <first> <count>` does the same with functions that are made by chance, and what it found is in `tests/runs/found.js`; `theorem ReactCompiler.Tree.agreesApart_agrees`: a text that is read again and passes the check says the same as the tree that it was written from; `tests/runs/remember.js` renders components that remember blocks, and `lean/Tests/Text.lean` has wrong texts that are refused; TODO `theorem ReactCompiler.lower_correct` | proof, conformance |
 | FR5 | `theorem ReactCompiler.Rules.Kept.pass`, for passes whose two worlds are equal, and `theorem ReactCompiler.Rules.NeverStops.pass`: the new program doesn't stop either; `theorem ReactCompiler.Small.Examples.roles_stay` refuses somebody who takes a call for something that computes, and `theorem ReactCompiler.Small.Examples.never_stops` has a program that keeps all rules and stops, and one that goes along with it and breaks one; `theorem ReactCompiler.Agrees.keeps`: what the check accepts keeps to `ReactCompiler.Rules.pairing`, with wrong versions in `ReactCompiler.Flow.Wrong`; `theorem ReactCompiler.Code.Compiled.safe`: the rules come through all passes | proof |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |
