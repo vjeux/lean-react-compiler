@@ -24,7 +24,9 @@ partial def jsxVisit (outside : String → Global) : Visit (StateM Bool) where
 
 /-- The components of a module, each with what it needs React for. -/
 def componentsIn (module_ : Script) : List (String × List String) :=
-  let outside := Entry.outside module_
+  let module_ := withOwnNames module_
+  let tops := Entry.Outside.of module_
+  let outside := tops.find
   let why := whyNot module_
   module_.flatMap fun s => match (topsOf [s]).head?.bind (·.name) with
     | some x => if (((jsxVisit outside).stmt s).run false).2 then [(x, (why.filter (·.1 == x)).map (·.2))] else []

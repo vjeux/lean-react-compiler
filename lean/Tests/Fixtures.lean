@@ -60,7 +60,8 @@ def reason {α : Type} : Except String α → Option String
 
 def outcomes (source : String) : Except String (List Outcome) := do
   let m ← read source
-  let outside := Entry.outside m
+  let tops := Entry.Outside.of m
+  let outside := tops.find
   let compile (t : Top) : StateM (List Outcome) Func := do
     if Entry.isWanted (mode source) outside t then
       let name := t.name.getD ""

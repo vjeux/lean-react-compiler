@@ -163,7 +163,8 @@ def react (x : String) : Global :=
 /-- What the compiler makes of the functions of a script, all passes included, with their names. -/
 def compile (script : Script) : List (String × Except String Written) :=
   let isReact := hasTools script
-  let remembers := whoRemembers script tools
+  let callers := Callers.of script
+  let remembers := callers.whoRemembers tools
   script.filterMap fun
     | .func f => f.name.map fun x =>
       let t : Top := { func := f, isExpr := false, name := f.name }

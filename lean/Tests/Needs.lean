@@ -86,7 +86,8 @@ def main (dir : String) : IO UInt32 := do
   for f in ← Fixtures.files dir do
     let source ← IO.FS.readFile f
     let .ok m := Fixtures.read source | continue
-    let outside := Entry.outside m
+    let tops := Entry.Outside.of m
+    let outside := tops.find
     let lowered (t : Top) : StateM (List (String × Graph.FunctionKind × Lowered)) Func := do
       if Entry.isWanted (Fixtures.mode source) outside t then
         if let .ok l := lower t.func t.isExpr outside then modify ((t.name.getD "", (Entry.kind outside t).getD .other, l) :: ·)
