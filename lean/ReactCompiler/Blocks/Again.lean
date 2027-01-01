@@ -80,10 +80,17 @@ inductive LayerMoved (F : Footing mem) (s : mem.Ref → mem.Ref) (u : M.World) :
   | instr {g h} (hw : F.waiting s g h) (hg : Only mem.onWaiting (mem.Has u) g) : LayerMoved F s u (.instr g) (.instr h)
 
 inductive ConfMoved (F : Footing mem) (s : mem.Ref → mem.Ref) (V : mem.Ref → Prop) : Conf (Tree.form M) → Conf (Tree.form M) → Prop where
-  | function {f p q u w b b'} (h : AtRel (Moved mem s u) p q) (hf : F.Fits s V u w) (hu : mem.Whole u) (hs : Apart s (mem.Has u)) (hb : Pairs (LayerMoved F s u) b b') :
+  | function {f p q u w b b'} (h : AtRel (Moved mem s u) p q) (hf : F.Fits s V u w) (hu : mem.Whole u) (hs : Places mem s u w) (hb : Pairs (LayerMoved F s u) b b') :
       ConfMoved F s V ⟨.function f p u, b⟩ ⟨.function f q w, b'⟩
-  | instr {g h b b'} (hg : F.going s V g h) (hu : F.whole g) (hs : Apart s (mem.Has (mem.world g))) (hb : Pairs (LayerMoved F s (mem.world g)) b b') :
+  | instr {g h b b'} (hg : F.going s V g h) (hu : F.whole g) (hs : Places mem s (mem.world g) (mem.world h)) (hb : Pairs (LayerMoved F s (mem.world g)) b b') :
       ConfMoved F s V ⟨.instr g, b⟩ ⟨.instr h, b'⟩
+
+/-- After a step that both made. -/
+theorem _root_.ReactCompiler.Extends.places {s s' : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {u u' w w' : M.World} (h : Extends s s' V u u' w w') (hs : Places mem s u w)
+    (hw : ∀ r, mem.Has w r → mem.Has w' r) : Places mem s' u' w' := ⟨h.apart, fun r hr => by
+  by_cases hr' : mem.Has u r
+  · rw [h.same r hr']; exact hw _ (hs.there r hr')
+  · exact (h.new r ⟨hr', hr⟩).2⟩
 
 theorem LayerMoved.later (hF : F.Lawful) {s s' : mem.Ref → mem.Ref} {u u' : M.World} (hh : ∀ r, mem.Has u r → mem.Has u' r) (hs : ∀ r, mem.Has u r → s' r = s r)
     {b b' : List (Layer (Tree.form M))} (h : Pairs (LayerMoved F s u) b b') : Pairs (LayerMoved F s' u') b b' := by
@@ -124,17 +131,18 @@ theorem step_has {c c' : Conf (Tree.form M)} (h : step P c = .next c') {r : mem.
 
 /-- What is below goes on alike in both. -/
 theorem goesBack_moved {s : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {u w : M.World} {b b' : List (Layer (Tree.form M))} (hb : Pairs (LayerMoved F s u) b b') {d : End M.Value}
-    (hd : Only mem.onValue (mem.Has u) d.val) (hf : F.Fits s V u w) (hu : mem.Whole u) (hs : Apart s (mem.Has u)) {c : Conf (Tree.form M)} (h : goesBack P d u b = .next c) :
+    (hd : Only mem.onValue (mem.Has u) d.val) (hf : F.Fits s V u w) (hu : mem.Whole u) (hs : Places mem s u w) {c : Conf (Tree.form M)} (h : goesBack P d u b = .next c) :
     ∃ c', goesBack P (d.map (mem.onValue s)) w b' = .next c' ∧ ConfMoved F s V c c' := by
   cases hb with
   | nil => cases h
   | cons hl hb =>
     cases hl with
-    | function hp => cases h; exact ⟨_, rfl, .function (after_rel (moved_agrees hF hs) hp (moved_end.2 ⟨rfl, hd⟩)) hf hu hs hb⟩
+    | function hp => cases h; exact ⟨_, rfl, .function (after_rel (moved_agrees hF hs.apart) hp (moved_end.2 ⟨rfl, hd⟩)) hf hu hs hb⟩
     | @instr g g' hw hg =>
       cases h
       have e : mem.world (M.back g d u) = u := hF.world_back g d u
-      exact ⟨_, rfl, .instr (hF.back hw hf hs hu hg hd) (hF.back_whole hg hu hd) (by rw [e]; exact hs) (by rw [e]; exact hb)⟩
+      have e' : mem.world (M.back g' (d.map (mem.onValue s)) w) = w := hF.world_back _ _ w
+      exact ⟨_, rfl, .instr (hF.back hw hf hs hu hg hd) (hF.back_whole hg hu hd) (by rw [e, e']; exact hs) (by rw [e]; exact hb)⟩
 
 omit hF in
 theorem with_with {V : mem.Ref → Prop} {u₀ u u' : M.World} (h : ∀ r, mem.Has u₀ r → mem.Has u r) (h' : ∀ r, mem.Has u r → mem.Has u' r) :
@@ -165,29 +173,29 @@ theorem step_moved {s : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {c d c' : Co
     · exact hF.world_back _ _ _
   cases hc with
   | @function f p q u w b b' hp hf hu hs hb =>
-    have ht := turn_rel (moved_agrees hF hs) hp
+    have ht := turn_rel (moved_agrees hF hs.apart) hp
     simp only [step] at h ⊢
     rw [show (Tree.form M).turn (P f) p = turn p from rfl] at h
     rw [show (Tree.form M).turn (P f) q = turn q from rfl]
     generalize turn p = x at h ht
     generalize turn q = y at ht ⊢
     cases ht with
-    | goes hp' => cases h; exact ⟨_, s, rfl, same hs, by show ConfMoved F s (with_ mem V u u) _ _; rw [none_new]; exact .function hp' hf hu hs hb⟩
+    | goes hp' => cases h; exact ⟨_, s, rfl, same hs.apart, by show ConfMoved F s (with_ mem V u u) _ _; rw [none_new]; exact .function hp' hf hu hs hb⟩
     | @runs op vs ws hvs =>
       cases h
       obtain ⟨rfl, hv⟩ := moved_pairs.1 hvs
       have e : mem.world (M.start op vs u) = u := hF.world_start op vs u
       have e' : mem.world (M.start op (vs.map (mem.onValue s)) w) = w := hF.world_start op _ w
       refine ⟨_, s, rfl, ?_, ?_⟩
-      · show Extends s s V u (mem.world _) w (mem.world _); rw [e, e']; exact same hs
+      · show Extends s s V u (mem.world _) w (mem.world _); rw [e, e']; exact same hs.apart
       · show ConfMoved F s (with_ mem V u (mem.world _)) _ _
         rw [e, none_new]
-        exact .instr (hF.start op hf hs hu hv) (hF.start_whole hu hv) (by rw [e]; exact hs) (by rw [e]; exact .cons (.function hp) hb)
+        exact .instr (hF.start op hf hs hu hv) (hF.start_whole hu hv) (by rw [e, e']; exact hs) (by rw [e]; exact .cons (.function hp) hb)
     | @ends d e he =>
       obtain ⟨rfl, hd⟩ := moved_end.1 he
       obtain ⟨d', hd', hm⟩ := goesBack_moved hF hb hd hf hu hs h
       refine ⟨d', s, hd', ?_, ?_⟩
-      · rw [world h, world hd']; exact same hs
+      · rw [world h, world hd']; exact same hs.apart
       · rw [world h]; show ConfMoved F s (with_ mem V u u) _ _; rw [none_new]; exact hm
     | stops => cases h
   | @instr g g' b b' hg hu hs hb =>
@@ -198,26 +206,29 @@ theorem step_moved {s : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {c d c' : Co
     | next g₁ =>
       rw [hn] at h hst
       cases h
-      generalize M.step g' = y at hst ⊢
+      have has' := fun {w} (hw : (M.step g').world? mem = some w) r => hF.step_has (r := r) hw
+      generalize M.step g' = y at hst has' ⊢
       cases hst with
-      | @next s' _ h₁ he hg' => exact ⟨_, s', rfl, he, .instr hg' (hF.next_whole hu hn) he.apart (LayerMoved.later hF (has hn rfl) he.same hb)⟩
+      | @next s' _ h₁ he hg' => exact ⟨_, s', rfl, he, .instr hg' (hF.next_whole hu hn) (he.places hs (has' rfl)) (LayerMoved.later hF (has hn rfl) he.same hb)⟩
     | needs k => rw [hn] at h; cases h
     | calls f vs u =>
       rw [hn] at h hst
       cases h
-      generalize M.step g' = y at hst ⊢
+      have has' := fun {w} (hw : (M.step g').world? mem = some w) r => hF.step_has (r := r) hw
+      generalize M.step g' = y at hst has' ⊢
       cases hst with
       | @calls s' _ _ _ w he hf hw =>
         obtain ⟨hwu, hvs, hwg⟩ := hF.calls_whole hu hn
-        refine ⟨_, s', rfl, he, .function (.stmts ?_) hf hwu he.apart (.cons (.instr hw hwg) (LayerMoved.later hF (has hn rfl) he.same hb))⟩
+        refine ⟨_, s', rfl, he, .function (.stmts ?_) hf hwu (he.places hs (has' rfl)) (.cons (.instr hw hwg) (LayerMoved.later hF (has hn rfl) he.same hb))⟩
         exact VarsRel.setAll _ (fun _ _ => .none) (moved_pairs.2 ⟨rfl, hvs⟩)
     | ends e u =>
       rw [hn] at h hst
-      generalize M.step g' = y at hst ⊢
+      have has' := fun {w} (hw : (M.step g').world? mem = some w) r => hF.step_has (r := r) hw
+      generalize M.step g' = y at hst has' ⊢
       cases hst with
       | @ends s' _ _ w he hf =>
         obtain ⟨hwu, hd⟩ := hF.ends_whole hu hn
-        obtain ⟨d', hd', hm⟩ := goesBack_moved hF (LayerMoved.later hF (has hn rfl) he.same hb) hd hf hwu he.apart h
+        obtain ⟨d', hd', hm⟩ := goesBack_moved hF (LayerMoved.later hF (has hn rfl) he.same hb) hd hf hwu (he.places hs (has' rfl)) h
         refine ⟨d', s', hd', ?_, ?_⟩
         · rw [world h, world hd']; exact he
         · rw [world h]; exact hm
@@ -281,7 +292,7 @@ theorem again {s : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {c d : Conf (Tree
   | zero =>
     intro c' h _
     cases h
-    have hs : Apart s (mem.Has (c.world mem)) := by cases hc <;> assumption
+    have hs : Apart s (mem.Has (c.world mem)) := by cases hc <;> exact Places.apart (by assumption)
     refine ⟨d, s, .zero, ⟨fun _ _ => rfl, fun _ h => absurd h.2 h.1, fun _ h => absurd h.2 h.1, hs, fun _ _ _ => rfl⟩, ?_⟩
     rw [show with_ mem V (c.world mem) (c.world mem) = V from funext fun r => propext ⟨fun h => h.elim id fun h => absurd h.2 h.1, .inl⟩]
     exact hc

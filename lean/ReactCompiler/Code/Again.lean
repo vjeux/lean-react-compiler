@@ -21,6 +21,7 @@ def Graph.hintsApart {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : G
   let fv := f.live
   let gv := g.live
   let params := f.context.map Place.id ++ f.params.map (·.place.id)
+  let params' := g.context.map Place.id ++ g.params.map (·.place.id)
   let ways : TreeMap Nat Nat := g.blocks.foldl (fun m b => b.last.successors.foldl (fun m s => m.insert s (m.getD s 0 + 1)) m) {}
   { drops := true
     ahead := true
@@ -28,6 +29,7 @@ def Graph.hintsApart {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : G
     key := fun q => match q with | .block b _ _ => b | .lost => 0
     live := fun p q => ((Graph.Function.liveAt fb fv p).contains, (Graph.Function.liveAt gb gv q).contains)
     unset := (f.live.getD f.entry {}).toList.filter (!params.contains ·)
+    unset' := (g.live.getD g.entry {}).toList.filter (!params'.contains ·)
     fuel := 2 * (f.size + g.size) + 10 }
 
 namespace Graph

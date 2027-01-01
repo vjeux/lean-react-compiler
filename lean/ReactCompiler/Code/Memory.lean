@@ -171,7 +171,7 @@ def worlds : Footing S.memory where
 
 /-- In every world in which these objects are the same, `g` makes the same step. -/
 def Same (V : Ref → Prop) (g : Config S.M S.H) : Prop :=
-  S.worlds.whole g → ∀ (s : Ref → Ref) (h : Config S.M S.H), S.worlds.going s V g h → Apart s (S.memory.Has (world g)) → S.worlds.Steps s V g h (S.meaning.step g) (S.meaning.step h)
+  S.worlds.whole g → ∀ (s : Ref → Ref) (h : Config S.M S.H), S.worlds.going s V g h → Places S.memory s (world g) (world h) → S.worlds.Steps s V g h (S.meaning.step g) (S.meaning.step h)
 
 variable (S) in
 /-- spec 002 FR2: what an instruction of JavaScript looks at. Whoever knows the objects of `V` can make its next step when it's the same in every world that is the same there, as far as the

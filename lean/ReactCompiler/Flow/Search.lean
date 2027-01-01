@@ -28,8 +28,10 @@ structure Hints (P Q : Type) where
   key : Q → Nat
   /-- The variables that matter from here on, of the first one and of the second one. -/
   live : P → Q → (Nat → Bool) × (Nat → Bool)
-  /-- Variables of the first one that are read before they have a value, and that are no parameters. -/
+  /-- Variables of the first one that are read before they have a value. -/
   unset : List Nat
+  /-- The same for the second one. -/
+  unset' : List Nat
   /-- After how many steps without coming to such a point it gives up. -/
   fuel : Nat
 
@@ -184,8 +186,8 @@ def meet (a b : Facts N.Const) : Facts N.Const := Id.run do
       let known := (names.getD (code k) {})[code k']?
       let new : Class N.Const := match known, k with
         | some n, _ => n
-        | none, .const _ => if k = k' then k else .number fresh
-        | none, _ => .number fresh
+        | none, .number _ => .number fresh
+        | none, _ => if k = k' then k else .number fresh
       if known.isNone then
         fresh := fresh + 1
         names := names.insert (code k) ((names.getD (code k) {}).insert (code k') new)
@@ -195,12 +197,13 @@ def meet (a b : Facts N.Const) : Facts N.Const := Id.run do
   let mut left := {}
   for (x, k) in a.left do
     if let some k' := b.left[x]? then
-      -- One that has nothing on one of the ways goes with any variable there.
+      let known := (names.getD (code k) {})[code k']?
+      -- One that has nothing on one of the ways goes with any variable there, and best with one that has nothing either.
       let new : Option (Class N.Const) := match k, k' with
         | .nothing, .nothing => some .nothing
-        | .nothing, k' => seconds[code k']? <|> (match k' with | .const _ => some k' | _ => none)
-        | k, .nothing => firsts[code k]? <|> (match k with | .const _ => some k | _ => none)
-        | k, k' => (match k with | .const _ => if k = k' then some k else none | _ => none) <|> (names.getD (code k) {})[code k']?
+        | .nothing, k' => known <|> seconds[code k']? <|> (match k' with | .const _ => some k' | _ => none)
+        | k, .nothing => known <|> firsts[code k]? <|> (match k with | .const _ => some k | _ => none)
+        | k, k' => (match k with | .const _ => if k = k' then some k else none | _ => none) <|> known
       if let some new := new then left := left.insert x new
   return { left, right, fresh }
 
@@ -239,10 +242,11 @@ def run : Nat → List Nat → Table N P Q → Except (String × Option (State N
 /-- What the check has to be told, or where it doesn't go on. -/
 def plan (N : Known M) : Except (String × Option (State N P Q)) (Plan N P Q) := do
   let unset := h.unset.filter (!c.params.contains ·)
-  let start : State N P Q := trim h (.follow (Plan.first N c.params d.params unset) c.start d.start)
+  let unset' := h.unset'.filter (!d.params.contains ·)
+  let start : State N P Q := trim h (.follow (Plan.first N c.params d.params unset unset') c.start d.start)
   let t ← run c d h (h.fuel * h.fuel) [0] { entries := #[start], index := ({} : TreeMap Nat (List Nat)).insert (h.key start.right) [0] }
   return {
-    unset
+    unset, unset'
     entries := t.entries
     fuel := h.fuel
     next := fun turned moved s => if arrives c h turned moved s then match t.find h s with

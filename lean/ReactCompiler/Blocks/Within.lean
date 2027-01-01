@@ -13,7 +13,7 @@ open Tree Rules
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (F : Footing mem)
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem)
 
 /-- In the render `f` a block of the site `σ` began at `x₀`, when the objects had the marks `κ₀`. What is given away or looked at in it is over by then. -/
 structure Opens (f : M.Fn) (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (Tree.form M))) (κ₀ : Marks mem) (σ : Site) (old : List Site) : Prop where
@@ -77,7 +77,7 @@ theorem done_now {role : M.Fn → At M → Role} {n : Note mem (Tree.form M)} {x
     | (rw [h] at hr; cases hr)
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} {f : M.Fn}
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {f : M.Fn}
 
 /-- A step in the block. -/
 theorem within_step (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) {x₀ : State (F := Tree.form M) mem} {ns₀ : List (Note mem (Tree.form M))} {κ₀ : Marks mem}
@@ -155,7 +155,7 @@ theorem plugged_below {c d : Conf (Tree.form M)} (h : Plugged t below f c d) : b
   | self => exact Nat.le_refl _
   | above h => obtain ⟨above, now, pre, v, rfl, _⟩ := plugged_layers h; simp only [List.length_append, List.length_cons]; omega
 
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop}
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool}
 
 /-- Where the function is, in whose block this runs. -/
 theorem plugged_place {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {p : At M} {c d : Conf (Tree.form M)} {o : Past mem} {ns : List (Note mem (Tree.form M))}
@@ -180,7 +180,7 @@ theorem plugged_place {κ : Marks mem} {here : Site} {sites : List Site} {n : No
 end
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (F : Footing mem) (g : M.Going)
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem) (g : M.Going)
 
 /-- At `x` the run is in the block `s` of `f` that began at `x₀`, and `c` is where the body of the block is. -/
 structure Running (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (Tree.form M))) (κ₀ : Marks mem) (n₀ : Note mem (Tree.form M)) (σ : Site) (old : List Site) (f : M.Fn)
@@ -195,8 +195,8 @@ structure Running (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem 
 end
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {f : M.Fn} (hf : render f)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
+  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {f : M.Fn} (hf : render f)
 include hF K hcheck hplain hf
 
 section

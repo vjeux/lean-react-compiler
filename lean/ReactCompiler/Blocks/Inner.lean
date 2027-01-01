@@ -11,7 +11,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} {g : M.Going}
+variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} {g : M.Going}
 
 /-! ## The steps, one by one -/
 
@@ -85,7 +85,7 @@ def count (now : Now (Tree.form M)) (above : List (Layer (Tree.form M))) : Nat :
 
 /-- While an instruction of the render `n` of `f` runs: the notes and the calls of the functions above it come first. All these calls have begun after the world `w₀`. If the instruction calls
 no hook, none of these functions is a render. -/
-structure Inner (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (w₀ : M.World) (ns : List (Note mem (Tree.form M)))
+structure Inner (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (w₀ : M.World) (ns : List (Note mem (Tree.form M)))
     (now : Now (Tree.form M)) (above : List (Layer (Tree.form M))) (o : Past mem) : Prop where
   notes : ∃ a b, ns = a ++ n :: b ∧ a.length = count now above
   calls : ∃ a b, o.calls = a ++ b ∧ a.length = count now above ∧ ∀ c ∈ a, ∀ t, mem.Has w₀ t → mem.Has c.began t
@@ -188,7 +188,7 @@ theorem after_made {c : Conf (Tree.form M)} {o : Past mem} {h : M.Fn} {r : mem.R
 /-! ## An instruction goes on -/
 
 /-- "Side effects must run outside of render": a render changes only what it has made itself. Whoever changes an object looks at it, so this follows from the rule about that. -/
-theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt role) F render g) (hF : F.Lawful) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt role) F render R g) (hF : F.Lawful) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     {n : Note mem (Tree.form M)} {p : At M} {vs : List M.Value} {y : State (F := Tree.form M) mem} (h : Works mem P (roleAt role) render g x ns n p vs y) (hw : WholeConf F x.1)
     (hsince : After P n.since x) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) (t : mem.Ref) (ht : mem.Has (x.1.world mem) t)
     (hne : mem.cell (c.world mem) t ≠ mem.cell (x.1.world mem) t) : n.own t ∨ mem.New (y.1.world mem) (x.1.world mem) t := by
@@ -205,7 +205,7 @@ theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt
       rw [hF.world_start]; rfl
     | returns _ hb => rw [goesBack_world hF hb] at hne; exact hne rfl
   | instr g' =>
-    have hsees := K.looks h rfl
+    have hsees := K .looks h rfl
     have hwhole : F.whole g' := by cases hw with | instr _ hu _ => exact hu
     have seen {w : M.World} (hg : (M.step g').world? mem = some w) (hc : c.world mem = w) : n.own t ∨ mem.New (y.1.world mem) (mem.world g') t := by
       rcases hF.changed_seen hsees hwhole hg ht (hc ▸ hne) with hv | hv
@@ -213,12 +213,12 @@ theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt
       · exact hv
     cases writes_moves hs with
     | next hg => exact seen (by rw [hg]; rfl) rfl
-    | gets hg => exact absurd hg (K.asks h rfl)
+    | gets hg => exact absurd hg (K .asks h rfl)
     | calls hg => exact seen (by rw [hg]; rfl) rfl
     | ends hg hb => exact seen (by rw [hg]; rfl) (goesBack_world hF hb)
 
 /-- What an instruction of a render has done after one more step. -/
-theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
     {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
     (hi : Inner role render n f p w₀ ns x.1.now above x.2) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) :
@@ -243,7 +243,7 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
     · have hne' : mem.cell (c.world mem) t ≠ mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t := by rw [hbefore]; exact hne
       have hnew {q : Prop} (h' : mem.New (y.1.world mem) ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t) : q := absurd ht (hyw ▸ h'.1)
       refine ⟨(K.changes hF (hworks hh) hw (After.trans h.top.since h.after) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
-      have := K.quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
+      have := K .quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
       rw [hfn] at this
       exact this.elim hnew id
     · exact h.changes hh ht hbefore
@@ -261,7 +261,7 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       | false => exact absurd hr (hi.alone hh (h', q) List.mem_cons_self)
 
 /-- After a step while an instruction of a render runs, it is still running, or it has ended and the render goes on. -/
-theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op}
     {vs : List M.Value} {w₀ : M.World} {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f)
     (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x) (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
@@ -278,7 +278,7 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
   obtain ⟨a, r, hns, hlen⟩ := hi.notes
   have hafter : After P y (c, o.after P ⟨now, above ++ .function f p :: b⟩) := h.after.more (.writes hs hk)
   rcases inner_goes hF (role := role) (render := render) hi hl (fun t ht => h.has t ht) hs (fun hh g' f' us u hg' hc =>
-      K.alone ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩ hg' hc)
+      K .alone ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩ hg' hc)
       (x' := (c, o.after P ⟨now, above ++ .function f p :: b⟩)) with ⟨now', above', rfl, hi'⟩ | ⟨rfl, g', e, w', rfl, hg', rfl⟩
   · rcases holds_step hF h.holds h.layers h.stays.closed hs with ⟨now'', above'', he, h₁, h₂, h₃⟩ | ⟨_, e, w', hb, _, _, _⟩
     · have he₁ : now' = now'' := congrArg Conf.now he

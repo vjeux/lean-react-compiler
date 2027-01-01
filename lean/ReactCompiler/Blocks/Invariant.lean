@@ -175,6 +175,29 @@ theorem step_both {m : L.Match} {c d : Conf (Tree.form M)} (hc : ConfBoth L F m 
 
 end
 
+/-! ## When each call gets a cache of its own function -/
+
+/-- The caches without React's count. -/
+structure Named (M : Meaning) where
+  /-- Those that the running calls have, the innermost first. -/
+  now : List (Cache M) := []
+  /-- Those that ended calls of a function have left. -/
+  left : M.Fn → Cache M → Prop := fun _ _ => False
+
+def Named.after (κ : Cache M) (k : Named M) : Conf (Tree.form M) → Named M
+  | ⟨.instr g, _⟩ => match M.step g with
+    | .calls _ _ _ => { k with now := κ :: k.now }
+    | _ => k
+  | ⟨.function f p _, _⟩ => match k.now with
+    | [] => k
+    | κ :: now => match turn p with
+      | .ends _ => { now, left := fun h κ' => k.left h κ' ∨ h = f ∧ κ' = κ }
+      | _ => { k with now := κ.after p :: now }
+
+/-- An empty cache, or one that an earlier call of the same function has left. -/
+def Named.Gives (k : Named M) (c : Conf (Tree.form M)) (κ : Cache M) : Prop :=
+  ∀ g, c.now = .instr g → ∀ f vs w, M.step g = .calls f vs w → κ = .empty ∨ k.left f κ
+
 /-! ## The calls that are running -/
 
 def layerFns : List (Layer (Tree.form M)) → List (M.Fn × At M)
@@ -234,62 +257,57 @@ theorem EntryOK.later (hL : L.Lawful) {m n : L.Match} (hn : L.later m n) {r : Ra
   exact ⟨v, h₁, h₂, fun x hx => (h₃ x hx).mono fun _ _ => hL.value_later hn⟩
 
 section
-variable (L : Likeness M) (mem : Memory M) (P : Program (Tree.form M)) (near : M.World → M.World → Prop)
+variable (L : Likeness M) (mem : Memory M) (P : Program (Tree.form M))
 
 /-- What holds of one call: `c` is what the first run remembers of it, and `κ` is its cache in the second one. `D` are the blocks that it has begun. They are not in the code that is
 left. -/
-structure CallOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (w : M.World) (m : L.Match) (fp : M.Fn × At M) (c : Call mem) (κ : M.World × Cache M) (D : Nat → Prop) : Prop where
+structure CallOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (w : M.World) (m : L.Match) (fp : M.Fn × At M) (c : Call mem) (κ : Cache M) (D : Nat → Prop) : Prop where
   code : Code P fp.1 fp.2
   begun : ∀ b ∈ blocksAt fp.2, ¬D b.1.id
   /-- What stands for the objects of this call comes from runs of blocks that this call has begun. -/
   reused : ∀ t, c.reused t → ∃ r ∈ ℓ, r.f = fp.1 ∧ D r.scope.id ∧ r.New mem t
   /-- An entry is from a call that has ended, or the block is one that this call has begun. -/
-  entries : ∀ b e, κ.2 b = some e → ∃ r ∈ ℓ, EntryOK L m r e ∧ r.f = fp.1 ∧ r.scope.id = b ∧ (near r.call c.began ∨ r.call = c.began) ∧
-    ((∀ t, r.New mem t → made fp.1 t) ∨ D b ∧ ∀ t, mem.Has c.began t → mem.Has r.world t)
-  began : ∃ n, L.world n c.began κ.1
+  entries : ∀ b e, κ b = some e → ∃ r ∈ ℓ, EntryOK L m r e ∧ r.f = fp.1 ∧ r.scope.id = b ∧ ((∀ t, r.New mem t → made fp.1 t) ∨ D b ∧ ∀ t, mem.Has c.began t → mem.Has r.world t)
   has : ∀ t, mem.Has c.began t → mem.Has w t
 
 /-- The same of all calls. -/
-inductive CallsOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (w : M.World) (m : L.Match) : List (M.Fn × At M) → List (Call mem) → List (M.World × Cache M) → Prop where
+inductive CallsOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (w : M.World) (m : L.Match) : List (M.Fn × At M) → List (Call mem) → List (Cache M) → Prop where
   | nil : CallsOK ℓ made w m [] [] []
-  | cons {fp c κ D fps cs κs} (h : CallOK L mem P near ℓ made w m fp c κ D) (hs : CallsOK ℓ made w m fps cs κs) : CallsOK ℓ made w m (fp :: fps) (c :: cs) (κ :: κs)
+  | cons {fp c κ D fps cs κs} (h : CallOK L mem P ℓ made w m fp c κ D) (hs : CallsOK ℓ made w m fps cs κs) : CallsOK ℓ made w m (fp :: fps) (c :: cs) (κ :: κs)
 
 /-- What holds of the caches that ended calls have left. -/
-def LeftOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (m : L.Match) (left : M.Fn → M.World → Cache M → Prop) : Prop :=
-  ∀ f u κ, left f u κ → ∃ v n, L.world n v u ∧ ∀ b e, κ b = some e → ∃ r ∈ ℓ, EntryOK L m r e ∧ r.f = f ∧ r.scope.id = b ∧ (near r.call v ∨ r.call = v) ∧ ∀ t, r.New mem t → made f t
+def LeftOK (ℓ : List (Ran M)) (made : M.Fn → mem.Ref → Prop) (m : L.Match) (left : M.Fn → Cache M → Prop) : Prop :=
+  ∀ f κ, left f κ → ∀ b e, κ b = some e → ∃ r ∈ ℓ, EntryOK L m r e ∧ r.f = f ∧ r.scope.id = b ∧ ∀ t, r.New mem t → made f t
 
 end
 
 section
-variable {near : M.World → M.World → Prop} {ℓ ℓ' : List (Ran M)} {made made' : M.Fn → mem.Ref → Prop} {w w' : M.World} {m n : L.Match}
+variable {ℓ ℓ' : List (Ran M)} {made made' : M.Fn → mem.Ref → Prop} {w w' : M.World} {m n : L.Match}
 
 theorem CallOK.later (hL : L.Lawful) (hℓ : ∀ r ∈ ℓ, r ∈ ℓ') (hm : ∀ f t, made f t → made' f t) (hw : ∀ t, mem.Has w t → mem.Has w' t) (hn : L.later m n) {fp : M.Fn × At M}
-    {c : Call mem} {κ : M.World × Cache M} {D : Nat → Prop} (h : CallOK L mem P near ℓ made w m fp c κ D) : CallOK L mem P near ℓ' made' w' n fp c κ D where
+    {c : Call mem} {κ : Cache M} {D : Nat → Prop} (h : CallOK L mem P ℓ made w m fp c κ D) : CallOK L mem P ℓ' made' w' n fp c κ D where
   code := h.code
   begun := h.begun
   reused t ht := by obtain ⟨r, hr, h⟩ := h.reused t ht; exact ⟨r, hℓ r hr, h⟩
   entries b e he := by
-    obtain ⟨r, hr, h₁, h₂, h₃, h₄, h₅⟩ := h.entries b e he
-    exact ⟨r, hℓ r hr, h₁.later hL hn, h₂, h₃, h₄, h₅.imp_left fun h t ht => hm _ _ (h t ht)⟩
-  began := h.began
+    obtain ⟨r, hr, h₁, h₂, h₃, h₄⟩ := h.entries b e he
+    exact ⟨r, hℓ r hr, h₁.later hL hn, h₂, h₃, h₄.imp_left fun h t ht => hm _ _ (h t ht)⟩
   has t ht := hw t (h.has t ht)
 
 theorem CallsOK.later (hL : L.Lawful) (hℓ : ∀ r ∈ ℓ, r ∈ ℓ') (hm : ∀ f t, made f t → made' f t) (hw : ∀ t, mem.Has w t → mem.Has w' t) (hn : L.later m n)
-    {fps : List (M.Fn × At M)} {cs : List (Call mem)} {κs : List (M.World × Cache M)} (h : CallsOK L mem P near ℓ made w m fps cs κs) : CallsOK L mem P near ℓ' made' w' n fps cs κs := by
+    {fps : List (M.Fn × At M)} {cs : List (Call mem)} {κs : List (Cache M)} (h : CallsOK L mem P ℓ made w m fps cs κs) : CallsOK L mem P ℓ' made' w' n fps cs κs := by
   induction h with
   | nil => exact .nil
   | cons h _ ih => exact .cons (h.later hL hℓ hm hw hn) ih
 
-theorem LeftOK.later (hL : L.Lawful) (hℓ : ∀ r ∈ ℓ, r ∈ ℓ') (hm : ∀ f t, made f t → made' f t) (hn : L.later m n) {left : M.Fn → M.World → Cache M → Prop}
-    (h : LeftOK L mem near ℓ made m left) : LeftOK L mem near ℓ' made' n left := fun f u κ hκ => by
-  obtain ⟨v, n', hv, h⟩ := h f u κ hκ
-  refine ⟨v, n', hv, fun b e he => ?_⟩
-  obtain ⟨r, hr, h₁, h₂, h₃, h₄, h₅⟩ := h b e he
-  exact ⟨r, hℓ r hr, h₁.later hL hn, h₂, h₃, h₄, fun t ht => hm _ _ (h₅ t ht)⟩
+theorem LeftOK.later (hL : L.Lawful) (hℓ : ∀ r ∈ ℓ, r ∈ ℓ') (hm : ∀ f t, made f t → made' f t) (hn : L.later m n) {left : M.Fn → Cache M → Prop}
+    (h : LeftOK L mem ℓ made m left) : LeftOK L mem ℓ' made' n left := fun f κ hκ b e he => by
+  obtain ⟨r, hr, h₁, h₂, h₃, h₄⟩ := h f κ hκ b e he
+  exact ⟨r, hℓ r hr, h₁.later hL hn, h₂, h₃, fun t ht => hm _ _ (h₄ t ht)⟩
 
 /-- Less is left, and nothing else has changed. -/
-theorem CallOK.place {fp : M.Fn × At M} {c : Call mem} {κ : M.World × Cache M} {D : Nat → Prop} (h : CallOK L mem P near ℓ made w m fp c κ D) {p : At M} (hc : Code P fp.1 p)
-    (hb : (blocksAt p).Sublist (blocksAt fp.2)) : CallOK L mem P near ℓ made w m (fp.1, p) c κ D :=
+theorem CallOK.place {fp : M.Fn × At M} {c : Call mem} {κ : Cache M} {D : Nat → Prop} (h : CallOK L mem P ℓ made w m fp c κ D) {p : At M} (hc : Code P fp.1 p)
+    (hb : (blocksAt p).Sublist (blocksAt fp.2)) : CallOK L mem P ℓ made w m (fp.1, p) c κ D :=
   { h with code := hc, begun := fun b hb' => h.begun b (hb.subset hb') }
 
 /-! ### After a step -/
@@ -307,23 +325,21 @@ theorem goesBack_world (hF : F.Lawful) {e : End M.Value} {u : M.World} {b : List
   · rfl
   · exact hF.world_back _ _ _
 
-/-- What a program with blocks has to be like, and what React has to keep to when it gives a cache to a call. -/
-structure Setup (L : Likeness M) (mem : Memory M) (P : Program (Tree.form M)) (near : M.World → M.World → Prop) : Prop where
+/-- What a program with blocks has to be like. -/
+structure Setup (P : Program (Tree.form M)) : Prop where
   flat : ∀ f, stmtsFlat (P f).body = true
   ids : ∀ f, ((stmtsBlocks (P f).body).map (·.1.id)).Nodup
-  near_trans : ∀ {u v w}, near u v → near v w → near u w
-  near_alike : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → near u' w' → near u w
 
 section
 variable (hL : L.Lawful) (hF : F.Lawful)
 include hL hF
 
 /-- After a step of an instruction. -/
-theorem calls_instr (hP : Setup L mem P near) {g h : M.Going} {b b' : List (Layer (Tree.form M))} (hc : ConfBoth L F m ⟨.instr g, b⟩ ⟨.instr h, b'⟩) {c' d' : Conf (Tree.form M)}
-    (hs : step P ⟨.instr g, b⟩ = .next c') (hd : step P ⟨.instr h, b'⟩ = .next d') (hn : L.later m n) (hc' : ConfBoth L F n c' d') {o : Past mem} {k : Caches M} {κ : Cache M}
-    (hg : k.Gives near ⟨.instr h, b'⟩ κ) (hk : CallsOK L mem P near ℓ o.made (mem.world g) m (layerFns b) o.calls k.now) (hl : LeftOK L mem near ℓ o.made m k.left) :
-    CallsOK L mem P near ℓ (o.after P ⟨.instr g, b⟩).made (c'.world mem) n (fns c') (o.after P ⟨.instr g, b⟩).calls (k.after κ ⟨.instr h, b'⟩).now ∧
-      LeftOK L mem near ℓ (o.after P ⟨.instr g, b⟩).made n (k.after κ ⟨.instr h, b'⟩).left := by
+theorem calls_instr (hP : Setup P) {g h : M.Going} {b b' : List (Layer (Tree.form M))} (hc : ConfBoth L F m ⟨.instr g, b⟩ ⟨.instr h, b'⟩) {c' d' : Conf (Tree.form M)}
+    (hs : step P ⟨.instr g, b⟩ = .next c') (hd : step P ⟨.instr h, b'⟩ = .next d') (hn : L.later m n) {o : Past mem} {k : Named M} {κ : Cache M}
+    (hg : k.Gives ⟨.instr h, b'⟩ κ) (hk : CallsOK L mem P ℓ o.made (mem.world g) m (layerFns b) o.calls k.now) (hl : LeftOK L mem ℓ o.made m k.left) :
+    CallsOK L mem P ℓ (o.after P ⟨.instr g, b⟩).made (c'.world mem) n (fns c') (o.after P ⟨.instr g, b⟩).calls (k.after κ ⟨.instr h, b'⟩).now ∧
+      LeftOK L mem ℓ (o.after P ⟨.instr g, b⟩).made n (k.after κ ⟨.instr h, b'⟩).left := by
   have has := fun r => step_has hF hs (r := r)
   have hk := hk.later hL (ℓ' := ℓ) (made' := o.made) (fun _ h => h) (fun _ _ h => h) has hn
   have hl := hl.later hL (ℓ' := ℓ) (made' := o.made) (fun _ h => h) (fun _ _ h => h) hn
@@ -334,7 +350,7 @@ theorem calls_instr (hP : Setup L mem P near) {g h : M.Going} {b b' : List (Laye
   | instr hgo hu hb =>
   have hst := hL.step hgo
   simp only [step] at hs hd
-  simp only [Past.after, Caches.after]
+  simp only [Past.after, Named.after]
   cases hp : M.step g with
   | next g' =>
     rw [hp] at hst hs
@@ -349,15 +365,13 @@ theorem calls_instr (hP : Setup L mem P near) {g h : M.Going} {b b' : List (Laye
     cases hst with
     | @calls n' _ _ ws _ w hn' hvs hw hwt =>
       cases hs
-      refine ⟨.cons (D := fun _ => False) ⟨⟨?_, hP.flat f, rfl⟩, fun _ _ h => h, fun _ h => h.elim, fun i e he => ?_, ⟨n', hw⟩, fun _ h => h⟩ hk, hl⟩
+      refine ⟨.cons (D := fun _ => False) ⟨⟨?_, hP.flat f, rfl⟩, fun _ _ h => h, fun _ h => h.elim, fun i e he => ?_, fun _ h => h⟩ hk, hl⟩
       · show (stmtsBlocks (P f).body ++ []).Sublist _; rw [List.append_nil]; exact .refl _
-      -- an entry of the cache that React gives
-      rcases hg h rfl f ws w hq with rfl | ⟨u', hu', hnear⟩
+      -- an entry of the cache that the call gets
+      rcases hg h rfl f ws w hq with rfl | hu
       · cases he
-      · obtain ⟨v, n'', hv, h⟩ := hl f u' κ hu'
-        obtain ⟨r, hr, h₁, h₂, h₃, h₄, h₅⟩ := h i e he
-        have : near v u := hP.near_alike hv hw hnear
-        exact ⟨r, hr, h₁, h₂, h₃, .inl (h₄.elim (fun h => hP.near_trans h this) fun h => h ▸ this), .inl h₅⟩
+      · obtain ⟨r, hr, h₁, h₂, h₃, h₄⟩ := hl f κ hu i e he
+        exact ⟨r, hr, h₁, h₂, h₃, .inl h₄⟩
   | ends e u =>
     rw [hp] at hst hs
     generalize hq : M.step h = y at hst hd
@@ -372,11 +386,11 @@ theorem calls_instr (hP : Setup L mem P near) {g h : M.Going} {b b' : List (Laye
 
 /-- After a step of a function that begins no block and is not at the end of one. -/
 theorem calls_function {f : M.Fn} {p q : At M} {u w : M.World} {b b' : List (Layer (Tree.form M))} (hc : ConfBoth L F m ⟨.function f p u, b⟩ ⟨.function f q w, b'⟩)
-    {c' d' : Conf (Tree.form M)} (hs : step P ⟨.function f p u, b⟩ = .next c') (hd : step P ⟨.function f q w, b'⟩ = .next d') (hn : L.later m n) (hc' : ConfBoth L F n c' d')
-    {o : Past mem} {k : Caches M} {κ : Cache M} (hk : CallsOK L mem P near ℓ o.made u m ((f, p) :: layerFns b) o.calls k.now) (hl : LeftOK L mem near ℓ o.made m k.left)
+    {c' : Conf (Tree.form M)} (hs : step P ⟨.function f p u, b⟩ = .next c') (hn : L.later m n)
+    {o : Past mem} {k : Named M} {κ : Cache M} (hk : CallsOK L mem P ℓ o.made u m ((f, p) :: layerFns b) o.calls k.now) (hl : LeftOK L mem ℓ o.made m k.left)
     (hq : leaves q = none) (hb : ∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v) (hr : ∀ r ∈ ℓ, ∀ t, mem.Has r.world' t → mem.Has u t) :
-    CallsOK L mem P near ℓ (o.after P ⟨.function f p u, b⟩).made (c'.world mem) n (fns c') (o.after P ⟨.function f p u, b⟩).calls (k.after κ ⟨.function f q w, b'⟩).now ∧
-      LeftOK L mem near ℓ (o.after P ⟨.function f p u, b⟩).made n (k.after κ ⟨.function f q w, b'⟩).left := by
+    CallsOK L mem P ℓ (o.after P ⟨.function f p u, b⟩).made (c'.world mem) n (fns c') (o.after P ⟨.function f p u, b⟩).calls (k.after κ ⟨.function f q w, b'⟩).now ∧
+      LeftOK L mem ℓ (o.after P ⟨.function f p u, b⟩).made n (k.after κ ⟨.function f q w, b'⟩).left := by
   have has := fun r => step_has hF hs (r := r)
   cases hc with
   | function hp hw hu hbb =>
@@ -385,9 +399,8 @@ theorem calls_function {f : M.Fn} {p q : At M} {u w : M.World} {b b' : List (Lay
   obtain ⟨now, left⟩ := k
   simp only at hk hl
   cases hk with
-  | @cons _ c uκ D _ cs κs hk hks =>
-  obtain ⟨u₀, κ₀⟩ := uκ
-  simp only [Past.after, Caches.after]
+  | @cons _ c κ₀ D _ cs κs hk hks =>
+  simp only [Past.after, Named.after]
   rw [show (Tree.form M).turn (P f) p = turn p from rfl]
   generalize hx : turn p = x, hy : turn q = y at ht
   cases ht with
@@ -412,13 +425,12 @@ theorem calls_function {f : M.Fn} {p q : At M} {u w : M.World} {b b' : List (Lay
       · rw [h] at hks; rw [h']
         cases hks with
         | cons h₁ h₂ => exact .cons (h₁.place (h₁.code.after e).1 (h₁.code.after e).2.1) h₂
-    · intro f' v κ' hκ
-      rcases hκ with hκ | ⟨rfl, rfl, rfl⟩
-      · exact (hl.later hL (ℓ' := ℓ) (fun _ h => h) hm hn) f' v κ' hκ
-      · obtain ⟨n', hn'⟩ := hk.began
-        refine ⟨c.began, n', hn', fun i e he => ?_⟩
-        obtain ⟨r, hr', h₁, h₂, h₃, h₄, h₅⟩ := hk.entries i e he
-        refine ⟨r, hr', h₁.later hL hn, h₂, h₃, h₄, fun t ht => ?_⟩
+    · intro f' κ' hκ
+      rcases hκ with hκ | ⟨rfl, rfl⟩
+      · exact (hl.later hL (ℓ' := ℓ) (fun _ h => h) hm hn) f' κ' hκ
+      · intro i e he
+        obtain ⟨r, hr', h₁, h₂, h₃, h₅⟩ := hk.entries i e he
+        refine ⟨r, hr', h₁.later hL hn, h₂, h₃, fun t ht => ?_⟩
         rcases h₅ with h₅ | ⟨_, h₅⟩
         · exact .inl (h₅ t ht)
         · refine .inr ⟨rfl, Classical.byContradiction fun h => ht.1 (h₅ t h), hr r hr' t ht.2⟩

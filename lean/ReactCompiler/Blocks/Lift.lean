@@ -11,7 +11,7 @@ namespace ReactCompiler.Blocks
 
 open Tree
 
-variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {near : M.World → M.World → Prop}
+variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
 /-! ## Some steps -/
 
@@ -57,6 +57,12 @@ theorem goes_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) 
 
 end
 
+theorem goes_one {n : Nat} {x y z : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y) (h' : Goes mem P n x z) : y = z := by
+  induction h with
+  | here => cases h'; rfl
+  | next h _ ih => cases h' with
+    | next h₁ h₂ => rw [h] at h₁; cases h₁; exact ih h₂
+
 /-- What is remembered only gets more. -/
 theorem past_after {c : Conf (Tree.form M)} {o : Past mem} : (o.after P c).kept = o.kept ∧ ∀ f t, o.made f t → (o.after P c).made f t := by
   refine ⟨Past.kept_after P o c, fun f t h => ?_⟩
@@ -86,6 +92,51 @@ theorem goes_star {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem
     refine .next (R := reusing mem P) (t := (c', o.after P c)) ⟨(c, o), .nothing, h, fun t ht => hk _ _ h₁ t ht, rfl⟩ (ih fun k z hz t ht => ?_)
     have ht : o.kept t := by have := (past_after (P := P) (c := c) (o := o)).1; exact this ▸ ht
     exact (hk _ z (.next h hz) t ht).trans (hk _ _ h₁ t ht).symm
+
+/-! ## What it calls -/
+
+/-- The functions that are running, the innermost first. -/
+def names (c : Conf (Tree.form M)) : List M.Fn := (fns c).map (·.1)
+
+/-- A run from `x` to `y` in which objects may be reused, and in which nobody asks for a cache. The functions `hs` are running all the time. -/
+inductive Through (P : Program (Tree.form M)) (hs : List M.Fn) : Conf (Tree.form M) × Past mem → Conf (Tree.form M) × Past mem → Prop where
+  | here {x} : Through P hs x x
+  | writes {c o c' y} (h : step P c = .next c') (hk : o.Leaves c c')
+      (hcalls : ∀ g f vs w, c.now = .instr g → M.step g = .calls f vs w → stmtsBlocks (P f).body = [] ∧ ∀ h ∈ hs, h ∈ names c) (hr : Through P hs (c', o.after P c) y) : Through P hs (c, o) y
+  | reuses {f p w w' below o call calls s y} (hc : o.calls = call :: calls) (h : o.Replaces s call f w w')
+      (hr : Through P hs (⟨.function f (p.map (mem.onValue s)) w', below.map (·.on mem s)⟩, o.with s call calls) y) : Through P hs (⟨.function f p w, below⟩, o) y
+
+theorem Through.trans {hs : List M.Fn} {x y z : Conf (Tree.form M) × Past mem} (h : Through P hs x y) (h' : Through P hs y z) : Through P hs x z := by
+  induction h with
+  | here => exact h'
+  | writes h hk hc _ ih => exact .writes h hk hc (ih h')
+  | reuses hc h _ ih => exact .reuses hc h (ih h')
+
+theorem goes_through {hs : List M.Fn} {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y)
+    (hk : ∀ k z, Goes mem P k x z → ∀ t, x.2.kept t → mem.cell (z.1.world mem) t = mem.cell (x.1.world mem) t)
+    (hcalls : ∀ k z, k < n → Goes mem P k x z → ∀ g f vs w, z.1.now = .instr g → M.step g = .calls f vs w → stmtsBlocks (P f).body = [] ∧ ∀ h ∈ hs, h ∈ names z.1) :
+    Through P hs x y := by
+  induction h with
+  | here => exact .here
+  | @next n c o c' y h hr ih =>
+    have h₁ : Goes mem P 1 (c, o) (c', o.after P c) := .next h .here
+    refine .writes h (fun t ht => hk _ _ h₁ t ht) (hcalls 0 _ (Nat.succ_pos n) .here) (ih (fun k z hz t ht => ?_) fun k z hkn hz => hcalls (k + 1) z (Nat.succ_lt_succ hkn) (.next h hz))
+    have ht : o.kept t := by have := (past_after (P := P) (c := c) (o := o)).1; exact this ▸ ht
+    exact (hk _ z (.next h hz) t ht).trans (hk _ _ h₁ t ht).symm
+
+theorem plugged_names {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {f : M.Fn} {c d : Conf (Tree.form M)} (h : Plugged t below f c d) :
+    ∀ h ∈ f :: (layerFns below).map (·.1), h ∈ names d := by
+  have layers {ls ls'} (h : PluggedLayers t below f ls ls') : ∀ h ∈ f :: (layerFns below).map (·.1), h ∈ (layerFns ls').map (·.1) := by
+    induction h with
+    | bottom => exact fun _ h => h
+    | @more l _ _ _ ih => cases l with
+      | function => exact fun h hh => List.mem_cons_of_mem _ (ih h hh)
+      | instr => exact ih
+  cases h with
+  | self => exact fun _ h => h
+  | @above now _ _ h => cases now with
+    | function => exact fun h' hh => List.mem_cons_of_mem _ (layers h h' hh)
+    | instr => exact layers h
 
 /-! ## The variables of the function -/
 

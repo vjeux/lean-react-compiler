@@ -10,7 +10,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop}
+variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool}
 
 theorem Fixed.later {x y : State (F := Tree.form M) mem} {t : mem.Ref} (h : Fixed P x t) (hl : After P x y) : Fixed P y t := fun z hz => h z (by
   induction hz with

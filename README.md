@@ -8,7 +8,7 @@ React Compiler makes components remember values between renders, so that React h
 
 What there is so far:
 
-- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean). The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The passes that choose the blocks are still missing.
+- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean), and none of them can go: for each there is [a program](lean/ReactCompiler/Small/Examples.lean) that breaks only this one, and that comes out wrong. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The [passes that choose the blocks](lean/ReactCompiler/Choose) follow the original and need no proof, since the check decides. Of the 2,672 blocks that they choose in React Compiler's own test inputs it accepts 2,205. What is missing: the theorem asks that the program that the passes have made keeps the rules, and not yet the one that somebody wrote.
 - **Thirteen passes that change a function keep what it does**, also when objects are reused: `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.DeadCodeElimination.correct` and the others in [Flow](lean/ReactCompiler/Flow). One check goes through a function before and after a pass at once and accepts only what does the same (`theorem ReactCompiler.Plan.simulates`). Where it refuses, the function stays as it was. What these theorems ask of the instructions holds for those of JavaScript (`theorem ReactCompiler.Code.Setting.known_right`).
 - **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
 - **From the compiler's form to text** is checked for each function: the text is read again, and the check of the passes compares what came of it with the form that it was made from (`theorem ReactCompiler.Graph.agreesApart_agrees`).
@@ -46,6 +46,8 @@ function Effect({log}) {
 ```
 
 In three renders the effect runs three times. Compiled, it runs once. This one is what the compiler is for. But whether it's harmless depends on the effect, so it has to be said exactly what may change, and proved that nothing else does.
+
+In a small language that has just enough for them, all three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
 
 ## What is proved of what
 

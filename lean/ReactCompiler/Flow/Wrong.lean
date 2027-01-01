@@ -8,6 +8,10 @@ import ReactCompiler.Flow.PruneUnusedLabels
 import ReactCompiler.Flow.PropagateEarlyReturns
 import ReactCompiler.Flow.FlattenScopes
 import ReactCompiler.Flow.Assert
+import ReactCompiler.Flow.RewriteInstructionKindsBasedOnReassignment
+import ReactCompiler.Flow.PruneUnusedLValues
+import ReactCompiler.Flow.ExtractScopeDeclarationsFromDestructuring
+import ReactCompiler.Flow.StabilizeBlockIds
 
 /-!
 # Wrong versions of the passes
@@ -52,7 +56,7 @@ inductive Going where
     | .same, [v, w] => v == w
     | _, _ => false
   undefined := 0
-  parts _ := []
+  parts v := [v, v, v + 1]
   start := .does
   step
     | .does (.number n) _ w => .ends (.value n) w
@@ -353,6 +357,74 @@ example : ¬Same (.equal M) (one remembers) (one (empties remembers)) := not_sam
 #guard agrees known false remembers (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3)
 #guard (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3).blocks.any fun b => (b.last matches .prunedScope ..)
 #guard remembers.flattenReactiveLoopsHIR = remembers
+
+/-- `x = 2; x = 3; return x`. -/
+def twice : Function where
+  entry := 0
+  blocks := [
+    { id := 0, instrs := [i 1 (.number 2), { id := 2, lvalue := v 2, action := .store .const (v 9) (v 1) }, i 3 (.number 3), { id := 4, lvalue := v 4, action := .store .const (v 9) (v 3) }],
+      last := .return .explicit (v 9) }]
+
+/-- `rewriteInstructionKindsBasedOnReassignment` that takes the second write for the declaration of another variable. -/
+def another : Function → Function := eachBlock fun b => { b with instrs := b.instrs.map fun i => if i.id = 4 then { i with action := .store .const (v 19) (v 3) } else i }
+
+example : ¬Same (.equal M) (one twice) (one (another twice)) := not_same [] 20 (e := .value 3) (w := []) (by decide +kernel) (r := .ended (.value 2) []) (by decide +kernel) (by decide)
+#guard !agrees known false twice (another twice)
+#guard match twice.rewriteInstructionKindsBasedOnReassignment (· == 9) with
+  | .ok f => agrees known false twice f && (f.blocks.flatMap (·.instrs)).any (·.action = .store .let (v 9) (v 1)) && (f.blocks.flatMap (·.instrs)).any (·.action = .store .reassign (v 9) (v 3))
+  | .error _ => false
+
+/-- `return 5`. -/
+def five : Tree.Function Op Ask where
+  body := [.instr ⟨1, some (v 1), .action (.op (.number 5) []), {}⟩, .instr ⟨2, some (v 2), .action (.op .print [v 1]), {}⟩, .terminal (.return (v 1))]
+
+/-- `pruneUnusedLValues` that takes away all of them. -/
+def noLValues (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body := f.body.map fun
+  | .instr i => .instr { i with lvalue := none }
+  | s => s }
+
+example : ¬Same (.equal M) (tree five) (tree (noLValues five)) := not_same [] 20 (e := .value 5) (w := [5]) (by decide +kernel) (r := .stopped) (by decide +kernel) (by decide)
+#guard !Tree.agrees known five (noLValues five)
+#guard Tree.agrees known five (five.pruneUnusedLValues fun _ => false)
+#guard (five.pruneUnusedLValues fun _ => false).body matches [.instr ⟨_, some _, _, _⟩, .instr ⟨_, none, _, _⟩, _]
+
+/-- `{ const [a, b] = … }; return b`, where the first part is remembered, and so `b` is declared before it. -/
+def pattern : Tree.Function Op Ask where
+  params := [{ place := v 1 }]
+  body := [
+    .scope { id := 0, declarations := [(v 4, 0)] } [.instr ⟨1, some (v 2), .action (.op .print [v 1] .const [v 3, v 4]), {}⟩],
+    .terminal (.return (v 4))]
+
+/-- `extractScopeDeclarationsFromDestructuring` that writes the new variable and forgets `b`. -/
+def forgetful (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body := f.body.map fun
+  | .scope s [.instr ⟨n, x, .action (.op o args kind [a, _]), loc⟩] => .scope s [.instr ⟨n, x, .action (.op o args kind [a, v 5]), loc⟩]
+  | s => s }
+
+example : ¬Same (.equal M) (tree pattern) (tree (forgetful pattern)) := not_same [7] 20 (e := .value 1) (w := [7]) (by decide +kernel) (r := .stopped) (by decide +kernel) (by decide)
+#guard !Tree.agrees known pattern (forgetful pattern)
+#guard
+  let (f, made) := pattern.extractScopeDeclarationsFromDestructuring (fun o => o == .print) 5
+  Tree.agrees known pattern f && made = [5] && f.body matches .scope _ [_, .instr ⟨_, none, .action (.store .reassign ..), _⟩] :: _
+
+/-- `a: { b: { if (x) break a }; print(x) }; return x`. -/
+def outer : Tree.Function Op Ask where
+  params := [{ place := v 1 }]
+  body := [
+    .terminal (.label [
+      .terminal (.label [.terminal (.if .truth (v 1) [.terminal (.break 5 .labeled)] none)]) (some ⟨6, false⟩),
+      .instr ⟨1, some (v 2), .action (.op .print [v 1]), {}⟩]) (some ⟨5, false⟩),
+    .terminal (.return (v 1))]
+
+/-- `stabilizeBlockIds` that gives both labels the same number. -/
+def sameLabel (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body := f.body.map fun
+  | .terminal (.label [.terminal (.label [.terminal (.if ask x _ no)]) _, s]) _ =>
+    .terminal (.label [.terminal (.label [.terminal (.if ask x [.terminal (.break 0 .labeled)] no)]) (some ⟨0, false⟩), s]) (some ⟨0, false⟩)
+  | s => s }
+
+example : ¬Same (.equal M) (tree outer) (tree (sameLabel outer)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.value 7) [7]) (by decide +kernel) (by decide)
+#guard !Tree.agrees known outer (sameLabel outer)
+#guard Tree.agrees known outer outer.stabilizeBlockIds
+#guard outer.stabilizeBlockIds.body matches .terminal (.label (.terminal _ (some ⟨1, _⟩) :: _)) (some ⟨0, _⟩) :: _
 
 /-! ## What isn't well-formed -/
 

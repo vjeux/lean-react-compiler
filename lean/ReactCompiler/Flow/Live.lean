@@ -88,7 +88,6 @@ def hints {Op' Ask' : Type} (drops : Bool) (f : Function Op Ask) (g : Function O
   let gb := blockMap g.blocks
   let fv := f.live
   let gv := g.live
-  let params := f.context.map Place.id ++ f.params.map (·.place.id)
   let ways : TreeMap Nat Nat := g.blocks.foldl (fun m b => b.last.successors.foldl (fun m s => m.insert s (m.getD s 0 + 1)) m) {}
   { drops
     head := fun q => q.begins gl && match q with
@@ -106,7 +105,8 @@ def hints {Op' Ask' : Type} (drops : Bool) (f : Function Op Ask) (g : Function O
       let s := Function.liveAt fb fv p
       let t := Function.liveAt gb gv q
       (s.contains, t.contains)
-    unset := (f.live.getD f.entry {}).toList.filter (!params.contains ·)
+    unset := (fv.getD f.entry {}).toList
+    unset' := (gv.getD g.entry {}).toList
     fuel := 2 * (f.size + g.size) + 10 }
 
 end Graph

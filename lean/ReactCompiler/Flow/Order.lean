@@ -54,6 +54,30 @@ def Terminal.places (t : Terminal Ask) : List Place := t.operands ++ match t wit
   | .maybeThrow _ h => (h.bind Handler.binding).toList
   | _ => []
 
+/-- With other variables where some are read. -/
+def _root_.ReactCompiler.Action.mapReads (g : Place → Place) : Action Op → Action Op
+  | .load y => .load (g y)
+  | .store k x y => .store k x (g y)
+  | .declare k x => .declare k x
+  | .op o args k targets => .op o (args.map g) k targets
+
+def _root_.ReactCompiler.Action.mapTargets (g : Place → Place) : Action Op → Action Op
+  | .load y => .load y
+  | .store k x y => .store k (g x) y
+  | .declare k x => .declare k (g x)
+  | .op o args k targets => .op o args k (targets.map g)
+
+/-- With other variables where it reads some, and where it notes what was thrown. -/
+def Terminal.mapPlaces (g : Place → Place) : Terminal Ask → Terminal Ask
+  | .throw x => .throw (g x)
+  | .return how x => .return how (g x)
+  | .if ask x yes no f => .if ask (g x) yes no f
+  | .branch ask x yes no f => .branch ask (g x) yes no f
+  | .switch ask x cases f => .switch ask (g x) (cases.map fun c => { c with test := c.test.map g }) f
+  | .maybeThrow b h => .maybeThrow b (h.map fun h => { h with binding := h.binding.map g })
+  | .try b x h f => .try b (x.map g) h f
+  | t => t
+
 /-- All blocks that it names, also those that only say where something ends. -/
 def Terminal.blocks : Terminal Ask → List Nat
   | .unsupported | .unreachable | .throw _ | .return _ _ => []

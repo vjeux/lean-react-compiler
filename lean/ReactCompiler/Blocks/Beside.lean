@@ -10,7 +10,7 @@ namespace ReactCompiler.Blocks
 
 open Tree
 
-variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {near : M.World → M.World → Prop} {g₀ : M.Going}
+variable {M : Meaning} {L : Likeness M} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {g₀ : M.Going}
 
 /-! ## Objects stay there -/
 
@@ -90,15 +90,15 @@ theorem RunOK.later (hF : F.Lawful) {x y : Track mem} {r : Ran M} (h : RunOK P F
 abbrev first (mem : Memory M) (g : M.Going) : Track mem := ((⟨.instr g, []⟩, .none mem), [])
 
 /-- What holds of the two runs at any time. -/
-structure Common (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) (near : M.World → M.World → Prop) (g₀ : M.Going) (x : Track mem) (m : L.Match)
-    (b : Conf (Tree.form M) × Caches M) : Prop where
+structure Common (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) (g₀ : M.Going) (x : Track mem) (m : L.Match)
+    (b : Conf (Tree.form M) × Named M) : Prop where
   reach : Later P (first mem g₀) x
   runs : ∀ r ∈ x.2, RunOK P F x r
   /-- One block runs after the other. -/
   order : x.2.Pairwise fun r r' => ∀ t, mem.Has r.world' t → mem.Has r'.world t
   conf : ConfBoth L F m x.1.1 b.1
-  calls : CallsOK L mem P near x.2 x.1.2.made x.world m (fns x.1.1) x.1.2.calls b.2.now
-  left : LeftOK L mem near x.2 x.1.2.made m b.2.left
+  calls : CallsOK L mem P x.2 x.1.2.made x.world m (fns x.1.1) x.1.2.calls b.2.now
+  left : LeftOK L mem x.2 x.1.2.made m b.2.left
   kept : ∀ t, x.1.2.kept t → ∃ r ∈ x.2, r.New mem t
 
 /-- The run of the source is in a block. -/
@@ -113,9 +113,9 @@ inductive InBlock (F : Footing mem) (P : Program (Tree.form M)) (g₀ : M.Going)
       (older : ∀ r ∈ ℓ, ∀ t, mem.Has r.world' t → mem.Has w t) (inner : ∃ extra, o.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns cb).length) : InBlock F P g₀ ((d, o), ℓ)
 
 /-- How the two runs stand beside each other. -/
-structure Beside (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) (near : M.World → M.World → Prop) (g₀ : M.Going) (x : Track mem) (m : L.Match)
-    (b : Conf (Tree.form M) × Caches M) : Prop where
-  common : Common L F P near g₀ x m b
+structure Beside (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) (g₀ : M.Going) (x : Track mem) (m : L.Match)
+    (b : Conf (Tree.form M) × Named M) : Prop where
+  common : Common L F P g₀ x m b
   where_ : Outside x.1.1 ∨ InBlock F P g₀ x
 
 /-! ## Steps in a block -/
@@ -206,7 +206,7 @@ theorem inner_step {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form
       | stops => rw [hx] at hc; cases hc
 
 /-- A step of the source in a block: it's still in the block, or outside of all blocks. -/
-theorem inBlock_step (hP : Setup L mem P near) (hfine : Fine P F near g₀) {d d' : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} (h : InBlock F P g₀ ((d, o), ℓ))
+theorem inBlock_step (hP : Setup P) (hfine : Fine P F g₀) {d d' : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} (h : InBlock F P g₀ ((d, o), ℓ))
     (hd : step P d = .next d') : InBlock F P g₀ ((d', o.after P d), ℓ) ∨ Outside d' := by
   cases h with
   | @mk f s body rest around vars w below o₀ _ c cs k cb _ _ reach hc runs steps goes plugged free code flat outside below_ whole only has older inner =>
@@ -219,7 +219,7 @@ theorem inBlock_step (hP : Setup L mem P near) (hfine : Fine P F near g₀) {d d
 /-! ## Steps that both runs make -/
 
 theorem CallsOK.code {ℓ : List (Ran M)} {made : M.Fn → mem.Ref → Prop} {w : M.World} {m : L.Match} {fps : List (M.Fn × At M)} {cs : List (Call mem)}
-    {κs : List (M.World × Cache M)} (h : CallsOK L mem P near ℓ made w m fps cs κs) : ∀ fp ∈ fps, Code P fp.1 fp.2 := by
+    {κs : List (Cache M)} (h : CallsOK L mem P ℓ made w m fps cs κs) : ∀ fp ∈ fps, Code P fp.1 fp.2 := by
   induction h with
   | nil => exact fun _ h => by cases h
   | cons h _ ih =>
