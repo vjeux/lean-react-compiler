@@ -90,7 +90,7 @@ structure Inner (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) 
   calls : ∃ a b, o.calls = a ++ b ∧ a.length = count now above ∧ ∀ c ∈ a, ∀ t, mem.Has w₀ t → mem.Has c.began t
   alone : (roleAt role f p).isHook = false → ∀ fp ∈ fns ⟨now, above⟩, ¬render fp.1
 
-theorem inner_step (hF : F.Lawful) {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {w₀ : M.World} {ns : List (Note mem (Tree.form M))} {now : Now (Tree.form M)}
+theorem inner_goes (hF : F.Lawful) {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {w₀ : M.World} {ns : List (Note mem (Tree.form M))} {now : Now (Tree.form M)}
     {above b : List (Layer (Tree.form M))} {o : Past mem} (h : Inner role render n f p w₀ ns now above o) (hl : Layered (isFunction now) (above ++ .function f p :: b))
     (hw : ∀ t, mem.Has w₀ t → mem.Has ((⟨now, above⟩ : Conf (Tree.form M)).world mem) t) {c : Conf (Tree.form M)} (hs : Writes P ⟨now, above ++ .function f p :: b⟩ c)
     (ha : (roleAt role f p).isHook = false → ∀ g f' us u, now = .instr g → M.step g = .calls f' us u → ¬render f') {x' : State (F := Tree.form M) mem} :
@@ -186,15 +186,12 @@ theorem after_made {c : Conf (Tree.form M)} {o : Past mem} {h : M.Fn} {r : mem.R
 
 /-! ## An instruction goes on -/
 
-/-- After a step while an instruction of a render runs, it is still running, or it has ended and the render goes on. -/
-theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+/-- What an instruction of a render has done after one more step. -/
+theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     (hT : Told P (roleAt role) g x ns) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
     {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
-    (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
-    (hk : x.2.Leaves x.1 c) :
-    (∃ above', WorkAt P G role render F κ here sites n f p op vs w₀ y above' b (c, x.2.after P x.1) ∧
-      Inner role render n f p w₀ (notes P (roleAt role) x (c, x.2.after P x.1) ns) c.now above' (x.2.after P x.1)) ∨
-    above = [] ∧ ∃ g' e w', x.1.now = .instr g' ∧ M.step g' = .ends e w' ∧ c = ⟨.function f (after p e) w', b⟩ ∧ Ended P render role κ n f p vs w₀ y (x.2.after P x.1) e w' := by
+    (hi : Inner role render n f p w₀ ns x.1.now above x.2) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) :
+    Went P render role κ n f p vs w₀ y (x.2.after P x.1) (c.world mem) := by
   obtain ⟨⟨now, below⟩, o⟩ := x
   have hconf := h.conf
   simp only at hconf
@@ -205,11 +202,13 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
   have hyw : y.1.world mem = w₀ := by rw [hy]; rfl
   have hworks : (roleAt role f p).isHook = false → Works mem P (roleAt role) render g (⟨now, above ++ .function f p :: b⟩, o) ns n p vs y := fun hh =>
     ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩
-  have hhas' : ∀ t, mem.Has w₀ t → mem.Has (c.world mem) t := fun t ht => writes_has hF hs (h.has t ht)
-  have hafter : After P y (c, o.after P ⟨now, above ++ .function f p :: b⟩) := h.after.more (.writes hs hk)
-  have hchanges : (roleAt role f p).isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell (c.world mem) t ≠ mem.cell w₀ t → n.own t ∧
-      (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t) := fun hh t ht hne => by
-    by_cases hbefore : mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t = mem.cell w₀ t
+  refine ⟨?_, fun t ht => writes_has hF hs (h.has t ht), fun hh t ht hne => ?_, fun {h' t} hr hm => ?_, fun ht hf => (hf _ h.after c hs).trans (h.kept ht hf), h.given⟩
+  · rcases holds_step hF h.holds h.layers h.stays.closed hs with ⟨now'', above'', he, h₁, h₂, h₃⟩ | ⟨_, e, w', hb, _, hst, _⟩
+    · exact stays_trans h.has (fun t => writes_has hF hs) h.stays h₃
+    · have hw' := goesBack_world (mem := mem) hF hb
+      rw [hw']
+      exact stays_trans h.has (fun t ht => hw' ▸ writes_has hF hs ht) h.stays hst
+  · by_cases hbefore : mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t = mem.cell w₀ t
     · have hne' : mem.cell (c.world mem) t ≠ mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t := by rw [hbefore]; exact hne
       have hnew {q : Prop} (h' : mem.New (y.1.world mem) ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t) : q := absurd ht (hyw ▸ h'.1)
       refine ⟨(K.changes (hworks hh) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
@@ -217,10 +216,7 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       rw [hfn] at this
       exact this.elim hnew id
     · exact h.changes hh ht hbefore
-  have hkept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell (c.world mem) t = mem.cell w₀ t := fun ht hf => (hf _ h.after c hs).trans (h.kept ht hf)
-  have hmade : ∀ {h' t}, render h' → (o.after P ⟨now, above ++ .function f p :: b⟩).made h' t →
-      y.2.made h' t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has (c.world mem) t := fun {h' t} hr hm => by
-    rcases after_made hm with hm | ⟨q, u, b', e, c₁, cs, hc, _, hcalls, hnot, hthere⟩
+  · rcases after_made hm with hm | ⟨q, u, b', e, c₁, cs, hc, _, hcalls, hnot, hthere⟩
     · exact (h.made hr hm).imp_right fun h => ⟨h.1, h.2.1, writes_has hF hs h.2.2⟩
     · cases hc
       obtain ⟨as, bs, hcs, hclen, hcw⟩ := hi.calls
@@ -232,15 +228,34 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       cases hh : (roleAt role f p).isHook with
       | true => rfl
       | false => exact absurd hr (hi.alone hh (h', q) List.mem_cons_self)
-  rcases inner_step hF (role := role) (render := render) hi hl (fun t ht => h.has t ht) hs (fun hh g' f' us u hg' hc => by
-    exact K.alone (hworks hh) hg' hc) (x' := (c, o.after P ⟨now, above ++ .function f p :: b⟩)) with ⟨now', above', rfl, hi'⟩ | ⟨rfl, g', e, w', rfl, hg', rfl⟩
+
+/-- After a step while an instruction of a render runs, it is still running, or it has ended and the render goes on. -/
+theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+    (hT : Told P (roleAt role) g x ns) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
+    {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
+    (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
+    (hk : x.2.Leaves x.1 c) :
+    (∃ above', WorkAt P G role render F κ here sites n f p op vs w₀ y above' b (c, x.2.after P x.1) ∧
+      Inner role render n f p w₀ (notes P (roleAt role) x (c, x.2.after P x.1) ns) c.now above' (x.2.after P x.1)) ∨
+    above = [] ∧ ∃ g' e w', x.1.now = .instr g' ∧ M.step g' = .ends e w' ∧ c = ⟨.function f (after p e) w', b⟩ ∧ Ended P render role κ n f p vs w₀ y (x.2.after P x.1) e w' := by
+  have E := work_went hF K hT hrender h hi hs
+  obtain ⟨⟨now, below⟩, o⟩ := x
+  have hconf := h.conf
+  simp only at hconf
+  subst hconf
+  have hfn : n.fn = f := h.top.fn
+  obtain ⟨a, r, hns, hlen⟩ := hi.notes
+  have hafter : After P y (c, o.after P ⟨now, above ++ .function f p :: b⟩) := h.after.more (.writes hs hk)
+  rcases inner_goes hF (role := role) (render := render) hi hl (fun t ht => h.has t ht) hs (fun hh g' f' us u hg' hc =>
+      K.alone ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩ hg' hc)
+      (x' := (c, o.after P ⟨now, above ++ .function f p :: b⟩)) with ⟨now', above', rfl, hi'⟩ | ⟨rfl, g', e, w', rfl, hg', rfl⟩
   · rcases holds_step hF h.holds h.layers h.stays.closed hs with ⟨now'', above'', he, h₁, h₂, h₃⟩ | ⟨_, e, w', hb, _, _, _⟩
     · have he₁ : now' = now'' := congrArg Conf.now he
       have he₂ : above' ++ .function f p :: b = above'' ++ .function f p :: b := congrArg Conf.below he
       subst he₁
       obtain rfl := List.append_cancel_right he₂
       have hww := with_with (mem := mem) (V := Given κ w₀ vs) (u₀ := w₀) (fun t => h.has t) (fun t => writes_has hF hs (t := t))
-      refine .inl ⟨above', ⟨h.now, h.start, h.top, h.runs, hafter, rfl, ?_, ?_, stays_trans h.has (fun t => writes_has hF hs) h.stays h₃, hhas', hchanges, hmade, hkept⟩, hi'⟩
+      refine .inl ⟨above', ⟨h.now, h.start, h.top, h.runs, hafter, rfl, ?_, ?_, E.stays, E.has, E.changes, E.made, E.kept, h.given⟩, hi'⟩
       · rw [hww] at h₁; exact h₁
       · intro l hl; have := h₂ l hl; rw [hww] at this; exact this
     · -- it has ended, but there is still something above the render
@@ -249,11 +264,11 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       simp only at this
       simp only [List.length_append, List.length_cons] at this
       omega
-  · refine .inr ⟨rfl, g', e, w', rfl, hg', rfl, ?_⟩
-    obtain ⟨h₁, h₂⟩ := hF.ends_holds h.holds h.stays.closed hg'
+  · refine .inr ⟨rfl, g', e, w', rfl, hg', rfl, E, ?_⟩
+    have h₁ := (hF.ends_holds h.holds h.stays.closed hg').1
     have hww := with_with (mem := mem) (V := Given κ w₀ vs) (u₀ := w₀) (u := mem.world g') (u' := w') (fun t => h.has t) (fun t ht => hF.step_has (by rw [hg']; rfl) ht)
     have h₁ : Only mem.onValue (with_ mem (with_ mem (Given κ w₀ vs) w₀ (mem.world g')) (mem.world g') w') e.val := h₁
     rw [hww] at h₁
-    exact ⟨h₁, stays_trans h.has (fun t ht => hF.step_has (by rw [hg']; rfl) ht) h.stays h₂, hhas', hchanges, hmade, hkept⟩
+    exact h₁
 
 end ReactCompiler.Blocks

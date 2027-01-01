@@ -44,12 +44,10 @@ structure Site where
 /-! ## The regions of some code -/
 
 mutual
-/-- All that is in a block is of its region. -/
 def stmtRegions : Stmt Op Ask → List Nat
   | .instr _ => []
   | .terminal t _ _ _ => terminalRegions t
-  | .scope s _ => [s.id]
-  | .prunedScope s body => s.id :: stmtsRegions body
+  | .scope s body | .prunedScope s body => s.id :: stmtsRegions body
 def stmtsRegions : List (Stmt Op Ask) → List Nat
   | [] => []
   | s :: ss => stmtRegions s ++ stmtsRegions ss

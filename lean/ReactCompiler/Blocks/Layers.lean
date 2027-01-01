@@ -110,6 +110,7 @@ structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List 
     (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
   made : ∀ {h t}, render h → x.2.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has (x.1.world mem) t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell (x.1.world mem) t = mem.cell w₀ t
+  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t
 
 end
 
@@ -145,13 +146,14 @@ include hF
 
 /-- An instruction begins. -/
 theorem work_begins {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
-    (h : TopAt P G role render κ here sites n f p w (⟨.function f p w, b⟩, o)) {op : M.Op} {vs : List M.Value} (hr : turn p = .runs op vs) {y' : State (F := Tree.form M) mem}
+    (h : TopAt P G role render κ here sites n f p w (⟨.function f p w, b⟩, o)) {op : M.Op} {vs : List M.Value} (hr : turn p = .runs op vs)
+    (hg : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w vs t → Fixed P (⟨.function f p w, b⟩, o) t) {y' : State (F := Tree.form M) mem}
     (ha : After P (⟨.function f p w, b⟩, o) y') (hy : y' = (⟨.instr (M.start op vs w), .function f p :: b⟩, o)) :
     WorkAt P G role render F κ here sites { n with now := some (p, vs, (⟨.function f p w, b⟩, o)) } f p op vs w (⟨.function f p w, b⟩, o) [] b y' := by
   subst hy
   have hw : mem.world (M.start op vs w) = w := hF.world_start _ _ _
   have hc := given_closed hF h.heap vs
-  refine ⟨rfl, ⟨b, rfl⟩, ?_, hr, ha, rfl, ?_, fun _ h => (by cases h), ?_, fun t ht => ?_, fun _ t ht hne => ?_, fun _ h => .inl h, fun _ _ => ?_⟩
+  refine ⟨rfl, ⟨b, rfl⟩, ?_, hr, ha, rfl, ?_, fun _ h => (by cases h), ?_, fun t ht => ?_, fun _ t ht hne => ?_, fun _ h => .inl h, fun _ _ => ?_, hg⟩
   · have e : ({ n with now := none } : Note mem (Tree.form M)) = n := by cases n; cases h.now; rfl
     exact e.symm ▸ h
   · show F.holds (with_ mem _ w (mem.world (M.start op vs w))) _
@@ -209,16 +211,27 @@ def isFunction : Now (Tree.form M) → Bool
   | .function _ _ _ => true
   | .instr _ => false
 
-/-- What has come of an instruction of a render when it has ended with `e` in the world `w'`. -/
-structure Ended (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (vs : List M.Value) (w₀ : M.World)
-    (y : State (F := Tree.form M) mem) (o : Past mem) (e : End M.Value) (w' : M.World) : Prop where
-  value : Only mem.onValue (with_ mem (Given κ w₀ vs) w₀ w') e.val
+/-- What an instruction of a render has done up to the world `w'`. -/
+structure Went (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
+    (vs : List M.Value) (w₀ : M.World) (y : State (F := Tree.form M) mem) (o : Past mem) (w' : M.World) : Prop where
   stays : mem.Stays (Given κ w₀ vs) w₀ w'
   has : ∀ t, mem.Has w₀ t → mem.Has w' t
   changes : (roleAt role f p).isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell w' t ≠ mem.cell w₀ t → n.own t ∧
     (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
   made : ∀ {h t}, render h → o.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has w' t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell w' t = mem.cell w₀ t
+  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t
+
+/-- What has come of it when it has ended with `e`. -/
+structure Ended (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
+    (vs : List M.Value) (w₀ : M.World) (y : State (F := Tree.form M) mem) (o : Past mem) (e : End M.Value) (w' : M.World) : Prop extends
+    Went P render role κ n f p vs w₀ y o w' where
+  value : Only mem.onValue (with_ mem (Given κ w₀ vs) w₀ w') e.val
+
+omit hF in
+theorem WorkAt.went {G : M.Fn → Guide} {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
+    {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} {x : State (F := Tree.form M) mem} (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x) :
+    Went P render role κ n f p vs w₀ y x.2 (x.1.world mem) := ⟨h.stays, h.has, h.changes, h.made, h.kept, h.given⟩
 
 end
 

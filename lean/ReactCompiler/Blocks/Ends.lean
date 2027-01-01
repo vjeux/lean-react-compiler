@@ -40,8 +40,8 @@ theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note me
 
 section
 variable (hF : F.Lawful) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ w' : M.World}
-  {y x' : State (F := Tree.form M) mem} {e : End M.Value} (top : TopAt P G role render κ here sites { n with now := none } f p w₀ y) (hruns : turn p = .runs op vs)
-  (E : Ended P render role κ n f p vs w₀ y x'.2 e w') (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1)
+  {y x' : State (F := Tree.form M) mem} {o : Past mem} {e : End M.Value} (top : TopAt P G role render κ here sites { n with now := none } f p w₀ y) (hruns : turn p = .runs op vs)
+  (E : Went P render role κ n f p vs w₀ y o w') (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1)
 include hF top hruns E hG
 
 /-- What an instruction that calls no hook has changed is of its own region. -/
@@ -61,9 +61,9 @@ theorem changed_mark (hh : (roleAt role f p).isHook = false) {t : mem.Ref} (ht :
       obtain ⟨rfl, h⟩ := hfit.stores hs b (hr₁ u hu t ho b hk); exact ⟨rfl, h⟩
 
 /-- What a region has made that is over stays as it is, and keeps its mark or is nobody's to change. -/
-theorem marked_settled (hgiven : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t) (hafter : After P y x') {t : mem.Ref} {b : Nat}
+theorem marked_settled {t : mem.Ref} {b : Nat}
     (hk : κ t = some b) (hb : b ∉ placeRegions here sites p ∨ b = 0 ∨ b = 1) (hl : b ∉ (G f).lent) : mem.cell w' t = mem.cell w₀ t ∧
-      (marked κ here.region (roleAt role f p) vs w₀ w' t = some b ∨ Fixed P x' t) := by
+      (marked κ here.region (roleAt role f p) vs w₀ w' t = some b ∨ Fixed P y t) := by
   have ht := top.heap.there hk
   have hnew : ¬mem.New w₀ w' t := fun h => h.1 ht
   have hown : n.own t := top.own hk
@@ -71,8 +71,8 @@ theorem marked_settled (hgiven : roleAt role f p = .shows ∨ roleAt role f p = 
   obtain ⟨hfit, hr, hr₁⟩ := operands top hread hG
   by_cases hreach : Reach mem w₀ vs t
   · by_cases hg : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .shows ∨ roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .hook
-    · have hf := hgiven hg t hown hreach
-      exact ⟨E.kept ht hf, .inr (Fixed.later hf hafter)⟩
+    · have hf := E.given hg t hown hreach
+      exact ⟨E.kept ht hf, .inr hf⟩
     · have hlends : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) ≠ .lends := fun h => hl (hfit.lends h b (hr t hreach b hk))
       have hh : (roleAt role f (.inside (.value (.action (.op op args k targets))) around v)).isHook = false ∧
           frees (roleAt role f (.inside (.value (.action (.op op args k targets))) around v)) = false := by
@@ -93,10 +93,17 @@ theorem marked_settled (hgiven : roleAt role f p = .shows ∨ roleAt role f p = 
   · refine ⟨E.stays.others t ht fun h => h.elim (by rw [hk]; exact nofun) hreach, .inl ?_⟩
     rw [marked_old hnew fun h => hreach h.2]; exact hk
 
+end
+
+section
+variable (hF : F.Lawful) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ w' : M.World}
+  {y x' : State (F := Tree.form M) mem} {e : End M.Value} (top : TopAt P G role render κ here sites { n with now := none } f p w₀ y) (hruns : turn p = .runs op vs)
+  (E : Ended P render role κ n f p vs w₀ y x'.2 e w') (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1)
+include hF top hruns E hG
+
 /-- After the instruction the guide is right again, with the new marks. -/
 theorem marked_top (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
     (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀) (hreads : roleAt role f p = .reads → ∀ v, e = .value v → Only mem.onValue (mem.Has w₀) v)
-    (hgiven : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t)
     (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x') :
     ∃ here' sites', TopAt P G role render (marked κ here.region (roleAt role f p) vs w₀ w') here' sites' (n.done (roleAt role) x') f (after p e) w' x' ∧
       (∀ σ ∈ here' :: sites', σ ∈ here :: sites) ∧ ∀ b ∈ placeRegions here' sites' (after p e), b ∈ placeRegions here sites p := by
@@ -200,7 +207,7 @@ theorem marked_top (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀)
           | exact ⟨ho, nofun⟩
           | exact ⟨ho.1, fun _ => ho.2⟩
       by_cases hfree : frees (roleAt role f p) = true ∧ Reach mem w₀ vs t
-      · refine Fixed.later (hgiven ?_ t ho'.1 hfree.2) hafter
+      · refine Fixed.later (E.given ?_ t ho'.1 hfree.2) hafter
         cases hr : roleAt role f p <;> rw [hr] at hfree <;> first
           | exact .inl rfl
           | exact .inr rfl
