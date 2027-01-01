@@ -424,7 +424,7 @@ theorem stands_replaces {ns : List (Note mem (Tree.form M))} {κ : Marks mem} {h
         (fns (⟨.function f₁ p₁ w, above⟩ : Conf (Tree.form M))).map fun fp => (fp.1, fp.2.map (mem.onValue σ)) := by
       show (f₁, p₁.map (mem.onValue σ)) :: layerFns (above.map (·.on mem σ)) = _
       rw [map_fns]; rfl
-    refine ⟨p, .works (above := above.map (·.on mem σ)) (b := b.map (·.on mem σ)) ⟨hw.now, hw.start, hw.top, hw.runs, hw.after.trans hstep, hbelow, HoldsAt.map hF himage hw.holds,
+    refine ⟨p, .works (above := above.map (·.on mem σ)) (b := b.map (·.on mem σ)) ⟨hw.now, hw.start, hw.top, hw.runs, hw.after.trans hstep, hw.began.imp fun _ h => ⟨h.1, h.2.trans hstep⟩, hbelow, HoldsAt.map hF himage hw.holds,
       fun l hl => ?_, hw.stays, hw.has, hw.changes, hw.made, hw.kept, hw.given⟩ ⟨?_, ?_, fun hh fp hfp => ?_⟩ (by simpa using hk), rfl⟩
     · obtain ⟨l, hl', rfl⟩ := List.mem_map.1 hl
       exact layer_map hF himage (hw.layers l hl')

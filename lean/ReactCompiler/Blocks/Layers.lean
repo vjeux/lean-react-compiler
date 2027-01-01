@@ -99,6 +99,9 @@ structure TopAt (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem
   /-- Since its last hook it is the same render. -/
   since : After P n.since x
 
+/-- Nobody changes this object once the next step is done. -/
+def Soon (P : Program (Tree.form M)) (y : State (F := Tree.form M) mem) (t : mem.Ref) : Prop := ∀ c, Writes P y.1 c → Fixed P (c, y.2.after P y.1) t
+
 /-- An instruction of a render `n` of `f` is running. It began at `y`, in the world `w₀`, and now the run is at `x`. What is above the function has only what the instruction can get to. -/
 structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (op : M.Op) (vs : List M.Value) (w₀ : M.World)
     (y : State (F := Tree.form M) mem) (above below : List (Layer (Tree.form M))) (x : State (F := Tree.form M) mem) : Prop where
@@ -107,6 +110,7 @@ structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List 
   top : TopAt P G role render κ here sites { n with now := none } f p w₀ y
   runs : turn p = .runs op vs
   after : After P y x
+  began : ∃ c, Writes P y.1 c ∧ After P (c, y.2.after P y.1) x
   conf : x.1.below = above ++ .function f p :: below
   holds : HoldsNow F (with_ mem (Given κ w₀ vs) w₀ (x.1.world mem)) x.1.now
   layers : ∀ l ∈ above, HoldsLayer mem (with_ mem (Given κ w₀ vs) w₀ (x.1.world mem)) l
@@ -117,7 +121,7 @@ structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List 
     (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
   made : ∀ {h t}, render h → x.2.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has (x.1.world mem) t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell (x.1.world mem) t = mem.cell w₀ t
-  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t
+  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → mem.cell (x.1.world mem) t = mem.cell w₀ t ∧ Soon P y t
 
 end
 
@@ -155,13 +159,16 @@ include hF
 /-- An instruction begins. -/
 theorem work_begins {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
     (h : TopAt P G role render κ here sites n f p w (⟨.function f p w, b⟩, o)) {op : M.Op} {vs : List M.Value} (hr : turn p = .runs op vs)
-    (hg : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w vs t → Fixed P (⟨.function f p w, b⟩, o) t) {y' : State (F := Tree.form M) mem}
+    (hg : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w vs t → Soon P (⟨.function f p w, b⟩, o) t) {y' : State (F := Tree.form M) mem}
     (ha : After P (⟨.function f p w, b⟩, o) y') (hy : y' = (⟨.instr (M.start op vs w), .function f p :: b⟩, o)) :
     WorkAt P G role render F κ here sites { n with now := some (p, vs, (⟨.function f p w, b⟩, o)) } f p op vs w (⟨.function f p w, b⟩, o) [] b y' := by
   subst hy
   have hw : mem.world (M.start op vs w) = w := hF.world_start _ _ _
   have hc := given_closed hF h.heap vs
-  refine ⟨rfl, ⟨b, rfl⟩, ?_, hr, ha, rfl, ?_, fun _ h => (by cases h), ?_, fun t ht => ?_, fun _ t ht hne => ?_, fun _ h => .inl h, fun _ _ => ?_, hg⟩
+  have hs : Writes P ⟨.function f p w, b⟩ ⟨.instr (M.start op vs w), .function f p :: b⟩ := .inl (step_runs hr)
+  have ho : o.after P ⟨.function f p w, b⟩ = o := by simp only [Past.after, show (Tree.form M).turn (P f) p = _ from hr]
+  refine ⟨rfl, ⟨b, rfl⟩, ?_, hr, ha, ⟨_, hs, by rw [ho]; exact .here⟩, rfl, ?_, fun _ h => (by cases h), ?_, fun t ht => ?_, fun _ t ht hne => ?_, fun _ h => .inl h, fun _ _ => ?_,
+    fun h t ht hv => ⟨?_, hg h t ht hv⟩⟩
   · have e : ({ n with now := none } : Note mem (Tree.form M)) = n := by cases n; cases h.now; rfl
     exact e.symm ▸ h
   · show F.holds (with_ mem _ w (mem.world (M.start op vs w))) _
@@ -173,6 +180,8 @@ theorem work_begins {κ : Marks mem} {here : Site} {sites : List Site} {n : Note
     rw [hw]; exact ht
   · refine absurd ?_ hne
     show mem.cell (mem.world (M.start op vs w)) t = _
+    rw [hw]
+  · show mem.cell (mem.world (M.start op vs w)) _ = _
     rw [hw]
   · show mem.cell (mem.world (M.start op vs w)) _ = _
     rw [hw]
@@ -228,7 +237,7 @@ structure Went (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.Fn
     (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
   made : ∀ {h t}, render h → o.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has w' t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell w' t = mem.cell w₀ t
-  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t
+  given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → mem.cell w' t = mem.cell w₀ t ∧ Soon P y t
 
 /-- What has come of it when it has ended with `e`. -/
 structure Ended (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)

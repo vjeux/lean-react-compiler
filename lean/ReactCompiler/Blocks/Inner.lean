@@ -233,7 +233,9 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
   have hyw : y.1.world mem = w₀ := by rw [hy]; rfl
   have hworks : (roleAt role f p).isHook = false → Works mem P (roleAt role) render g (⟨now, above ++ .function f p :: b⟩, o) ns n p vs y := fun hh =>
     ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩
-  refine ⟨?_, fun t ht => writes_has hF hs (h.has t ht), fun hh t ht hne => ?_, fun {h' t} hr hm => ?_, fun ht hf => (hf _ h.after c hs).trans (h.kept ht hf), h.given⟩
+  obtain ⟨c₀, hc₀, hbegan⟩ := h.began
+  refine ⟨?_, fun t ht => writes_has hF hs (h.has t ht), fun hh t ht hne => ?_, fun {h' t} hr hm => ?_, fun ht hf => (hf _ h.after c hs).trans (h.kept ht hf), fun hr t ho hv =>
+    have ⟨h₁, h₂⟩ := h.given hr t ho hv; ⟨(h₂ c₀ hc₀ _ hbegan c hs).trans h₁, h₂⟩⟩
   · rcases holds_step hF h.holds h.layers h.stays.closed hs with ⟨now'', above'', he, h₁, h₂, h₃⟩ | ⟨_, e, w', hb, _, hst, _⟩
     · exact stays_trans h.has (fun t => writes_has hF hs) h.stays h₃
     · have hw' := goesBack_world (mem := mem) hF hb
@@ -286,7 +288,7 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       subst he₁
       obtain rfl := List.append_cancel_right he₂
       have hww := with_with (mem := mem) (V := Given κ w₀ vs) (u₀ := w₀) (fun t => h.has t) (fun t => writes_has hF hs (t := t))
-      refine .inl ⟨above', ⟨h.now, h.start, h.top, h.runs, hafter, rfl, ?_, ?_, E.stays, E.has, E.changes, E.made, E.kept, h.given⟩, hi'⟩
+      refine .inl ⟨above', ⟨h.now, h.start, h.top, h.runs, hafter, h.began.imp fun _ h => ⟨h.1, h.2.more (.writes hs hk)⟩, rfl, ?_, ?_, E.stays, E.has, E.changes, E.made, E.kept, E.given⟩, hi'⟩
       · rw [hww] at h₁; exact h₁
       · intro l hl; have := h₂ l hl; rw [hww] at this; exact this
     · -- it has ended, but there is still something above the render
