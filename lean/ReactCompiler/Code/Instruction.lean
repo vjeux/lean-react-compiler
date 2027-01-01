@@ -154,11 +154,11 @@ inductive Op where
   | methodCall (args : List Item)
   /-- The constructor, and then the arguments. -/
   | new (args : List Item)
-  /-- `jsx(tag, { … }, key)`, which is what Babel's automatic runtime makes of a JSX expression: the function of `react/jsx-runtime`, the tag if it is a value, the values of the
-  properties as in `object`, and the key if there is one. Without `props` the object is made before, and is an argument. -/
-  | jsx (tag : Tag) (props : Option (List Member)) (key : Bool)
-  /-- `jsx(Fragment, { … }, key)`: the function, the value of `Fragment`, the values of the properties, and the key if there is one. -/
-  | jsxFragment (props : List Member) (key : Bool)
+  /-- `jsx(tag, { … }, key)`, which is what Babel's automatic runtime makes of a JSX expression: the tag if it is a value, the values of the properties as in `object`, and `more` other ones, of
+  which the first is the key. Without `props` the object is made before, and is an argument. `via` is the import that has the function of React. It's read right before the element is made. -/
+  | jsx (via : Global) (tag : Tag) (props : Option (List Member)) (more : Nat)
+  /-- `jsx(Fragment, { … }, key)`: the values of the properties, and the same others. `Fragment` is an import from React, too, and read at the same time as `via`. -/
+  | jsxFragment (via fragment : Global) (props : List Member) (more : Nat)
   /-- The values, one for each member, and before it the key if that is computed. -/
   | object (members : List Member)
   /-- The object of a literal that isn't complete, and the values of some more members. In `{ ...a, b: f() }` the properties of `a` are copied before `f` is called. Ends with the object. -/

@@ -129,6 +129,27 @@ def isWanted (mode : Mode) (outside : String → Global) (t : Top) : Bool :=
     | .all => true
     | .infer => (kind outside t).isSome
 
+/-- The names of the functions that a function calls itself. -/
+def callsOf (f : Func) : List String := ownIn (fun | .call (.name x) _ _ => [x] | _ => []) f
+
+/-- The functions of a module that have hooks, and aren't hooks by their names. One that calls such a function is one of these, too. -/
+def hiddenHooks (tops : List Top) : List String :=
+  let has (f : Func) (found : List String) : Bool := !(ownIn (fun | .call g _ _ => if isHook g then [()] else [] | _ => []) f).isEmpty || (callsOf f).any found.contains
+  tops.foldl (init := []) fun found _ => tops.filterMap fun t => t.name.filter fun x => !isHookName x && has t.func found
+
+partial def callsVisit (_ : Unit) : Visit (StateM (Std.HashSet String)) where
+  expr e := do
+    if let .call (.name x) _ _ := e then modify (·.insert x)
+    (callsVisit ()).inExpr e
+  stmt s := (callsVisit ()).inStmt s
+  stmts ss := ss.mapM (callsVisit ()).stmt
+  target
+    | .name x => return .name x
+    | e => (callsVisit ()).inExpr e
+
+/-- The names that are called like a function somewhere in a module. -/
+def calledIn (script : Script) : Std.HashSet String := ((script.mapM (callsVisit ()).stmt).run {}).2
+
 section
 variable {m : Type → Type} [Monad m] (compile : Top → m Func)
 
@@ -172,5 +193,8 @@ end Entry
 
 /-- A module with each function at the top as `compile` gives it back. -/
 def eachTop {m : Type → Type} [Monad m] (compile : Top → m Func) (module_ : Script) : m Script := module_.mapM (Entry.stmt compile)
+
+/-- All of them. -/
+def topsOf (module_ : Script) : List Top := ((eachTop (fun t => do modify (t :: ·); return t.func) module_ : StateM (List Top) Script).run []).2.reverse
 
 end ReactCompiler.Code

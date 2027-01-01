@@ -4,7 +4,7 @@ The passes of [React Compiler](https://react.dev/learn/react-compiler), written 
 
 React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when a theorem says that the change is safe for it. Otherwise it comes out as it is. What the theorem takes for granted of the rest of the program, such as that nobody changes an object that went into JSX, is written down as [statements about its runs](lean/ReactCompiler/Rules.lean), each with the rule of React that it stands for.
 
-**Status: started on Dec 31 2026. It compiles, and what comes out remembers:** of the 1,850 functions in React Compiler's own test inputs that get this far, 1,849 come out, and 1,282 of them remember something, 2,102 blocks in all. What is proved is the way between the compiler's two forms of a function. That a function gets into the first form right is tested and not proved yet. The [specs](specs) say what has to be proved.
+**Status: started on Dec 31 2026. It compiles, and what comes out remembers:** of the 1,850 functions in React Compiler's own test inputs that get this far, 1,849 come out, and 1,311 of them remember something, 2,178 blocks in all. What is proved is the way between the compiler's two forms of a function. That a function gets into the first form right is tested and not proved yet. The [specs](specs) say what has to be proved.
 
 What there is so far:
 
@@ -59,7 +59,7 @@ Compiled here and rendered with the same React:
 | `Same`, twice | `true`, `false` | `true`, `true` | `true`, `true` |
 | `Effect`, three times | the effect runs three times | once | once |
 
-[Spec 002](specs/002-passes/spec.md) has six more components for which the original shows something else than the source. Here all six show what the source shows.
+[Spec 002](specs/002-passes/spec.md) has more components for which the original shows something else than the source. Here all of them show what the source shows.
 
 This is what comes out for `Zero`, with the lines broken:
 
@@ -68,7 +68,7 @@ import { c as _c } from "react/compiler-runtime";
 import { jsx } from "react/jsx-runtime";
 
 function Zero(t0) {
-  const $ = _c(6);
+  const $ = _c(5);
   const { x } = t0;
   if ($[1] === $[0] || _changed($[1], x)) {
     const box = { x };
@@ -76,16 +76,14 @@ function Zero(t0) {
     $[2] = box;
   }
   const box = $[2];
-  const t2 = jsx;
-  const t3 = String(1 / box.x);
-  if ($[3] === $[0] || _changed($[3], t3) || _changed($[4], t2)) {
-    const t4 = t2("p", { children: t3 });
-    $[3] = t3;
-    $[4] = t2;
-    $[5] = t4;
+  const t2 = String(1 / box.x);
+  if ($[3] === $[0] || _changed($[3], t2)) {
+    const t3 = jsx("p", { children: t2 });
+    $[3] = t2;
+    $[4] = t3;
   }
-  const t4 = $[5];
-  return t4;
+  const t3 = $[4];
+  return t3;
 }
 
 function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }

@@ -107,3 +107,30 @@ render(Later, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 3, b: 2 }]);
 function useText(x, y) { const isLong = [x].length > y.n; return [useState(x)[0], [x, isLong]]; }
 function Texts(props) { const [a, b] = useText(props.x, props); return jsx("p", { children: [a, b[0], String(b[1])] }); }
 render(Texts, [{ x: "a", n: 0 }, { x: "b", n: 0 }, { x: "b", n: 3 }]);
+
+// Components that are called like functions. They ask for no cache, since the other one would get it when one of them is skipped.
+function First({ x }) { return jsx("b", { children: ["first ", x] }); }
+function Second({ y }) { return jsx("i", { children: ["second ", y] }); }
+function Both({ x, y }) { const a = First({ x }), b = Second({ y }); return jsx("p", { children: [a, b] }); }
+render(Both, [{ x: 5, y: 1 }, { x: 5, y: 5 }, { x: 6, y: 5 }]);
+// One of these has a hook, and has to be called in every render.
+function Third({ x }) { const [first] = useState(x); return jsx("b", { children: ["third ", first] }); }
+function Around({ y }) { return jsx("i", { children: Third({ x: y }) }); }
+function Hidden({ x, y }) { const a = Around({ y }), [b] = useState(x); return jsx("p", { children: [a, b] }); }
+render(Hidden, [{ x: 5, y: 1 }, { x: 5, y: 1 }, { x: 6, y: 5 }]);
+
+// A list, and a function that is only for its method.
+function Todo({ items: initial, title = "Todo", onSave }) {
+  const [items, setItems] = useState(initial);
+  const open = items.filter((item) => !item.done);
+  const add = (text) => setItems([...items, { text, done: false }]);
+  if (!open.length) return jsx("p", { children: "Nothing to do" });
+  return jsxs("section", { children: [jsxs("h1", { children: [title, " (", open.length, ")"] }), jsx("button", { onClick: () => { onSave(items); add("more"); }, children: "Save" }),
+    jsx("ul", { children: open.map((item) => jsx("li", { children: item.text }, item.text)) })] });
+}
+let saved = [];
+const save = (items) => saved.push(items.length);
+const todo = [{ text: "tea", done: false }, { text: "milk", done: true }];
+render(Todo, [{ items: todo, onSave: save }, { items: todo, onSave: save }, { items: todo, onSave: save, title: "All" }], (x, p) => { if (p.title !== "All") x.props.children[1].props.onClick(); });
+render(Todo, [{ items: [] }, { items: [] }]);
+print(String(saved));

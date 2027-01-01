@@ -213,14 +213,21 @@ def array : Alg := algorithm n%"React.Array" [n%"kinds", n%"values"] [
     advance n%"index"],
   returns (.var n%"array")]
 
-/-- A call of the function that makes a JSX element. `key` has one element, or none. -/
-def jsx : Alg := algorithm n%"React.Jsx" [n%"func", n%"type", n%"kinds", n%"names", n%"values", n%"key"] [
+/-- A call of the function that makes a JSX element. `name` is that of the function, and `more` has the arguments after the properties. -/
+def jsx : Alg := algorithm n%"React.Jsx" [n%"name", n%"type", n%"kinds", n%"names", n%"values", n%"more"] [
   lets n%"props" (try_ n%"React.Object" [.var n%"kinds", .var n%"names", .var n%"values"]),
-  returns (try_ n%"React.JsxCall" [.var n%"func", .var n%"type", .var n%"props", .var n%"key"])]
+  returns (try_ n%"React.JsxCall" [.var n%"name", .var n%"type", .var n%"props", .var n%"more"])]
+
+/-- The same where the type is a variable from outside, too. -/
+def jsxFragment : Alg := algorithm n%"React.JsxFragment" [n%"name", n%"fragment", n%"kinds", n%"names", n%"values", n%"more"] [
+  lets n%"props" (try_ n%"React.Object" [.var n%"kinds", .var n%"names", .var n%"values"]),
+  lets n%"type" (try_ n%"React.LoadGlobal" [.var n%"fragment", bool false]),
+  returns (try_ n%"React.JsxCall" [.var n%"name", .var n%"type", .var n%"props", .var n%"more"])]
 
 /-- The same when the object with the properties is there. -/
-def jsxCall : Alg := algorithm n%"React.JsxCall" [n%"func", n%"type", n%"props", n%"key"] [
-  returns (try_ n%"React.Call" [.var n%"func", undefined, .prim .listConcat [.list [.var n%"type", .var n%"props"], .var n%"key"]])]
+def jsxCall : Alg := algorithm n%"React.JsxCall" [n%"name", n%"type", n%"props", n%"more"] [
+  lets n%"func" (try_ n%"React.LoadGlobal" [.var n%"name", bool false]),
+  returns (try_ n%"React.Call" [.var n%"func", undefined, .prim .listConcat [.list [.var n%"type", .var n%"props"], .var n%"more"]])]
 
 /-- A template. `texts` has one element more than `values`. -/
 def template : Alg := algorithm n%"React.Template" [n%"texts", n%"values"] [
@@ -473,7 +480,7 @@ def body : Alg := { algorithm n%"React.Body" [n%"F", n%"values"] [] with body :=
 
 They are linked with ECMA-262 (`Notation.Program.link`) to one program. -/
 
-def all : List Alg := [outside, load, loadForUpdate, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, extend, array, jsx, jsxCall, template, toText, toKey, regExp, apply,
+def all : List Alg := [outside, load, loadForUpdate, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, extend, array, jsx, jsxFragment, jsxCall, template, toText, toKey, regExp, apply,
   less, notLess, equal, same, isIn, instanceOf, plus, numeric, minus, complement, negate, typeof, update, declareContext, loadContext, storeContext, updateContext, arrayPattern, objectPattern,
   getIterator, iteratorNext, iteratorClose, getProperties, function, evaluateBody, body]
 

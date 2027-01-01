@@ -47,15 +47,16 @@ theorem unary_on (o : UnaryOperator) (a : Value M) : o.plan (onVal s a) = (o.pla
 theorem members_on (ms : List Member) : (members (M := M) ms).map (onVal s) = members ms := by
   simp only [members, List.map_cons, List.map_nil, rest_on, list_on fun m => (member_on m).1, list_on fun m => (member_on m).2]
 
-theorem props_on (ms : List Member) (key : Bool) (vs : List (Value M)) : props ms key (vs.map (onVal s)) = (props ms key vs).map (onVal s) := by
-  cases key <;>
-    simp only [props, List.map_append, members_on, List.map_cons, List.map_nil, rest_on, List.map_drop, List.length_map, List.map_dropLast]
+theorem props_on (ms : List Member) (more : Nat) (vs : List (Value M)) : props ms more (vs.map (onVal s)) = (props ms more vs).map (onVal s) := by
+  simp only [props, List.map_append, members_on, List.map_cons, List.map_nil, rest_on, List.map_drop, List.length_map, List.map_take]
 
-theorem jsx_on (f type : Value M) (ms : Option (List Member)) (key : Bool) (vs : List (Value M)) :
-    jsxPlan (onVal s f) (onVal s type) ms key (vs.map (onVal s)) = (jsxPlan f type ms key vs).on s := by
+theorem jsx_on (name : String) (type : Value M) (ms : Option (List Member)) (more : Nat) (vs : List (Value M)) :
+    jsxPlan name (onVal s type) more ms (vs.map (onVal s)) = (jsxPlan name type more ms vs).on s := by
   cases ms with
-  | some ms => simp only [jsxPlan, Plan.on, List.map_cons, props_on]
-  | none => cases key <;> rcases vs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> rfl
+  | some ms => simp only [jsxPlan, Plan.on, List.map_cons, props_on]; rfl
+  | none => cases vs with
+    | nil => rfl
+    | cons o vs => simp only [jsxPlan, Plan.on, List.map_cons, List.map_nil, rest_on]; rfl
 
 theorem shape_on (fn : Fn) (f : FunctionShape) (isMethod : Bool) (vs : List (Value M)) : f.plan fn isMethod (vs.map (onVal s)) = (f.plan fn isMethod vs).on s := by
   simp only [FunctionShape.plan, Plan.on, List.map_cons, List.map_nil, Called.code, onVal, onVals, onVals_eq]
@@ -86,13 +87,13 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map (onVal s)) = (
     | cons f vs =>
       simp only [List.map_cons, Op.plan]
       cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, rest_on, items]
-  | jsx tag ms key =>
+  | jsx via tag ms more =>
     cases tag with
-    | builtin name => cases vs with
+    | builtin name => exact jsx_on via.name (Code.text (.ofString name)) ms more vs
+    | value => cases vs with
       | nil => rfl
-      | cons f vs => exact jsx_on f (Code.text (.ofString name)) ms key vs
-    | value => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | exact jsx_on f tag ms key vs
-  | jsxFragment ms key => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | exact jsx_on f tag (some ms) key vs
+      | cons tag vs => exact jsx_on via.name tag ms more vs
+  | jsxFragment via fragment ms more => simp only [Op.plan, Plan.on, List.map_cons, props_on]; rfl
   | extend ms => cases vs with
     | nil => rfl
     | cons o vs => simp only [List.map_cons, Op.plan, Plan.on, List.cons_append, List.map_append, members_on, List.map_nil, rest_on]
