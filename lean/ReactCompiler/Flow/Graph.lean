@@ -191,6 +191,8 @@ deriving DecidableEq, Repr, Inhabited
 structure Block (Op Ask : Type) where
   id : Nat
   kind : BlockKind := .block
+  /-- The blocks that go to this one. It follows from the others, and is there for the passes. -/
+  preds : List Nat := []
   /-- They all get their values at once, when a run comes in. -/
   phis : List Phi := []
   instrs : List (Instr Op)
@@ -329,12 +331,16 @@ def fallthrough : Terminal Ask → Option Nat
   | .if _ _ _ _ f | .branch _ _ _ _ f | .switch _ _ _ f | .doWhile _ _ f | .while _ _ f | .for _ _ _ _ f | .forOf _ _ _ f | .forIn _ _ f | .logical _ f | .ternary _ f
   | .optional _ _ f | .label _ f | .sequence _ f | .try _ _ _ f | .scope _ _ f | .prunedScope _ _ f => some f
 
-/-- The blocks that a run can go to from here. -/
-def successors (t : Terminal Ask) : List Nat := (match t.exit with
-    | .stops | .throws _ | .returns _ => []
+/-- The blocks that a run can go to from the end of the block. -/
+def nexts (t : Terminal Ask) : List Nat := match t with
+  | .switch _ _ cases f => cases.map Case.block ++ if cases.any (·.test.isNone) then [] else [f]
+  | _ => match t.exit with
+    | .stops | .throws _ | .returns _ | .picks .. => []
     | .goes b => [b]
     | .asks _ _ yes no => [yes, no]
-    | .picks _ _ arms otherwise => arms.map Prod.snd ++ [otherwise]) ++ (t.handler.map Handler.block).toList
+
+/-- The blocks that a run can go to from here, also when something is thrown. -/
+def successors (t : Terminal Ask) : List Nat := t.nexts ++ (t.handler.map Handler.block).toList
 
 /-- The variables that it reads. -/
 def operands (t : Terminal Ask) : List Place := match t.exit with

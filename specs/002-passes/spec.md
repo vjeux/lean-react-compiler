@@ -39,6 +39,17 @@ Each pass is one of three kinds:
 - changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `rewriteInstructionKindsBasedOnReassignment`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `pruneUnusedLValues`, `promoteUsedTemporaries`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
 - refuses: `validateContextVariableLValues`, `validateUseMemo`, `validatePreservedManualMemoization`; only for tests `validateSourceLocations`
 
+`lower` makes the same blocks as React Compiler's `BuildHIR.ts`. Where the instructions there come in another order than JavaScript runs them, or do something else, these are different:
+
+- `a.b = c`: `a` is evaluated before `c`, not after it.
+- `o[k] += c` and `o[k]++`: one instruction reads the property and gives the key (`loadForUpdate`), so that `k` becomes text once, and only after `o` was looked at.
+- `o.k++`: an instruction of its own makes a Number or a BigInt of the old value (`update`). React Compiler adds 1 with `+`, which makes `"31"` of `"3"`.
+- `{ ...a, b: f() }`: the properties of `a` are copied before `f` is called (`extend`). There, one instruction makes the whole object when all values are there. In `{ [k]: f() }` the key becomes one before `f` is called (`toKey`), and in a template each value becomes text before the next one is evaluated (`toText`).
+- `{ a: { b }, c } = o`: `o.c` is read after `b`. The same goes for a part that is written to a variable which somebody else can see, and for a default that does something.
+- `a?.b.c`: only the part with the question mark can end the chain.
+
+These can't be written in the right order yet, and the function is left alone: an array pattern with a part that somebody can see before the next one is there, something that does anything after a spread among arguments or elements, and a `case` that isn't a plain value. The others that are left alone: functions that are `async` or generators, `this`, `arguments`, a direct call of `eval`, classes, getters and setters in a literal, `finally`, a `throw` within `try`, tagged templates, `import.meta`, `new.target`, patterns with computed names, a function that captures the variable of a `for`, a function expression that uses its own name, and function declarations within a block of sloppy code.
+
 Some of these change what a program can observe, and need a fact or stay off: `optimizePropsMethodCalls` calls a method without its receiver, `nameAnonymousFunctions` changes the `name` of a function, `outlineFunctions` makes one function of many, and `dropManualMemoization` drops a guarantee that somebody asked for.
 
 ## Verification plan
@@ -46,6 +57,6 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.Follows.same` and `theorem ReactCompiler.Follows.covers` for passes that are proved by hand; TODO one theorem for each pass under "changes" | proof |
-| FR2 | `theorem ReactCompiler.Blocks.safe`: a tree whose blocks are fine (`ReactCompiler.Blocks.Fine`) is safe when it remembers them, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful`; TODO `theorem ReactCompiler.Blocks.check_sound` (what the check accepts is fine), and that JavaScript keeps to the laws | proof |
+| FR2 | `theorem ReactCompiler.Blocks.safe`: a tree whose blocks are fine (`ReactCompiler.Blocks.Fine`) is safe when it remembers them, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on); TODO `theorem ReactCompiler.Blocks.check_sound` (what the check accepts is fine) | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |

@@ -75,11 +75,11 @@ def describe (σ : M.Store) (v : Value M) : String := match v with
   | .list _ => "no script"
   | _ => "ends"
 
-def result (v : Value M) (c : Config M H) : Result := { printed := Host.Test.printed c.host.ledger, ended := describe c.store v }
+def result (v : Value M) (w : World M H) : Result := { printed := Host.Test.printed w.host.ledger, ended := describe w.store v }
 
 def Ready.asIs (r : Ready) (source : String) : Except String Result := do
   match ← goes r.P (fun _ => false) (← r.start source) with
-  | .inr (v, c) => return result v c
+  | .inr (v, c) => return result v (world c)
   | .inl _ => .error "no end"
 
 /-! ## With functions as graphs -/
@@ -104,7 +104,7 @@ def asGraph (c : Config M H) (f : Ref) (fn : Fn) (g : Graph.Function Op Ask) : C
   { c with store := set σ n%"Environment" (.enum n%"hidden") }
 
 /-- The run of whoever uses the functions. -/
-partial def steps {P : Machine.Program} {F : ReactCompiler.Form (running M P H)} (P' : ReactCompiler.Program F) (c : Conf F) (n : Nat := 0) : Except String (End (Value M) × Config M H) :=
+partial def steps {P : Machine.Program} {F : ReactCompiler.Form (running M P H)} (P' : ReactCompiler.Program F) (c : Conf F) (n : Nat := 0) : Except String (End (Value M) × World M H) :=
   if n > budget then .error (match c.now with | .instr g => s!"no end at {place g}" | .function f _ _ => s!"no end in function {@toString Nat _ f}") else
   match ReactCompiler.step P' c with
   | .next c => steps P' c (n + 1)

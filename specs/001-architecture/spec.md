@@ -52,14 +52,14 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
+| FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; both for a machine and a store that `ReactCompiler.Code.Inside` and `ReactCompiler.Code.CellLaws` hold for, TODO that they hold for lean-web's; `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
 | FR2, FR3 | `def ReactCompiler.Safe` and `def ReactCompiler.Exact` for any meaning and any user of the functions, `theorem ReactCompiler.Exact.safe`, `theorem ReactCompiler.Covers.trans`; TODO the two for the machine, `theorem ReactCompiler.Safe.exact`; TODO the three components of the README as examples: `Zero` is refused, `Same` and `Effect` are safe and not exact | proof, unit |
 | FR4 | TODO `theorem ReactCompiler.compile_safe`, `def ReactCompiler.Relied` | proof |
 | FR5 | TODO `theorem ReactCompiler.same_dependency` | proof |
 | FR6, FR7 | TODO spec 002 | proof |
 | FR8 | TODO `lean/ReactCompiler/Rules.lean`; TODO a program for each rule that breaks it | proof, conformance |
 | FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal, and `def ReactCompiler.Code.Op.plan` one for each instruction: those that have no meaning yet stop | proof |
-| FR10 | TODO `lake exe react-compiler-check fixtures` | conformance |
+| FR10 | `lake exe react-compiler-check fixtures <directory>` counts, for modules in which JSX is calls already, how many functions `lower` makes graphs of, the reasons for the others, and graphs that can't be right whatever the source is. It doesn't run them. On Dec 31 2026, of React Compiler's 1,871 inputs: 89 have syntax that wasn't translated (Flow's components, JSX tags with a namespace), and 4 can't be read (`using`, TypeScript's namespace exports). In the other 1,778, of 1,654 functions in inputs that React Compiler compiles 1,613 become graphs, and of 306 in inputs that it refuses 271. TODO exact, safe and alone, how many values are remembered, and the comparison with the real compiler | conformance |
 
 ## Decision log
 

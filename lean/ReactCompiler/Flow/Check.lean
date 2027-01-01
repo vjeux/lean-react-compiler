@@ -1,3 +1,4 @@
+import Std.Data.TreeMap
 import ReactCompiler.Flow.Draw
 
 /-!
@@ -41,6 +42,8 @@ structure Known (M : Meaning) where
   answer : M.Ask → Const → Option Bool
   /-- Another instruction that does the same when some of the operands are constants, and the numbers of the operands that it has. -/
   turns : M.Op → List (Option Const) → Option (M.Op × List Nat)
+  /-- The instruction that gives a constant. What it gives is looked up in `gives`. -/
+  literal : Const → Option M.Op := fun _ => none
 
 attribute [instance] Known.eq
 
@@ -92,135 +95,233 @@ theorem Known.nothing_lawful {L : Likeness M} (hL : L.Lawful) {mem : Memory M} (
 
 namespace Check
 
+open Std (TreeMap)
+
+/-- What is known of the value of a variable. -/
+inductive Class (C : Type) where
+  | const (c : C)
+  /-- Variables of both functions with the same number have values that are alike. -/
+  | number (n : Nat)
+  /-- It has none. This is only noted of the first function, where a run stops when it uses such a variable. -/
+  | nothing
+deriving DecidableEq
+
 structure Facts (C : Type) where
-  /-- When the variable of the first function has a value, that of the second one has one like it. -/
-  same : List (Nat × Nat) := []
-  /-- When the variable of the first function has a value, it's this constant. -/
-  left : List (Nat × C) := []
-  /-- The variable of the second function is this constant. -/
-  right : List (Nat × C) := []
+  left : TreeMap Nat (Class C) := {}
+  right : TreeMap Nat (Class C) := {}
+  /-- The first number that isn't used yet. -/
+  fresh : Nat := 0
 
 variable (L : Likeness M) (N : Known M)
 
+/-- This is so when the first function has these variables and the second one those. It says something of a variable of the first function only when that has a value. -/
 structure Holds (m : L.Match) (F : Facts N.Const) (vars vars' : Vars M) : Prop where
-  same : ∀ x y, (x, y) ∈ F.same → ∀ v, vars x = some v → ∃ w, vars' y = some w ∧ L.value m v w
-  left : ∀ x c, (x, c) ∈ F.left → ∀ v, vars x = some v → v = N.value c
-  right : ∀ y c, (y, c) ∈ F.right → vars' y = some (N.value c)
+  same : ∀ {x y n : Nat}, F.left[x]? = some (.number n) → F.right[y]? = some (.number n) → ∀ {v}, vars x = some v → ∃ w, vars' y = some w ∧ L.value m v w
+  left : ∀ {x : Nat} {c}, F.left[x]? = some (.const c) → ∀ {v}, vars x = some v → v = N.value c
+  right : ∀ {y : Nat} {c}, F.right[y]? = some (.const c) → vars' y = some (N.value c)
+  nothing : ∀ {x : Nat}, F.left[x]? = some .nothing → vars x = none
+  freshLeft : ∀ {x n : Nat}, F.left[x]? = some (.number n) → n < F.fresh
+  freshRight : ∀ {y n : Nat}, F.right[y]? = some (.number n) → n < F.fresh
 
 section
 variable {C : Type}
 
-/-- The variable `x` of the first function has a value like that of `y` of the second one. -/
-def Facts.related [DecidableEq C] (F : Facts C) (x y : Nat) : Bool := F.same.contains (x, y) || match F.left.lookup x, F.right.lookup y with
-  | some c, some c' => c = c'
+def Class.const? : Class C → Option C
+  | .const c => some c
+  | _ => none
+
+/-- The constant that a variable of the first function has, if it has a value. -/
+def Facts.leftConst (F : Facts C) (x : Nat) : Option C := F.left[x]?.bind Class.const?
+
+def Facts.rightConst (F : Facts C) (y : Nat) : Option C := F.right[y]?.bind Class.const?
+
+/-- The variable `x` of the first function has a value like that of `y` of the second one, if it has one. -/
+def Facts.related [DecidableEq C] (F : Facts C) (x y : Nat) : Bool := match F.left[x]?, F.right[y]? with
+  | some .nothing, _ => true
+  | some k, some k' => k = k'
   | _, _ => false
 
-/-- All that `G` says is known. -/
-def Facts.implies [DecidableEq C] (F G : Facts C) : Bool :=
-  G.same.all (fun (x, y) => F.related x y) && G.left.all (fun (x, c) => F.left.lookup x = some c) && G.right.all fun (y, c) => F.right.lookup y = some c
+/-- Notes what is known of a variable, or that nothing is. -/
+def note (m : TreeMap Nat (Class C)) (x : Nat) : Option (Class C) → TreeMap Nat (Class C)
+  | some k => m.insert x k
+  | none => m.erase x
 
-def Facts.forgetLeft (xs : List Nat) (F : Facts C) : Facts C := { F with same := F.same.filter (!xs.contains ·.1), left := F.left.filter (!xs.contains ·.1) }
+theorem note_get (m : TreeMap Nat (Class C)) (x : Nat) (k : Option (Class C)) (y : Nat) : (note m x k)[y]? = if y = x then k else m[y]? := by
+  have : (x = y) = (y = x) := propext eq_comm
+  cases k <;> simp only [note, TreeMap.getElem?_insert, TreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq, this]
 
-def Facts.forgetRight (ys : List Nat) (F : Facts C) : Facts C := { F with same := F.same.filter (!ys.contains ·.2), right := F.right.filter (!ys.contains ·.1) }
+/-- What is known of a variable that gets its value from here. `un` stands for *undefined*. -/
+def source (un : C) (m : TreeMap Nat (Class C)) : Chart.Source → Option (Class C)
+  | .var x => m[x]?
+  | .undefined => some (.const un)
+  | .nothing => some .nothing
 
-/-- What is known after an arrow of the first chart. `un` stands for *undefined*. -/
-def Facts.goLeft (un : C) (moves : List (Nat × Chart.Source)) (F : Facts C) : Facts C :=
-  let G := F.forgetLeft (moves.map Prod.fst)
-  let new := moves.filter fun (x, s) => moves.lookup x = some s
-  { G with
-    same := new.flatMap (fun (x, s) => match s with
-      | .var x' => F.same.filterMap fun (z, y) => if z = x' then some (x, y) else none
-      | _ => []) ++ G.same
-    left := new.filterMap (fun (x, s) => match s with
-      | .var x' => (F.left.lookup x').map (x, ·)
-      | .undefined => some (x, un)
-      | .nothing => none) ++ G.left }
+/-- After an arrow. What is known of the variables before it is in `m`. -/
+def moved (un : C) (m : TreeMap Nat (Class C)) : List (Nat × Chart.Source) → TreeMap Nat (Class C)
+  | [] => m
+  | (x, s) :: moves => note (moved un m moves) x (source un m s)
 
-def Facts.goRight (un : C) (moves : List (Nat × Chart.Source)) (F : Facts C) : Facts C :=
-  let G := F.forgetRight (moves.map Prod.fst)
-  let new := moves.filter fun (y, s) => moves.lookup y = some s
-  { G with
-    same := new.flatMap (fun (y, s) => match s with
-      | .var y' => F.same.filterMap fun (x, z) => if z = y' then some (x, y) else none
-      | _ => []) ++ G.same
-    right := new.filterMap (fun (y, s) => match s with
-      | .var y' => (F.right.lookup y').map (y, ·)
-      | .undefined => some (y, un)
-      | .nothing => none) ++ G.right }
+theorem moved_get (un : C) (m : TreeMap Nat (Class C)) (moves : List (Nat × Chart.Source)) (x : Nat) :
+    (moved un m moves)[x]? = match moves.lookup x with
+      | some s => source un m s
+      | none => m[x]? := by
+  induction moves with
+  | nil => rfl
+  | cons move moves ih =>
+    obtain ⟨z, s⟩ := move
+    simp only [moved, note_get, List.lookup_cons]
+    by_cases h : x = z
+    · simp [h]
+    · rw [beq_eq_false_iff_ne.mpr h, ite_eq_right h]; exact ih
+
+def Facts.goLeft (un : C) (moves : List (Nat × Chart.Source)) (F : Facts C) : Facts C := { F with left := moved un F.left moves }
+
+def Facts.goRight (un : C) (moves : List (Nat × Chart.Source)) (F : Facts C) : Facts C := { F with right := moved un F.right moves }
+
+/-- These variables get new numbers, one after the other. -/
+def numbered (n : Nat) (m : TreeMap Nat (Class C)) : List Nat → TreeMap Nat (Class C)
+  | [] => m
+  | x :: xs => (numbered (n + 1) m xs).insert x (.number n)
+
+theorem numbered_get {n : Nat} {m : TreeMap Nat (Class C)} {xs : List Nat} {x : Nat} {k : Class C} (h : (numbered n m xs)[x]? = some k) :
+    (∃ i, xs[i]? = some x ∧ k = .number (n + i)) ∨ x ∉ xs ∧ m[x]? = some k := by
+  induction xs generalizing n with
+  | nil => exact .inr ⟨List.not_mem_nil, h⟩
+  | cons y xs ih =>
+    simp only [numbered, TreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at h
+    split at h
+    · rename_i hy
+      cases h
+      exact .inl ⟨0, by simp [hy], rfl⟩
+    · rename_i hy
+      rcases ih h with ⟨i, hi, hk⟩ | ⟨hx, hm⟩
+      · exact .inl ⟨i + 1, hi, by rw [hk]; congr 1; omega⟩
+      · exact .inr ⟨by simp only [List.mem_cons, not_or]; exact ⟨fun h => hy h.symm, hx⟩, hm⟩
 
 /-- After an instruction on both sides, which wrote these variables. -/
 def Facts.wrote (xs ys : List Nat) (F : Facts C) : Facts C :=
-  let G := (F.forgetLeft xs).forgetRight ys
-  { G with same := xs.zip ys ++ G.same }
+  { left := numbered F.fresh F.left xs, right := numbered F.fresh F.right ys, fresh := F.fresh + xs.length + ys.length }
+
+/-- Nothing is known of these variables any more. -/
+def forget (m : TreeMap Nat (Class C)) : List Nat → TreeMap Nat (Class C)
+  | [] => m
+  | x :: xs => (forget m xs).erase x
+
+theorem forget_get {m : TreeMap Nat (Class C)} {xs : List Nat} {x : Nat} {k : Class C} (h : (forget m xs)[x]? = some k) : x ∉ xs ∧ m[x]? = some k := by
+  induction xs with
+  | nil => exact ⟨List.not_mem_nil, h⟩
+  | cons y xs ih =>
+    simp only [forget, TreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq] at h
+    split at h
+    · cases h
+    · rename_i hy
+      obtain ⟨hx, hm⟩ := ih h
+      exact ⟨by simp only [List.mem_cons, not_or]; exact ⟨fun h => hy h.symm, hx⟩, hm⟩
+
+/-- For each number in `G` what `F` says of the variables of the second function that have it. -/
+def Facts.renames (F G : Facts C) : TreeMap Nat (Option (Class C)) := G.right.toList.foldl (fun m (y, k) => match k with
+  | .number n => m.insert n F.right[y]?
+  | _ => m) {}
+
+/-- All that `G` says is known. -/
+def Facts.implies [DecidableEq C] (F G : Facts C) : Bool :=
+  let names := F.renames G
+  G.right.toList.all (fun (y, k) => match k with
+    | .number n => n < G.fresh && names[n]? = some F.right[y]?
+    | .const c => F.right[y]? = some (.const c)
+    | .nothing => true) &&
+  G.left.toList.all fun (x, k) => match k with
+    | .number n => n < G.fresh && (F.left[x]? = some .nothing || match names[n]? with
+      | some (some k) => F.left[x]? = some k
+      | some none => false
+      | none => true)
+    | k => F.left[x]? = some .nothing || F.left[x]? = some k
 
 end
 
 variable {L N} {mem : Memory M} {K : Recalls L mem} {m : L.Match} {F : Facts N.Const} {vars vars' : Vars M}
 
-theorem Holds.later (hL : L.Lawful) {n : L.Match} (h : Holds L N m F vars vars') (hm : L.later m n) : Holds L N n F vars vars' where
-  same x y hx v hv := have ⟨w, hw, hl⟩ := h.same x y hx v hv; ⟨w, hw, hL.value_later hm hl⟩
-  left := h.left
-  right := h.right
+theorem Facts.leftConst_eq {x : Nat} {c : N.Const} (h : F.leftConst x = some c) : F.left[x]? = some (.const c) := by
+  simp only [Facts.leftConst, Option.bind_eq_some_iff] at h
+  obtain ⟨k, hk, h⟩ := h
+  cases k <;> cases h
+  exact hk
 
-theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} : ∀ {l : List (α × β)}, l.lookup a = some b → (a, b) ∈ l
-  | [], h => by cases h
-  | (a', b') :: l, h => by
-    rw [List.lookup_cons] at h
-    by_cases ha : a = a'
-    · subst ha; simp at h; subst h; exact List.mem_cons_self
-    · rw [beq_eq_false_iff_ne.mpr ha] at h; exact List.mem_cons_of_mem _ (mem_of_lookup h)
+theorem Facts.rightConst_eq {y : Nat} {c : N.Const} (h : F.rightConst y = some c) : F.right[y]? = some (.const c) := by
+  simp only [Facts.rightConst, Option.bind_eq_some_iff] at h
+  obtain ⟨k, hk, h⟩ := h
+  cases k <;> cases h
+  exact hk
+
+theorem Holds.later (hL : L.Lawful) {n : L.Match} (h : Holds L N m F vars vars') (hm : L.later m n) : Holds L N n F vars vars' :=
+  { h with same := fun hx hy _ hv => have ⟨w, hw, hl⟩ := h.same hx hy hv; ⟨w, hw, hL.value_later hm hl⟩ }
 
 theorem Holds.swaps (hN : N.Lawful K) {n : L.Match} {s t : mem.Ref → mem.Ref} (h : Holds L N m F vars vars') (hs : Swaps L mem m n s t) :
     Holds L N n F (vars.map (mem.onValue s)) (vars'.map (mem.onValue t)) where
-  same x y hx v hv := by
+  same hx hy v hv := by
     obtain ⟨v, hv', rfl⟩ := Option.map_eq_some_iff.mp hv
-    obtain ⟨w, hw, hl⟩ := h.same x y hx v hv'
+    obtain ⟨w, hw, hl⟩ := h.same hx hy hv'
     exact ⟨_, by simp only [Vars.map, hw, Option.map_some], hs.value hl⟩
-  left x c hx v hv := by
+  left hx v hv := by
     obtain ⟨v, hv', rfl⟩ := Option.map_eq_some_iff.mp hv
-    rw [h.left x c hx v hv', hN.fixed]
-  right y c hy := by simp only [Vars.map, h.right y c hy, Option.map_some, hN.fixed]
+    rw [h.left hx hv', hN.fixed]
+  right hy := by simp only [Vars.map, h.right hy, Option.map_some, hN.fixed]
+  nothing hx := by simp only [Vars.map, h.nothing hx, Option.map_none]
+  freshLeft := h.freshLeft
+  freshRight := h.freshRight
+
+/-- Two variables of which the same is known have values that are alike. -/
+theorem Holds.alike (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Nat} {k : Class N.Const} (hx : F.left[x]? = some k) (hy : F.right[y]? = some k) {v : M.Value} (hv : vars x = some v) :
+    ∃ w, vars' y = some w ∧ L.value m v w := by
+  cases k with
+  | const c =>
+    have := h.left hx hv
+    subst this
+    exact ⟨_, h.right hy, hN.self m c⟩
+  | number n => exact h.same hx hy hv
+  | nothing => rw [h.nothing hx] at hv; cases hv
 
 theorem Holds.related (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Nat} (hr : F.related x y = true) {v : M.Value} (hv : vars x = some v) : ∃ w, vars' y = some w ∧ L.value m v w := by
-  simp only [Facts.related, Bool.or_eq_true, List.contains_iff_mem] at hr
-  cases hr with
-  | inl hr => exact h.same x y hr v hv
-  | inr hr =>
-    split at hr
-    · rename_i c c' hc hc'
-      have := of_decide_eq_true hr
-      subst this
-      have := h.left x c (mem_of_lookup hc) v hv
-      subst this
-      exact ⟨_, h.right y c (mem_of_lookup hc'), hN.self m c⟩
-    · cases hr
+  simp only [Facts.related] at hr
+  split at hr
+  · rename_i hx; rw [h.nothing hx] at hv; cases hv
+  · rename_i k k' _ hx hy
+    have := of_decide_eq_true hr
+    subst this
+    exact h.alike hN hx hy hv
+  · cases hr
 
-def Facts.relatedSource (F : Facts N.Const) : Chart.Source → Chart.Source → Bool
-  | .var x, .var y => F.related x y
-  | .undefined, .undefined => true
-  | .var x, .undefined => F.left.lookup x = some N.undefined
-  | .undefined, .var y => F.right.lookup y = some N.undefined
-  | .nothing, _ => true
-  | _, .nothing => false
+def Facts.relatedSource (F : Facts N.Const) (s t : Chart.Source) : Bool := match source N.undefined F.left s, t with
+  | some .nothing, _ => true
+  | some k, .var y => F.right[y]? = some k
+  | some k, .undefined => k = .const N.undefined
+  | _, _ => false
+
+theorem Holds.source (hN : N.Lawful K) (h : Holds L N m F vars vars') {s : Chart.Source} {v : M.Value} (hv : s.get vars = some v) :
+    (∀ c, source N.undefined F.left s = some (.const c) → v = N.value c) ∧ source N.undefined F.left s ≠ some .nothing := by
+  cases s with
+  | var x => exact ⟨fun c hc => h.left hc hv, fun hx => by rw [Chart.Source.get, h.nothing hx] at hv; cases hv⟩
+  | undefined => cases hv; exact ⟨fun c hc => by cases hc; exact hN.undefined.symm, nofun⟩
+  | nothing => cases hv
 
 theorem Holds.relatedSource (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Chart.Source} (hr : F.relatedSource x y = true) {v : M.Value} (hv : x.get vars = some v) :
     ∃ w, y.get vars' = some w ∧ L.value m v w := by
-  cases x with
-  | var x =>
-    cases y with
-    | var y => exact h.related hN hr hv
-    | undefined =>
-      have := h.left x _ (mem_of_lookup (of_decide_eq_true hr)) v hv
-      subst this
-      exact ⟨_, by rw [Chart.Source.get, ← hN.undefined], hN.self m _⟩
-    | nothing => cases hr
-  | undefined =>
-    cases hv
-    cases y with
-    | var y => exact ⟨_, h.right y _ (mem_of_lookup (of_decide_eq_true hr)), by rw [← hN.undefined]; exact hN.self m _⟩
-    | undefined => exact ⟨_, rfl, by rw [← hN.undefined]; exact hN.self m _⟩
-    | nothing => cases hr
-  | nothing => cases hv
+  have hs := h.source hN hv
+  simp only [Facts.relatedSource] at hr
+  split at hr
+  · rename_i hx; exact absurd hx hs.2
+  · rename_i k y _ hx
+    have hy := of_decide_eq_true hr
+    cases x with
+    | var x => exact h.alike hN hx hy hv
+    | undefined => cases hx; cases hv; exact ⟨_, h.right hy, by rw [← hN.undefined]; exact hN.self m _⟩
+    | nothing => cases hv
+  · rename_i k _ hx
+    have := of_decide_eq_true hr
+    subst this
+    rw [hs.1 _ hx]
+    exact ⟨_, rfl, by rw [← hN.undefined]; exact hN.self m _⟩
+  · cases hr
 
 /-- Both go the way that belongs to the same case. -/
 theorem Holds.picking (hL : L.Lawful) (hN : N.Lawful K) (h : Holds L N m F vars vars') {α β : Type} {C : α → β → Prop} {ask : M.Ask} {v w : M.Value} (hv : L.value m v w)
@@ -253,124 +354,172 @@ theorem Holds.picking (hL : L.Lawful) (hN : N.Lawful K) (h : Holds L N m F vars 
 
 theorem Holds.implies (hN : N.Lawful K) (h : Holds L N m F vars vars') {G : Facts N.Const} (hi : F.implies G = true) : Holds L N m G vars vars' := by
   simp only [Facts.implies, Bool.and_eq_true, List.all_eq_true] at hi
-  obtain ⟨⟨hs, hl⟩, hr⟩ := hi
-  refine ⟨fun x y hx v hv => h.related hN (hs (x, y) hx) hv, fun x c hx => h.left x c ?_, fun y c hy => h.right y c ?_⟩
-  · exact mem_of_lookup (by simpa using hl (x, c) hx)
-  · exact mem_of_lookup (by simpa using hr (y, c) hy)
+  obtain ⟨hr, hl⟩ := hi
+  have hr {y k} (hy : G.right[y]? = some k) := hr (y, k) (TreeMap.mem_toList_iff_getElem?_eq_some.mpr hy)
+  have hl {x k} (hx : G.left[x]? = some k) := hl (x, k) (TreeMap.mem_toList_iff_getElem?_eq_some.mpr hx)
+  refine ⟨fun {x y n} hx hy _ hv => ?_, fun {x c} hx _ hv => ?_, fun {y c} hy => ?_, fun {x} hx => ?_, fun {x n} hx => ?_, fun {y n} hy => ?_⟩
+  · have hl := hl hx
+    have hr := hr hy
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hl hr
+    rcases hl.2 with hx | hl
+    · rw [h.nothing hx] at hv; cases hv
+    · rw [hr.2] at hl
+      cases hk : F.right[y]? with
+      | none => rw [hk] at hl; cases hl
+      | some k => rw [hk] at hl; exact h.alike hN (of_decide_eq_true hl) hk hv
+  · have hl := hl hx
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at hl
+    rcases hl with hx | hx
+    · rw [h.nothing hx] at hv; cases hv
+    · exact h.left hx hv
+  · exact h.right (by simpa using hr hy)
+  · exact h.nothing (by simpa using hl hx)
+  · have := hl hx
+    simp only [Bool.and_eq_true] at this
+    exact of_decide_eq_true this.1
+  · have := hr hy
+    simp only [Bool.and_eq_true] at this
+    exact of_decide_eq_true this.1
 
-/-- What is known when the first function wrote some variables, and nobody else was changed. -/
-theorem Holds.forgetLeft (h : Holds L N m F vars vars') {xs : List Nat} {new : Vars M} (hn : ∀ x, x ∉ xs → new x = vars x) : Holds L N m (F.forgetLeft xs) new vars' := by
-  refine ⟨fun x y hx v hv => ?_, fun x c hx v hv => ?_, h.right⟩
-  · simp only [Facts.forgetLeft, List.mem_filter, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hx
-    exact h.same x y hx.1 v (hn x hx.2 ▸ hv)
-  · simp only [Facts.forgetLeft, List.mem_filter, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hx
-    exact h.left x c hx.1 v (hn x hx.2 ▸ hv)
+/-- The first function wrote some variables, and nobody else was changed. -/
+theorem Holds.forgetLeft (h : Holds L N m F vars vars') {xs : List Nat} {new : Vars M} (hn : ∀ x, x ∉ xs → new x = vars x) : Holds L N m { F with left := forget F.left xs } new vars' where
+  same hx hy _ hv := have ⟨hx, hk⟩ := forget_get hx; h.same hk hy (hn _ hx ▸ hv)
+  left hx _ hv := have ⟨hx, hk⟩ := forget_get hx; h.left hk (hn _ hx ▸ hv)
+  right := h.right
+  nothing hx := have ⟨hx, hk⟩ := forget_get hx; (hn _ hx).trans (h.nothing hk)
+  freshLeft hx := h.freshLeft (forget_get hx).2
+  freshRight := h.freshRight
 
-theorem Holds.forgetRight (h : Holds L N m F vars vars') {ys : List Nat} {new : Vars M} (hn : ∀ y, y ∉ ys → new y = vars' y) : Holds L N m (F.forgetRight ys) vars new := by
-  refine ⟨fun x y hx v hv => ?_, h.left, fun y c hy => ?_⟩
-  · simp only [Facts.forgetRight, List.mem_filter, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hx
-    obtain ⟨w, hw, hl⟩ := h.same x y hx.1 v hv
-    exact ⟨w, (hn y hx.2).trans hw, hl⟩
-  · simp only [Facts.forgetRight, List.mem_filter, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hy
-    exact (hn y hy.2).trans (h.right y c hy.1)
+/-- The first function wrote a constant into a variable. -/
+theorem Holds.constLeft (h : Holds L N m F vars vars') {x : Nat} {c : N.Const} {v : M.Value} (hv : v = N.value c) : Holds L N m { F with left := F.left.insert x (.const c) } (vars.set x v) vars' := by
+  have get {z k} (hz : (F.left.insert x (.const c))[z]? = some k) : (z = x ∧ k = .const c) ∨ z ≠ x ∧ F.left[z]? = some k := by
+    simp only [TreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at hz
+    split at hz
+    · rename_i h; cases hz; exact .inl ⟨h.symm, rfl⟩
+    · rename_i h; exact .inr ⟨Ne.symm h, hz⟩
+  have other {z} (hz : z ≠ x) : vars.set x v z = vars z := by simp only [Vars.set, hz, ite_false]
+  refine ⟨fun hx hy _ hu => ?_, fun hx _ hu => ?_, h.right, fun hx => ?_, fun hx => ?_, h.freshRight⟩ <;> rcases get hx with ⟨rfl, hk⟩ | ⟨hz, hk⟩
+  · cases hk
+  · exact h.same hk hy (other hz ▸ hu)
+  · cases hk; simp only [Vars.set, ite_true, Option.some.injEq] at hu; exact hu ▸ hv
+  · exact h.left hk (other hz ▸ hu)
+  · cases hk
+  · exact (other hz).trans (h.nothing hk)
+  · cases hk
+  · exact h.freshLeft hk
 
-theorem move_other {moves : List (Nat × Chart.Source)} {vars : Vars M} {x : Nat} (h : x ∉ moves.map Prod.fst) : Chart.move moves vars x = vars x := by
-  have : moves.lookup x = none := by
-    cases hl : moves.lookup x with
-    | none => rfl
-    | some s => exact absurd (List.mem_map_of_mem (f := Prod.fst) (mem_of_lookup hl)) h
-  simp only [Chart.move, this]
+theorem Holds.constRight (h : Holds L N m F vars vars') {y : Nat} {c : N.Const} {v : M.Value} (hv : v = N.value c) : Holds L N m { F with right := F.right.insert y (.const c) } vars (vars'.set y v) := by
+  have get {z k} (hz : (F.right.insert y (.const c))[z]? = some k) : (z = y ∧ k = .const c) ∨ z ≠ y ∧ F.right[z]? = some k := by
+    simp only [TreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at hz
+    split at hz
+    · rename_i h; cases hz; exact .inl ⟨h.symm, rfl⟩
+    · rename_i h; exact .inr ⟨Ne.symm h, hz⟩
+  have other {z} (hz : z ≠ y) : vars'.set y v z = vars' z := by simp only [Vars.set, hz, ite_false]
+  refine ⟨fun hx hy _ hu => ?_, h.left, fun hy => ?_, h.nothing, h.freshLeft, fun hy => ?_⟩ <;> rcases get hy with ⟨rfl, hk⟩ | ⟨hz, hk⟩
+  · cases hk
+  · rw [other hz]; exact h.same hx hk hu
+  · cases hk; simp only [Vars.set, ite_true, hv]
+  · exact (other hz).trans (h.right hk)
+  · cases hk
+  · exact h.freshRight hk
 
 theorem Holds.goLeft (hN : N.Lawful K) (h : Holds L N m F vars vars') (moves : List (Nat × Chart.Source)) : Holds L N m (F.goLeft N.undefined moves) (Chart.move moves vars) vars' := by
-  have hf := h.forgetLeft (xs := moves.map Prod.fst) (new := Chart.move moves vars) fun x hx => move_other hx
-  refine ⟨fun x y hx v hv => ?_, fun x c hx v hv => ?_, h.right⟩
-  · simp only [Facts.goLeft, List.mem_append, List.mem_flatMap, List.mem_filter] at hx
-    cases hx with
-    | inr hx => exact hf.same x y hx v hv
-    | inl hx =>
-      obtain ⟨⟨z, s⟩, ⟨_, hs⟩, hx⟩ := hx
-      have hs := of_decide_eq_true hs
-      cases s with
-      | undefined | nothing => cases hx
-      | var x' =>
-        simp only [List.mem_filterMap] at hx
-        obtain ⟨⟨a, b⟩, hab, he⟩ := hx
-        split at he
-        · rename_i ha
-          cases he
-          dsimp only at ha
-          subst ha
-          simp only [Chart.move, hs, Chart.Source.get] at hv
-          exact h.same _ _ hab v hv
-        · cases he
-  · simp only [Facts.goLeft, List.mem_append, List.mem_filterMap, List.mem_filter] at hx
-    cases hx with
-    | inr hx => exact hf.left x c hx v hv
-    | inl hx =>
-      obtain ⟨⟨z, s⟩, ⟨_, hs⟩, hx⟩ := hx
-      have hs := of_decide_eq_true hs
-      cases s with
-      | nothing => cases hx
-      | undefined =>
-        cases hx
-        simp only [Chart.move, hs, Chart.Source.get] at hv
-        rw [hN.undefined]
-        exact (Option.some.inj hv).symm
-      | var x' =>
-        simp only [Option.map_eq_some_iff] at hx
-        obtain ⟨c', hc, he⟩ := hx
-        cases he
-        simp only [Chart.move, hs, Chart.Source.get] at hv
-        exact h.left _ _ (mem_of_lookup hc) v hv
+  refine ⟨fun {x y n} hx hy _ hv => ?_, fun {x c} hx _ hv => ?_, h.right, fun {x} hx => ?_, fun {x n} hx => ?_, h.freshRight⟩ <;>
+    simp only [Facts.goLeft, moved_get] at hx <;> (try simp only [Chart.move] at hv) <;> split at hx
+  · rename_i s hs
+    simp only [hs] at hv
+    cases s with
+    | var z => exact h.same hx hy hv
+    | undefined | nothing => cases hx
+  · rename_i hs
+    simp only [hs] at hv
+    exact h.same hx hy hv
+  · rename_i s hs
+    simp only [hs] at hv
+    exact (h.source hN hv).1 c hx
+  · rename_i hs
+    simp only [hs] at hv
+    exact h.left hx hv
+  · rename_i s hs
+    simp only [Chart.move, hs]
+    cases s with
+    | var z => exact h.nothing hx
+    | undefined => cases hx
+    | nothing => rfl
+  · rename_i hs
+    simp only [Chart.move, hs]
+    exact h.nothing hx
+  · rename_i s hs
+    cases s with
+    | var z => exact h.freshLeft hx
+    | undefined | nothing => cases hx
+  · exact h.freshLeft hx
 
 theorem Holds.goRight (hN : N.Lawful K) (h : Holds L N m F vars vars') (moves : List (Nat × Chart.Source)) : Holds L N m (F.goRight N.undefined moves) vars (Chart.move moves vars') := by
-  have hf := h.forgetRight (ys := moves.map Prod.fst) (new := Chart.move moves vars') fun x hx => move_other hx
-  refine ⟨fun x y hx v hv => ?_, h.left, fun y c hy => ?_⟩
-  · simp only [Facts.goRight, List.mem_append, List.mem_flatMap, List.mem_filter] at hx
-    cases hx with
-    | inr hx => exact hf.same x y hx v hv
-    | inl hx =>
-      obtain ⟨⟨z, s⟩, ⟨_, hs⟩, hx⟩ := hx
-      have hs := of_decide_eq_true hs
-      cases s with
-      | undefined | nothing => cases hx
-      | var x' =>
-        simp only [List.mem_filterMap] at hx
-        obtain ⟨⟨a, b⟩, hab, he⟩ := hx
-        split at he
-        · rename_i ha
-          cases he
-          dsimp only at ha
-          subst ha
-          simp only [Chart.move, hs, Chart.Source.get]
-          exact h.same _ _ hab v hv
-        · cases he
-  · simp only [Facts.goRight, List.mem_append, List.mem_filterMap, List.mem_filter] at hy
-    cases hy with
-    | inr hy => exact hf.right y c hy
-    | inl hy =>
-      obtain ⟨⟨z, s⟩, ⟨_, hs⟩, hy⟩ := hy
-      have hs := of_decide_eq_true hs
-      cases s with
-      | nothing => cases hy
-      | undefined =>
-        cases hy
-        simp only [Chart.move, hs, Chart.Source.get, hN.undefined]
-      | var x' =>
-        simp only [Option.map_eq_some_iff] at hy
-        obtain ⟨c', hc, he⟩ := hy
-        cases he
-        simp only [Chart.move, hs, Chart.Source.get]
-        exact h.right _ _ (mem_of_lookup hc)
+  refine ⟨fun {x y n} hx hy {v} hv => ?_, h.left, fun {y c} hy => ?_, h.nothing, h.freshLeft, fun {y n} hy => ?_⟩ <;>
+    simp only [Facts.goRight, moved_get] at hy <;> (try simp only [Chart.move]) <;> split at hy
+  · rename_i s hs
+    simp only [hs]
+    cases s with
+    | var z => exact h.same hx hy hv
+    | undefined | nothing => cases hy
+  · rename_i hs
+    simp only [hs]
+    exact h.same hx hy hv
+  · rename_i s hs
+    simp only [hs]
+    cases s with
+    | var z => exact h.right hy
+    | undefined => cases hy; exact congrArg some hN.undefined.symm
+    | nothing => cases hy
+  · rename_i hs
+    simp only [hs]
+    exact h.right hy
+  · rename_i s hs
+    cases s with
+    | var z => exact h.freshRight hy
+    | undefined | nothing => cases hy
+  · exact h.freshRight hy
 
 theorem Holds.wrote (h : Holds L N m F vars vars') {xs ys : List Nat} {new new' : Vars M} (hn : ∀ x, x ∉ xs → new x = vars x) (hn' : ∀ y, y ∉ ys → new' y = vars' y)
     (hz : ∀ x y, (x, y) ∈ xs.zip ys → ∀ v, new x = some v → ∃ w, new' y = some w ∧ L.value m v w) : Holds L N m (F.wrote xs ys) new new' := by
-  have h := (h.forgetLeft hn).forgetRight hn'
-  refine ⟨fun x y hx v hv => ?_, h.left, h.right⟩
-  simp only [Facts.wrote, List.mem_append] at hx
-  cases hx with
-  | inl hx => exact hz x y hx v hv
-  | inr hx => exact h.same x y hx v hv
+  have left {x k} (hx : (F.wrote xs ys).left[x]? = some k) := numbered_get hx
+  have right {y k} (hy : (F.wrote xs ys).right[y]? = some k) := numbered_get hy
+  have inside {l : List Nat} {i x : Nat} (h : l[i]? = some x) : i < l.length := (List.getElem?_eq_some_iff.mp h).1
+  refine ⟨fun {x y n} hx hy {v} hv => ?_, fun {x c} hx {v} hv => ?_, fun {y c} hy => ?_, fun {x} hx => ?_, fun {x n} hx => ?_, fun {y n} hy => ?_⟩
+  · rcases left hx with ⟨i, hi, hk⟩ | ⟨hx, hk⟩ <;> rcases right hy with ⟨j, hj, hk'⟩ | ⟨hy, hk'⟩
+    · cases hk
+      have : i = j := by simpa using hk'
+      subst this
+      exact hz x y (List.mem_iff_getElem?.mpr ⟨i, by simp [List.getElem?_zip_eq_some, hi, hj]⟩) v hv
+    · cases hk; exact absurd (h.freshRight hk') (by omega)
+    · cases hk'; exact absurd (h.freshLeft hk) (by omega)
+    · rw [hn' _ hy]; exact h.same hk hk' (hn _ hx ▸ hv)
+  · rcases left hx with ⟨_, _, hk⟩ | ⟨hx, hk⟩
+    · cases hk
+    · exact h.left hk (hn _ hx ▸ hv)
+  · rcases right hy with ⟨_, _, hk⟩ | ⟨hy, hk⟩
+    · cases hk
+    · exact (hn' _ hy).trans (h.right hk)
+  · rcases left hx with ⟨_, _, hk⟩ | ⟨hx, hk⟩
+    · cases hk
+    · exact (hn _ hx).trans (h.nothing hk)
+  · simp only [Facts.wrote]
+    rcases left hx with ⟨i, hi, hk⟩ | ⟨_, hk⟩
+    · cases hk; have := inside hi; omega
+    · have := h.freshLeft hk; omega
+  · simp only [Facts.wrote]
+    rcases right hy with ⟨i, hi, hk⟩ | ⟨_, hk⟩
+    · cases hk; have := inside hi; omega
+    · have := h.freshRight hk; omega
+
+theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} : ∀ {l : List (α × β)}, l.lookup a = some b → (a, b) ∈ l
+  | [], h => by cases h
+  | (a', b') :: l, h => by
+    rw [List.lookup_cons] at h
+    by_cases ha : a = a'
+    · subst ha; simp at h; subst h; exact List.mem_cons_self
+    · rw [beq_eq_false_iff_ne.mpr ha] at h; exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
 theorem setAll_other {xs : List Nat} {vs : List M.Value} {vars : Vars M} {x : Nat} (h : x ∉ xs) : vars.setAll xs vs x = vars x := by
   induction xs generalizing vars vs with
@@ -500,27 +649,27 @@ theorem Holds.read (hN : N.Lawful K) (h : Holds L N m F vars vars') {xs ys : Lis
       obtain ⟨ws, hws, hls⟩ := ih hr.2 hxs
       exact ⟨w :: ws, by simp only [Vars.read, hw, hws, Option.bind_some, Option.map_some], .cons hl hls⟩
 
-theorem Holds.fits (h : Holds L N m F vars vars') {xs : List Nat} {vs : List M.Value} (hv : vars.read xs = some vs) : Fits N.value (xs.map (F.left.lookup ·)) vs := by
+theorem Holds.fits (h : Holds L N m F vars vars') {xs : List Nat} {vs : List M.Value} (hv : vars.read xs = some vs) : Fits N.value (xs.map F.leftConst) vs := by
   induction xs generalizing vs with
   | nil => cases hv; exact .nil
   | cons x xs ih =>
     simp only [Vars.read, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hv
     obtain ⟨v, hx, vs', hxs, rfl⟩ := hv
     rw [List.map_cons]
-    cases hl : F.left.lookup x with
+    cases hl : F.leftConst x with
     | none => exact .any (ih hxs)
-    | some c => rw [h.left x c (mem_of_lookup hl) v hx]; exact .const (ih hxs)
+    | some c => rw [h.left (Facts.leftConst_eq hl) hx]; exact .const (ih hxs)
 
 /-- The second function can read constants. -/
-theorem Holds.constants (h : Holds L N m F vars vars') {ys : List Nat} (hy : ys.all (fun y => (F.right.lookup y).isSome) = true) :
-    ∃ ws, vars'.read ys = some ws ∧ Fits N.value (ys.map (F.right.lookup ·)) ws := by
+theorem Holds.constants (h : Holds L N m F vars vars') {ys : List Nat} (hy : ys.all (fun y => (F.rightConst y).isSome) = true) :
+    ∃ ws, vars'.read ys = some ws ∧ Fits N.value (ys.map F.rightConst) ws := by
   induction ys with
   | nil => exact ⟨[], rfl, .nil⟩
   | cons y ys ih =>
     simp only [List.all_cons, Bool.and_eq_true] at hy
     obtain ⟨ws, hws, hf⟩ := ih hy.2
     obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hy.1
-    refine ⟨N.value c :: ws, by simp only [Vars.read, h.right y c (mem_of_lookup hc), hws, Option.bind_some, Option.map_some], ?_⟩
+    refine ⟨N.value c :: ws, by simp only [Vars.read, h.right (Facts.rightConst_eq hc), hws, Option.bind_some, Option.map_some], ?_⟩
     rw [List.map_cons, hc]
     exact .const hf
 
@@ -562,7 +711,7 @@ inductive Step where
 
 /-- The two instructions do the same. -/
 def Facts.fits [DecidableEq M.Op] (F : Facts N.Const) (op : M.Op) (args : List Nat) (op' : M.Op) (args' : List Nat) : Bool :=
-  (op = op' && F.relatedAll args args') || match N.turns op (args.map (F.left.lookup ·)) with
+  (op = op' && F.relatedAll args args') || match N.turns op (args.map F.leftConst) with
     | some (op'', keep) => op'' = op' && F.relatedAll (picks keep args) args'
     | none => false
 
@@ -586,23 +735,22 @@ def check : Nat → (turned moved : Bool) → State N P Q → Bool
     | .left => match c.act s.left with
       | .stops => true
       | .goes e => check n true moved ⟨e.to, s.right, s.facts.goLeft N.undefined e.moves⟩
-      | .asks ask x yes no => match (s.facts.left.lookup x).bind (N.answer ask) with
+      | .asks ask x yes no => match (s.facts.leftConst x).bind (N.answer ask) with
         | some true => check n true moved ⟨yes.to, s.right, s.facts.goLeft N.undefined yes.moves⟩
         | some false => check n true moved ⟨no.to, s.right, s.facts.goLeft N.undefined no.moves⟩
         | none => false
-      | .runs op args x xs next _ => match N.gives op (args.map (s.facts.left.lookup ·)) with
-        | some v => xs.isEmpty && check n true moved ⟨next, s.right, { s.facts.forgetLeft [x] with left := (x, v) :: (s.facts.forgetLeft [x]).left }⟩
-        | none => N.idle op && check n true moved ⟨next, s.right, s.facts.forgetLeft (x :: xs)⟩
+      | .runs op args x xs next _ => match N.gives op (args.map s.facts.leftConst) with
+        | some v => xs.isEmpty && check n true moved ⟨next, s.right, { s.facts with left := s.facts.left.insert x (.const v) }⟩
+        | none => N.idle op && check n true moved ⟨next, s.right, { s.facts with left := forget s.facts.left (x :: xs) }⟩
       | _ => false
     | .right => match d.act s.right with
       | .goes e => check n turned true ⟨s.left, e.to, s.facts.goRight N.undefined e.moves⟩
-      | .asks ask y yes no => match (s.facts.right.lookup y).bind (N.answer ask) with
+      | .asks ask y yes no => match (s.facts.rightConst y).bind (N.answer ask) with
         | some true => check n turned true ⟨s.left, yes.to, s.facts.goRight N.undefined yes.moves⟩
         | some false => check n turned true ⟨s.left, no.to, s.facts.goRight N.undefined no.moves⟩
         | none => false
-      | .runs op args y ys next _ => match N.gives op (args.map (s.facts.right.lookup ·)) with
-        | some v => args.all (fun y => (s.facts.right.lookup y).isSome) && ys.isEmpty &&
-          check n turned true ⟨s.left, next, { s.facts.forgetRight [y] with right := (y, v) :: (s.facts.forgetRight [y]).right }⟩
+      | .runs op args y ys next _ => match N.gives op (args.map s.facts.rightConst) with
+        | some v => args.all (fun y => (s.facts.rightConst y).isSome) && ys.isEmpty && check n turned true ⟨s.left, next, { s.facts with right := s.facts.right.insert y (.const v) }⟩
         | none => false
       | _ => false
     | .both => match c.act s.left, d.act s.right with
@@ -738,12 +886,12 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         split at hc
         · rename_i hb
           obtain ⟨b, hb, ha'⟩ := Option.bind_eq_some_iff.mp hb
-          have hv' := h.left x b (mem_of_lookup hb) v hv
+          have hv' := h.left (Facts.leftConst_eq hb) hv
           have ht : c.turn (.inside s.left vars) = .goes (yes.enter vars) := by simp [Chart.turn, ha, hv, hv', hN.answer ha']
           exact (ih hc (h.goLeft hN yes.moves) hw).before hL (.goes ht .here) (hL.refl m)
         · rename_i hb
           obtain ⟨b, hb, ha'⟩ := Option.bind_eq_some_iff.mp hb
-          have hv' := h.left x b (mem_of_lookup hb) v hv
+          have hv' := h.left (Facts.leftConst_eq hb) hv
           have ht : c.turn (.inside s.left vars) = .goes (no.enter vars) := by simp [Chart.turn, ha, hv, hv', hN.answer ha']
           exact (ih hc (h.goLeft hN no.moves) hw).before hL (.goes ht .here) (hL.refl m)
         · cases hc
@@ -757,11 +905,7 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
           simp only [Bool.and_eq_true, List.isEmpty_iff] at hc
           obtain ⟨rfl, hc⟩ := hc
           obtain ⟨k, g, hp, _, hs, hk⟩ := (hN.gives hb (h.fits hv) (w := u)).path o
-          have hf := h.forgetLeft (xs := [x]) (new := vars.set x (N.value b)) fun z hz => by simp only [Vars.set, show z ≠ x from fun h => hz (h ▸ List.mem_cons_self), ite_false]
-          refine (ih hc (vars := vars.set x (N.value b)) ⟨hf.same, fun z c' hz v hv => ?_, hf.right⟩ hw).before hL (alone_moves ha ht hp hs hk) (hL.refl m)
-          cases hz with
-          | head => simp only [Vars.set, ite_true, Option.some.injEq] at hv; exact hv.symm
-          | tail _ hz => exact hf.left z c' hz v hv
+          exact (ih hc (h.constLeft rfl) hw).before hL (alone_moves ha ht hp hs hk) (hL.refl m)
         · simp only [Bool.and_eq_true] at hc
           rcases hN.idle hc.1 hw with ⟨g, v, u', m', hp, hs, hk, hm, hw'⟩ | ⟨g, hp, hs⟩
           · exact (ih hc.2 ((h.forgetLeft fun z hz => finish_forgets hz).later hL hm) hw').before hL (alone_moves ha ht hp hs hk) hm
@@ -776,11 +920,11 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
       split at hc
       · rename_i hb
         obtain ⟨b, hb, ha'⟩ := Option.bind_eq_some_iff.mp hb
-        have ht : d.turn (.inside s.right vars') = .goes (yes.enter vars') := by simp [Chart.turn, ha, h.right y b (mem_of_lookup hb), hN.answer ha']
+        have ht : d.turn (.inside s.right vars') = .goes (yes.enter vars') := by simp [Chart.turn, ha, h.right (Facts.rightConst_eq hb), hN.answer ha']
         exact .goes ht .here (.inr less) (hL.refl m) hw (.inside hc (h.goRight hN yes.moves))
       · rename_i hb
         obtain ⟨b, hb, ha'⟩ := Option.bind_eq_some_iff.mp hb
-        have ht : d.turn (.inside s.right vars') = .goes (no.enter vars') := by simp [Chart.turn, ha, h.right y b (mem_of_lookup hb), hN.answer ha']
+        have ht : d.turn (.inside s.right vars') = .goes (no.enter vars') := by simp [Chart.turn, ha, h.right (Facts.rightConst_eq hb), hN.answer ha']
         exact .goes ht .here (.inr less) (hL.refl m) hw (.inside hc (h.goRight hN no.moves))
       · cases hc
     · rename_i op args y ys after caught ha
@@ -791,13 +935,9 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         obtain ⟨ws, hws, hf⟩ := h.constants hr
         have ht : d.turn (.inside s.right vars') = .runs op ws := by simp only [Chart.turn, ha, hws]
         obtain ⟨k, g, _, hh, hs, _⟩ := (hN.gives hb hf (w := w)).path o'
-        have hf := h.forgetRight (ys := [y]) (new := vars'.set y (N.value b)) fun z hz => by simp only [Vars.set, show z ≠ y from fun h => hz (h ▸ List.mem_cons_self), ite_false]
         refine .alone ht hh hs .here (.inr less) (hL.refl m) hw ?_
         rw [after_value ha]
-        refine .inside hc (vars' := vars'.set y (N.value b)) ⟨hf.same, hf.left, fun z c' hz => ?_⟩
-        cases hz with
-        | head => simp only [Vars.set, ite_true]
-        | tail _ hz => exact hf.right z c' hz
+        exact .inside hc (h.constRight rfl)
       · cases hc
     · cases hc
   · -- both
@@ -884,44 +1024,62 @@ end Check
 
 /-! ## The whole check -/
 
-/-- What the search found: what is known when the functions begin, the entries, of which the first one is the beginning, who goes on at each step, and after how many steps to give up. -/
+/-- What the search found: variables of the first function that have no value when it begins, the entries, of which the first one is the beginning, who goes on at each step, and after how many
+steps to give up. -/
 structure Plan (N : Known M) (P Q : Type) where
-  first : List (Nat × Nat)
+  unset : List Nat
   entries : Array (Check.State N P Q)
   next : Bool → Bool → Check.State N P Q → Check.Step
   fuel : Nat
 
 namespace Plan
 
-variable {N : Known M} {P Q : Type} [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (plan : Plan N P Q)
+variable {N : Known M} {P Q : Type} (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (plan : Plan N P Q)
 
-/-- Two functions do the same: the parameters go together one by one, and the check goes through from every entry. A variable of the first function that is no parameter has nothing at the
-beginning, so it goes together with any. -/
-def holds : Bool :=
-  c.params.Nodup && d.params.Nodup && plan.first.all (fun (x, y) => (c.params.zip d.params).contains (x, y) || !c.params.contains x) &&
+/-- What is known when two functions begin: the parameters go together one by one, and nobody else has a value. -/
+def first (N : Known M) (xs ys unset : List Nat) : Check.Facts N.Const := (({} : Check.Facts N.Const).wrote xs ys).goLeft N.undefined (unset.map fun x => (x, .nothing))
+
+/-- Two functions do the same: the check goes through from the beginning and from every entry. -/
+def holds [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] : Bool :=
+  c.params.Nodup && d.params.Nodup && plan.unset.all (!c.params.contains ·) &&
     (match plan.entries[0]? with
-      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow (N := N) { same := plan.first } c.start d.start).facts.implies t.facts
+      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow (first N c.params d.params plan.unset) c.start d.start).facts.implies t.facts
       | none => false) &&
     plan.entries.all (Check.check c d plan.entries plan.next plan.fuel false false)
 
 open Check in
+theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) {m : L.Match} {xs ys unset : List Nat} (hx : xs.Nodup) (hy : ys.Nodup) (hu : ∀ x ∈ unset, x ∉ xs)
+    {vs ws : List M.Value} (hp : Pairs (L.value m) vs ws) : Holds L N m (first N xs ys unset) (Vars.empty.setAll xs vs) (Vars.empty.setAll ys ws) := by
+  have none {z : Nat} {k : Class N.Const} (h : ({} : Std.TreeMap Nat (Class N.Const))[z]? = some k) : False := by rw [Std.TreeMap.getElem?_emptyc] at h; cases h
+  have hh : Holds L N m {} Vars.empty Vars.empty := ⟨fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim⟩
+  have hh := (hh.wrote (new := Vars.empty.setAll xs vs) (new' := Vars.empty.setAll ys ws) (fun _ h => setAll_other h) (fun _ h => setAll_other h)
+    fun _ _ hz _ hv => setAll_zip hx hy hp hz hv).goLeft hN (unset.map fun x => (x, .nothing))
+  have : Chart.move (unset.map fun x => (x, .nothing)) (Vars.empty.setAll xs vs) = Vars.empty.setAll xs vs := funext fun x => by
+    simp only [Chart.move]
+    split
+    · rename_i s hs
+      obtain ⟨z, hz, he⟩ := List.mem_map.mp (mem_of_lookup hs)
+      cases he
+      rw [setAll_other (hu _ hz)]
+      rfl
+    · rfl
+  rw [this] at hh
+  exact hh
+
+open Check in
 /-- Two charts that pass the check do the same. -/
-def simulates {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hL : L.Lawful) (hN : N.Lawful K) {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N P Q}
-    (h : plan.holds c d = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) c d where
+def simulates [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hL : L.Lawful) (hN : N.Lawful K)
+    {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N P Q} (h : plan.holds c d = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) c d where
   At := Reached c d plan.entries plan.next plan.fuel
   Waits := Waiting c d plan.entries plan.next
   enter {m vs ws} hp := by
-    simp only [holds, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
-    obtain ⟨⟨⟨⟨hx, hy⟩, hf⟩, h0⟩, he⟩ := h
+    simp only [holds, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
+    obtain ⟨⟨⟨⟨hx, hy⟩, hu⟩, h0⟩, he⟩ := h
     split at h0
     · rename_i t ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h0
       obtain ⟨⟨hl, hr⟩, hi⟩ := h0
-      have hh : Holds L N m { same := plan.first } (Vars.empty.setAll c.params vs) (Vars.empty.setAll d.params ws) := by
-        refine ⟨fun x y hxy v hv => ?_, nofun, nofun⟩
-        cases hf (x, y) hxy with
-        | inl hz => exact setAll_zip hx hy hp hz hv
-        | inr hz => rw [setAll_other hz] at hv; cases hv
+      have hh := first_holds (m := m) hN hx hy hu hp
       have hc := Array.all_eq_true_iff_forall_mem.mp he t (Array.mem_of_getElem? ht)
       exact ⟨_, .edge hc ((hh.follow hN c.start d.start).implies hN hi) (by rw [← hl]; rfl) (by rw [← hr]; rfl)⟩
     · cases h0

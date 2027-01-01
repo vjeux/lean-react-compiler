@@ -1,13 +1,15 @@
 import Facts.Step
+import ReactCompiler.Code.Chains
+import ReactCompiler.Code.Inside
 import ReactCompiler.Code.Steps
 
 /-!
 # What the instructions mean
 
-`meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. A world is a configuration of the machine whose activations all wait, and an instruction on
-its way is one that has an algorithm of `Steps` above them.
+`meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. An instruction on its way is a configuration of the machine in which only the algorithms of that
+instruction are active: one of `Steps`, and what it has called. A world is all there is beside them, such as the store.
 
-Three things are not the machine's own:
+Four things are not the machine's own:
 
 - **A function of the program** has no text here. When the machine comes to run the body of one (OrdinaryCallEvaluateBody), that is `Progress.calls`, and its graph or its tree says what
   happens. What it captured is in the function object, where the machine finds the text of other functions. `Function.prototype.toString` shows the text of a function, which the compiler
@@ -16,8 +18,9 @@ Three things are not the machine's own:
   that nobody can tell from this one. No such configuration is known, and there is none when the facts say that the two do the same in both directions.
 - **It stops when the stack of execution contexts is full**, since the compiler can make it less deep, and when a value says that it is *undefined* although it is an object (Annex B.3.6),
   since a question about a value is asked without the store.
+- **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Setting.inside`), so this is only about worlds that no program comes to.
 
-`running` is the same without the second condition, so that it can be computed.
+`running` is the same without the second and the fourth condition, so that it can be computed.
 -/
 
 namespace ReactCompiler.Code
@@ -30,12 +33,22 @@ structure Setting where
   M : Model
   P : Machine.Program
   H : HostOps M
+  /-- The objects that the host keeps. -/
+  [holds : Holds H.State]
   /-- `moved F σ τ`: the store `τ` has the cells of `σ`, each where `F` says, and maybe others. -/
   moved : Filling M.toSorts → M.Store → M.Store → Prop
   fills : ∀ F, Fills M F (moved F)
   /-- The same for the host's own state. -/
   hostMoved : Filling M.toSorts → H.State → H.State → Prop
+  hostMoved_on : ∀ {F : Filling M.toSorts} (h : H.State), F.Pure → hostMoved F h (Holds.on F.addr h)
   blind : ∀ F, F.Pure → HostGoes H H (fun _ _ => Eq) F (moved F) fun _ _ => hostMoved F
+  cells : CellLaws M
+  inside : Inside H P
+  /-- A store with more in it has the same cells where they were, when nothing leads out of the first one. -/
+  more : ∀ {σ τ : M.Store}, (∀ r x, cellAt σ r = some x → ∀ t ∈ Holds.refs x, Has σ t) → (∀ r, Has σ r → cellAt τ r = cellAt σ r) →
+    ∃ F : Filling M.toSorts, F.Pure ∧ moved F σ τ ∧ ∀ r, Has σ r → F.addr r = r
+
+attribute [instance] Setting.holds
 
 section
 variable {M : Model}
@@ -45,14 +58,13 @@ variable {M : Model}
 /-- The name of the activation below the algorithm of an instruction. Its first local gets the result. -/
 def instruction : AlgId := n%"React.Instruction"
 
-/-- An argument of an algorithm: a value, or a List that is made for it. -/
-inductive Arg (M : Model) where
-  | one (v : Value M)
-  | list (vs : List (Value M))
+/-- The name of the activation above it before the algorithm begins. Its locals are the arguments, and it stands at the name of the algorithm. -/
+def beginning : AlgId := n%"React.Begin"
 
 /-- How an instruction begins. -/
 inductive Plan (M : Model) where
-  | runs (alg : AlgId) (args : List (Arg M))
+  /-- It runs an algorithm. An argument that is several values is a List that is made for it. -/
+  | runs (alg : AlgId) (args : List (Value M))
   /-- It has its value at once. -/
   | gives (v : Value M)
   /-- It has no meaning yet, or these are not its operands. -/
@@ -116,27 +128,27 @@ def BinaryOperator.arithmetic? : BinaryOperator → Option Utf16
   | .less | .greater | .lessEqual | .greaterEqual | .equal | .notEqual | .same | .notSame | .in | .instanceof => none
 
 def BinaryOperator.plan (o : BinaryOperator) (a b : Value M) : Plan M := match o.arithmetic? with
-  | some s => .runs n%"React.Apply" [.one a, .one (.text (M.strOfUnits s.units)), .one b]
+  | some s => .runs n%"React.Apply" [a, .text (M.strOfUnits s.units), b]
   | none => match o with
-    | .less => .runs n%"React.Less" [.one a, .one b, .one (.bool true)]
-    | .greater => .runs n%"React.Less" [.one b, .one a, .one (.bool false)]
-    | .lessEqual => .runs n%"React.NotLess" [.one b, .one a, .one (.bool false)]
-    | .greaterEqual => .runs n%"React.NotLess" [.one a, .one b, .one (.bool true)]
-    | .equal => .runs n%"React.Equal" [.one a, .one b, .one (.bool true)]
-    | .notEqual => .runs n%"React.Equal" [.one a, .one b, .one (.bool false)]
-    | .same => .runs n%"React.Same" [.one a, .one b, .one (.bool true)]
-    | .notSame => .runs n%"React.Same" [.one a, .one b, .one (.bool false)]
-    | .in => .runs n%"React.In" [.one a, .one b]
-    | .instanceof => .runs n%"React.InstanceOf" [.one a, .one b]
+    | .less => .runs n%"React.Less" [a, b, .bool true]
+    | .greater => .runs n%"React.Less" [b, a, .bool false]
+    | .lessEqual => .runs n%"React.NotLess" [b, a, .bool false]
+    | .greaterEqual => .runs n%"React.NotLess" [a, b, .bool true]
+    | .equal => .runs n%"React.Equal" [a, b, .bool true]
+    | .notEqual => .runs n%"React.Equal" [a, b, .bool false]
+    | .same => .runs n%"React.Same" [a, b, .bool true]
+    | .notSame => .runs n%"React.Same" [a, b, .bool false]
+    | .in => .runs n%"React.In" [a, b]
+    | .instanceof => .runs n%"React.InstanceOf" [a, b]
     | _ => .stops
 
 def UnaryOperator.plan (o : UnaryOperator) (a : Value M) : Plan M := match o with
-  | .plus => .runs n%"React.Plus" [.one a]
-  | .minus => .runs n%"React.Minus" [.one a]
-  | .not => .runs n%"React.Not" [.one a]
-  | .complement => .runs n%"React.Complement" [.one a]
-  | .typeof => .runs n%"React.Typeof" [.one a]
-  | .numeric => .runs n%"React.Numeric" [.one a]
+  | .plus => .runs n%"React.Plus" [a]
+  | .minus => .runs n%"React.Minus" [a]
+  | .not => .runs n%"React.Not" [a]
+  | .complement => .runs n%"React.Complement" [a]
+  | .typeof => .runs n%"React.Typeof" [a]
+  | .numeric => .runs n%"React.Numeric" [a]
   | .void => .gives .undefined
 
 /-- Whether the arguments of a call are its operands. -/
@@ -168,22 +180,22 @@ def FunctionForm.constructs : FunctionForm → Bool
   | .arrow | .method => false
 
 def FunctionShape.plan (fn : Fn) (s : FunctionShape) (isMethod : Bool) (captured : List (Value M)) : Plan M :=
-  .runs n%"React.Function" [.one (Called.code { fn, count := s.params, rest := s.rest, captured }), .one (if isMethod then .enum n%"empty" else text s.name), .one (.math (.int s.length)),
-    .one (.enum (match s.form, s.strict with | .arrow, _ => n%"lexical" | _, true => n%"strict" | _, false => n%"global")), .one (.bool s.strict), .one (.bool s.form.constructs)]
+  .runs n%"React.Function" [Called.code { fn, count := s.params, rest := s.rest, captured }, if isMethod then .enum n%"empty" else text s.name, .math (.int s.length),
+    .enum (match s.form, s.strict with | .arrow, _ => n%"lexical" | _, true => n%"strict" | _, false => n%"global"), .bool s.strict, .bool s.form.constructs]
 
 /-- The names and the kinds of some members. -/
-def members (ms : List Member) : List (Arg M) := [.list (ms.map Member.kind), .list (ms.map Member.name)]
+def members (ms : List Member) : List (Value M) := [.rest (ms.map Member.kind), .rest (ms.map Member.name)]
 
 /-- What the algorithm of `jsx` gets after the function and the type: the properties, and the key. -/
-def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Arg M) := match key with
-  | true => members ms ++ [.list vs.dropLast, .list (vs.drop (vs.length - 1))]
-  | false => members ms ++ [.list vs, .list []]
+def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Value M) := match key with
+  | true => members ms ++ [.rest vs.dropLast, .rest (vs.drop (vs.length - 1))]
+  | false => members ms ++ [.rest vs, .rest []]
 
 /-- The type, the properties or the object that has them, and the key. -/
 def jsxPlan (f type : Value M) : Option (List Member) → Bool → List (Value M) → Plan M
-  | some ms, key, vs => .runs n%"React.Jsx" (.one f :: .one type :: props ms key vs)
-  | none, false, [o] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list []]
-  | none, true, [o, k] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list [k]]
+  | some ms, key, vs => .runs n%"React.Jsx" (f :: type :: props ms key vs)
+  | none, false, [o] => .runs n%"React.JsxCall" [f, type, o, .rest []]
+  | none, true, [o, k] => .runs n%"React.JsxCall" [f, type, o, .rest [k]]
   | none, _, _ => .stops
 
 def Op.plan : Op → List (Value M) → Plan M
@@ -193,55 +205,56 @@ def Op.plan : Op → List (Value M) → Plan M
   | .unary o, [a] => o.plan a
   | .typeCast, [a] => .gives a
   | .call items, f :: vs => match isPlain items with
-    | true => .runs n%"React.Call" [.one f, .one .undefined, .list vs]
-    | false => .runs n%"React.CallSpread" [.one f, .one .undefined, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.Call" [f, .undefined, .rest vs]
+    | false => .runs n%"React.CallSpread" [f, .undefined, .rest vs, .rest (items.map Item.kind)]
   | .methodCall items, o :: f :: vs => match isPlain items with
-    | true => .runs n%"React.Call" [.one f, .one o, .list vs]
-    | false => .runs n%"React.CallSpread" [.one f, .one o, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.Call" [f, o, .rest vs]
+    | false => .runs n%"React.CallSpread" [f, o, .rest vs, .rest (items.map Item.kind)]
   | .new items, f :: vs => match isPlain items with
-    | true => .runs n%"React.New" [.one f, .list vs]
-    | false => .runs n%"React.NewSpread" [.one f, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.New" [f, .rest vs]
+    | false => .runs n%"React.NewSpread" [f, .rest vs, .rest (items.map Item.kind)]
   | .jsx (.builtin name) ms key, f :: vs => jsxPlan f (Code.text (.ofString name)) ms key vs
   | .jsx .value ms key, f :: tag :: vs => jsxPlan f tag ms key vs
   | .jsxFragment ms key, f :: tag :: vs => jsxPlan f tag (some ms) key vs
-  | .object ms, vs => .runs n%"React.Object" (members ms ++ [.list vs])
-  | .extend ms, o :: vs => .runs n%"React.Extend" (.one o :: members ms ++ [.list vs])
-  | .array items, vs => .runs n%"React.Array" [.list (items.map Item.kind), .list vs]
-  | .regExp pattern flags, [] => .runs n%"React.RegExp" [.one (Code.text pattern), .one (Code.text flags)]
-  | .propertyLoad p, [o] => .runs n%"React.Load" [.one o, .one p.value]
-  | .computedLoad, [o, key] => .runs n%"React.Load" [.one o, .one key]
-  | .propertyStore p, [o, v] => .runs n%"React.Store" [.one o, .one p.value, .one v]
-  | .computedStore, [o, key, v] => .runs n%"React.Store" [.one o, .one key, .one v]
-  | .propertyDelete p, [o] => .runs n%"React.Delete" [.one o, .one p.value]
-  | .computedDelete, [o, key] => .runs n%"React.Delete" [.one o, .one key]
-  | .loadGlobal g typeof, [] => .runs n%"React.LoadGlobal" [.one (Code.text (.ofString g.name)), .one (.bool typeof)]
-  | .storeGlobal name, [v] => .runs n%"React.StoreGlobal" [.one (Code.text (.ofString name)), .one v]
+  | .object ms, vs => .runs n%"React.Object" (members ms ++ [.rest vs])
+  | .extend ms, o :: vs => .runs n%"React.Extend" (o :: members ms ++ [.rest vs])
+  | .array items, vs => .runs n%"React.Array" [.rest (items.map Item.kind), .rest vs]
+  | .regExp pattern flags, [] => .runs n%"React.RegExp" [Code.text pattern, Code.text flags]
+  | .propertyLoad p, [o] => .runs n%"React.Load" [o, p.value]
+  | .computedLoad, [o, key] => .runs n%"React.Load" [o, key]
+  | .loadForUpdate, [o, key] => .runs n%"React.LoadForUpdate" [o, key]
+  | .propertyStore p, [o, v] => .runs n%"React.Store" [o, p.value, v]
+  | .computedStore, [o, key, v] => .runs n%"React.Store" [o, key, v]
+  | .propertyDelete p, [o] => .runs n%"React.Delete" [o, p.value]
+  | .computedDelete, [o, key] => .runs n%"React.Delete" [o, key]
+  | .loadGlobal g typeof, [] => .runs n%"React.LoadGlobal" [Code.text (.ofString g.name), .bool typeof]
+  | .storeGlobal name, [v] => .runs n%"React.StoreGlobal" [Code.text (.ofString name), v]
   | .function fn shape, vs => shape.plan fn false vs
   | .objectMethod fn shape, vs => shape.plan fn true vs
   | .template quasis, vs => match vs.length + 1 == quasis.length, quasis.mapM Quasi.cooked with
-    | true, some texts => .runs n%"React.Template" [.list (texts.map Code.text), .list vs]
+    | true, some texts => .runs n%"React.Template" [.rest (texts.map Code.text), .rest vs]
     | _, _ => .stops
-  | .toText, [a] => .runs n%"React.ToText" [.one a]
-  | .toKey, [a] => .runs n%"React.ToKey" [.one a]
-  | .getIterator, [a] => .runs n%"React.GetIterator" [.one a]
-  | .iteratorNext, [a] => .runs n%"React.IteratorNext" [.one a]
-  | .iteratorClose, [a] => .runs n%"React.IteratorClose" [.one a]
-  | .getProperties, [a] => .runs n%"React.GetProperties" [.one a]
-  | .nextPropertyOf, [a] => .runs n%"React.IteratorNext" [.one a]
-  | .update isPrefix increments, [a] => .runs n%"React.Update" [.one a, .one (.bool isPrefix), .one (.bool increments)]
-  | .declareContext hoisted, [] => .runs n%"React.DeclareContext" [.one (.bool hoisted)]
-  | .loadContext, [env] => .runs n%"React.LoadContext" [.one env]
-  | .storeContext declares, [env, v] => .runs n%"React.StoreContext" [.one env, .one v, .one (.bool declares)]
-  | .updateContext isPrefix increments, [env] => .runs n%"React.UpdateContext" [.one env, .one (.bool isPrefix), .one (.bool increments)]
-  | .destructure (.array items), [v] => .runs n%"React.ArrayPattern" [.one v, .list (items.map Item.kind)]
-  | .destructure (.object names rest), [v] => .runs n%"React.ObjectPattern" [.one v, .list (names.map Property.key), .one (.bool rest)]
+  | .toText, [a] => .runs n%"React.ToText" [a]
+  | .toKey, [a] => .runs n%"React.ToKey" [a]
+  | .getIterator, [a] => .runs n%"React.GetIterator" [a]
+  | .iteratorNext, [a] => .runs n%"React.IteratorNext" [a]
+  | .iteratorClose, [a] => .runs n%"React.IteratorClose" [a]
+  | .getProperties, [a] => .runs n%"React.GetProperties" [a]
+  | .nextPropertyOf, [a] => .runs n%"React.IteratorNext" [a]
+  | .update isPrefix increments, [a] => .runs n%"React.Update" [a, .bool isPrefix, .bool increments]
+  | .declareContext hoisted, [] => .runs n%"React.DeclareContext" [.bool hoisted]
+  | .loadContext, [env] => .runs n%"React.LoadContext" [env]
+  | .storeContext declares, [env, v] => .runs n%"React.StoreContext" [env, v, .bool declares]
+  | .updateContext isPrefix increments, [env] => .runs n%"React.UpdateContext" [env, .bool isPrefix, .bool increments]
+  | .destructure (.array items), [v] => .runs n%"React.ArrayPattern" [v, .rest (items.map Item.kind)]
+  | .destructure (.object names rest), [v] => .runs n%"React.ObjectPattern" [v, .rest (names.map Property.key), .bool rest]
   | .startMemoize _ _, _ => .gives .undefined
   | .finishMemoize _, [_] => .gives .undefined
   -- No meaning yet.
   | .metaProperty _ _, _ | .taggedTemplate _, _ | .await, _ | .debugger, _ | .unsupported _, _ => .stops
   -- Not the operands that the instruction has.
   | .primitive _, _ | .jsxText _, _ | .binary _, _ | .unary _, _ | .typeCast, _ | .call _, _ | .methodCall _, _ | .new _, _ | .jsx _ _ _, _ | .jsxFragment _ _, _ | .regExp _ _, _
-  | .propertyLoad _, _ | .computedLoad, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
+  | .propertyLoad _, _ | .computedLoad, _ | .loadForUpdate, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
   | .toKey, _ | .getIterator, _ | .iteratorNext, _ | .iteratorClose, _ | .getProperties, _ | .nextPropertyOf, _ | .update _ _, _ | .declareContext _, _ | .loadContext, _
   | .storeContext _, _ | .updateContext _ _, _ | .destructure _, _ | .finishMemoize _, _ | .extend _, _ => .stops
 
@@ -251,11 +264,11 @@ def Op.plan : Op → List (Value M) → Plan M
 def listed (vs : List (Value M)) (σ : M.Store) : Value M × M.Store :=
   (.list (M.alloc σ n%"List" []).1, M.setElems (M.alloc σ n%"List" []).2 (M.alloc σ n%"List" []).1 vs)
 
-/-- The arguments, with the Lists that they need. -/
-def made : List (Arg M) → M.Store → List (Value M) × M.Store
+/-- The arguments, with a List for each that is several values. -/
+def made : List (Value M) → M.Store → List (Value M) × M.Store
   | [], σ => ([], σ)
-  | .one v :: as, σ => (v :: (made as σ).1, (made as σ).2)
-  | .list vs :: as, σ => ((listed vs σ).1 :: (made as (listed vs σ).2).1, (made as (listed vs σ).2).2)
+  | .rest vs :: as, σ => ((listed vs σ).1 :: (made as (listed vs σ).2).1, (made as (listed vs σ).2).2)
+  | v :: as, σ => (v :: (made as σ).1, (made as σ).2)
 
 def isRequired : Notation.ParamMode → Bool
   | .required => true
@@ -270,15 +283,11 @@ def activation (P : Machine.Program) (alg : AlgId) (args : List (Value M)) (d : 
 
 variable {H : HostOps M}
 
-/-- A configuration that can't go on. -/
-def halted (c : Config M H) : Config M H := { c with frames := [] }
-
-def Plan.start (P : Machine.Program) (w : Config M H) : Plan M → Config M H
-  | .gives v => { w with frames := .alg instruction 0 #[v] 0 :: w.frames }
-  | .runs alg args => match activation P alg (made args w.store).1 0 with
-    | some f => { w with frames := f :: .alg instruction 0 #[.absent] 0 :: w.frames, store := (made args w.store).2 }
-    | none => halted w
-  | .stops => halted w
+/-- The activations that an instruction begins with. Nothing in the world changes yet. -/
+def Plan.frames : Plan M → List (Frame M.toSorts)
+  | .gives v => [.alg instruction 0 #[v] 0]
+  | .runs alg args => [.alg beginning alg ⟨args⟩ 0, .alg instruction 0 #[.absent] 0]
+  | .stops => []
 
 /-! ## How it goes on -/
 
@@ -301,17 +310,18 @@ def result (σ : M.Store) (v : Value M) : Option (End (Value M)) :=
     | false => value (together σ v)
   | v => value (together σ v)
 
-abbrev Comes (M : Model) (H : HostOps M) := Progress (Config M H) (Value M) (Config M H) H.Choice Fn
+abbrev Comes (M : Model) (H : HostOps M) := Progress (Config M H) (Value M) (World M H) H.Choice Fn
 
 /-- A step of the machine. -/
 def ofStep : StepResult M H → Comes M H
   | .next c => .next c
   | .needs _ k => .needs k
-  | .done v c => .ends (.value v) c
+  | .done v c => .ends (.value v) (world c)
   | .stop _ _ => .stops
 
 /-- What is different at a place from what the machine does by itself. -/
 inductive Spot where
+  | begins
   | ended
   /-- Before the body of a function. -/
   | entering
@@ -322,10 +332,11 @@ inductive Spot where
   | other
 deriving DecidableEq
 
-def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg instruction, Nat.beq pc 0 with
-  | true, _ => .ended
-  | false, false => .other
-  | false, true => match Nat.beq alg n%"OrdinaryCallEvaluateBody", Nat.beq alg n%"React.Body", Nat.beq alg n%"%Function.prototype.toString%" with
+def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq alg instruction, Nat.beq pc 0 with
+  | true, _, _ => .begins
+  | false, true, _ => .ended
+  | false, false, false => .other
+  | false, false, true => match Nat.beq alg n%"OrdinaryCallEvaluateBody", Nat.beq alg n%"React.Body", Nat.beq alg n%"%Function.prototype.toString%" with
     | true, _, _ => .entering
     | false, true, _ => .body
     | false, false, true => .text
@@ -342,8 +353,11 @@ def goOn (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c wi
 /-- One step. -/
 def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
   | .alg alg pc L d :: below => match spot alg pc with
+    | .begins => match activation P pc (made L.toList c.store).1 d with
+      | some f => .next { c with frames := f :: below, store := (made L.toList c.store).2 }
+      | none => .stops
     | .ended => match result c.store (local? L 0) with
-      | some e => .ends e { c with frames := below }
+      | some e => .ends e (world c)
       | none => .stops
     | .entering => match functionOf c.store (local? L 0) with
       | some f => match activation P n%"React.EvaluateBody" [local? L 0, local? L 1, .math (.int (.ofNat f.count)), .bool f.rest] d with
@@ -353,7 +367,7 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
     | .body => match functionOf c.store (local? L 0), local? L 1 with
       | some f, .list l => match (f.captured ++ M.elems c.store l).any (isOdd c.store) with
         | true => .stops
-        | false => .calls f.fn (f.captured ++ M.elems c.store l) c
+        | false => .calls f.fn (f.captured ++ M.elems c.store l) (world c)
       | _, _ => .stops
     | .text => match functionOf c.store (local? L 0) with
       | some _ => .stops
@@ -366,11 +380,10 @@ def completion : End (Value M) → Value M
   | .value v => .completion n%"return" v (.enum n%"empty")
   | .thrown v => .completion n%"throw" v (.enum n%"empty")
 
-def comeBack (e : End (Value M)) (w : Config M H) : Config M H := match w.frames with
-  | .alg _ _ _ d :: below => match deliver below d (completion e) with
-    | some frames => { w with frames }
-    | none => halted w
-  | _ => halted w
+/-- The activations of an instruction that waited, when the function that it called has ended. -/
+def comeBack (e : End (Value M)) : List (Frame M.toSorts) → List (Frame M.toSorts)
+  | .alg _ _ _ d :: below => (deliver below d (completion e)).getD []
+  | _ => []
 
 /-! ## Questions -/
 
@@ -404,7 +417,7 @@ end
 def running (M : Model) (P : Machine.Program) (H : HostOps M) : Meaning where
   Op := Op
   Value := Value M
-  World := Config M H
+  World := World M H
   Going := Config M H
   Choice := H.Choice
   Fn := Fn
@@ -412,36 +425,32 @@ def running (M : Model) (P : Machine.Program) (H : HostOps M) : Meaning where
   answer := Ask.answer
   undefined := .undefined
   parts := parts
-  start op vs w := (op.plan vs).start P w
+  start op vs w := w.running (op.plan vs).frames
   step := go P
-  back _ e w := comeBack e w
-
-/-- All the objects of something are elsewhere. One of the two things has them where the other one says, and maybe more in its store. -/
-structure Link (M : Model) where
-  to : Filling M.toSorts
-  pure : to.Pure
-  /-- Whether `to` leads from the first one to the second one, or the other way round. -/
-  isForward : Bool
-
-/-- `R F a b` says that `b` is `a` with its objects where `F` says. -/
-def Link.Joins {M : Model} {α : Type} (R : Filling M.toSorts → α → α → Prop) (l : Link M) (a b : α) : Prop := match l.isForward with
-  | true => R l.to a b
-  | false => R l.to b a
-
-/-- From one thing to another one that nobody can tell from it, in some steps. -/
-def Chain {M : Model} {α : Type} (R : Filling M.toSorts → α → α → Prop) : List (Link M) → α → α → Prop
-  | [], a, b => a = b
-  | l :: ls, a, c => ∃ b, l.Joins R a b ∧ Chain R ls b c
+  back g e w := w.running (comeBack e g.frames)
 
 namespace Setting
 
 variable (S : Setting)
 
+/-- Two worlds with the objects elsewhere. -/
+structure Shifted (F : Filling S.M.toSorts) (u w : World S.M S.H) : Prop where
+  context : w.context = u.context.map F.addr
+  agent : w.agent = F.addr u.agent
+  store : S.moved F u.store w.store
+  host : S.hostMoved F u.host w.host
+
 /-- Two configurations with the objects elsewhere. -/
 def Moved (F : Filling S.M.toSorts) (c d : Config S.M S.H) : Prop := Under F (S.moved F) (fun _ _ => S.hostMoved F) c d
 
-/-- No configuration that nobody can tell from this one stops. -/
-def GoesOn (c : Config S.M S.H) : Prop := ∀ m d, Chain S.Moved m c d → go S.P d ≠ .stops
+/-- All the objects that an instruction gives to a function, keeps for when that has ended, or ends with, are there. -/
+def AreThere (c : Config S.M S.H) : Comes S.M S.H → Prop
+  | .calls _ vs w => (∀ r ∈ Holds.refs vs, Has w.store r) ∧ ∀ r ∈ Holds.refs c.frames, Has w.store r
+  | .ends e w => match e with | .value v | .thrown v => ∀ r ∈ v.refs, Has w.store r
+  | _ => True
+
+/-- No configuration that nobody can tell from this one stops, or gives away an object that isn't there. -/
+def GoesOn (c : Config S.M S.H) : Prop := ∀ m d, Chain S.Moved m c d → go S.P d ≠ .stops ∧ S.AreThere d (go S.P d)
 
 open Classical in
 /-- spec 001 FR9: the meaning of the instructions of JavaScript. -/

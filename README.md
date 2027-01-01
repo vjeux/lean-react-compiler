@@ -6,6 +6,13 @@ React Compiler makes components remember values between renders, so that React h
 
 **Status: started on Dec 31 2026. Nothing compiles yet.** The [specs](specs) say what has to be proved.
 
+What there is so far:
+
+- **A block can be skipped.** `theorem ReactCompiler.Blocks.safe`: a program that remembers its blocks does only what the program as it is written can do when objects are reused. It asks for two things. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). And the blocks have to be fine, which a check has to find out. That check is still missing.
+- **Eleven passes that change a function keep what it does**, also when objects are reused: `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.DeadCodeElimination.correct` and the others in [Flow](lean/ReactCompiler/Flow). One check goes through a function before and after a pass at once and accepts only what does the same (`theorem ReactCompiler.Plan.simulates`). Where it refuses, the function stays as it was. What these theorems ask of the instructions (`ReactCompiler.Known.Right`) is still to be proved for JavaScript.
+- **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
+- **From the source to the compiler's form.** Tested, not proved: six scripts print the same 418 lines as when lean-web runs their source. Five mistakes had got past the first tests, each a wrong graph without a word, so there may be more.
+
 ## Why a proof
 
 Three components, tried on Dec 31 2026 with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler:
@@ -55,8 +62,9 @@ You need [elan](https://github.com/leanprover/elan), which brings Lean.
 git clone https://github.com/vjeux/lean-react-compiler && cd lean-react-compiler
 lake build
 lake build react-compiler-check && lake exe react-compiler-check runs tests/runs/*.js
+lake exe react-compiler-check fixtures <directory>
 ```
 
-The second line runs whole scripts twice, as lean-web runs their source and with their functions in the compiler's form, and compares what they print.
+The second line runs whole scripts twice, as lean-web runs their source and with their functions in the compiler's form, and compares what they print. The third one counts how many functions of some modules get that form, and says why the others don't.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

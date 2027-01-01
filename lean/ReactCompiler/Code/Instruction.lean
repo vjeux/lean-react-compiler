@@ -175,6 +175,8 @@ inductive Op where
   | propertyLoad (property : Property)
   /-- The object and the key. -/
   | computedLoad
+  /-- The same for `o[k] += 1`, which reads and writes: the key becomes one only once, after the object was looked at. Ends with the value, and writes the key into a variable. -/
+  | loadForUpdate
   /-- The object and the value, which is also the result. -/
   | propertyStore (property : Property)
   /-- The object, the key and the value, which is also the result. -/

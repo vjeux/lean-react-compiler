@@ -93,6 +93,142 @@ deriving Repr
 
 end
 
+/-! ## Equality
+
+These types are nested within each other, so it has to be written out. -/
+
+section
+variable {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask]
+
+mutual
+
+def Value.same : Value Op Ask → Value Op Ask → Bool
+  | .action a, .action a' => a = a'
+  | .logical a l r, .logical a' l' r' => a = a' && l.same l' && r.same r'
+  | .conditional a t y n, .conditional a' t' y' n' => a = a' && t.same t' && y.same y' && n.same n'
+  | .sequence is v, .sequence is' v' => Instr.sameAll is is' && v.same v'
+  | .optional o a i r, .optional o' a' i' r' => o = o' && a = a' && i.same i' && r.same r'
+  | _, _ => false
+
+def Instr.same : Instr Op Ask → Instr Op Ask → Bool
+  | ⟨i, x, v, l⟩, ⟨i', x', v', l'⟩ => i = i' && x = x' && l = l' && v.same v'
+
+def Instr.sameAll : List (Instr Op Ask) → List (Instr Op Ask) → Bool
+  | [], [] => true
+  | i :: is, i' :: is' => i.same i' && Instr.sameAll is is'
+  | _, _ => false
+
+end
+
+mutual
+
+theorem Value.same_iff : ∀ {a b : Value Op Ask}, a.same b = true ↔ a = b
+  | .action a, b => by cases b <;> simp [Value.same]
+  | .logical a l r, b => by cases b <;> simp [Value.same, l.same_iff, r.same_iff, and_assoc]
+  | .conditional a t y n, b => by cases b <;> simp [Value.same, t.same_iff, y.same_iff, n.same_iff, and_assoc]
+  | .sequence is v, b => by cases b <;> simp [Value.same, Instr.sameAll_iff (is := is), v.same_iff]
+  | .optional o a i r, b => by cases b <;> simp [Value.same, i.same_iff, r.same_iff, and_assoc]
+
+theorem Instr.same_iff : ∀ {a b : Instr Op Ask}, a.same b = true ↔ a = b
+  | ⟨i, x, v, l⟩, ⟨i', x', v', l'⟩ => by simp only [Instr.same, Bool.and_eq_true, decide_eq_true_eq, v.same_iff, Instr.mk.injEq]; grind
+
+theorem Instr.sameAll_iff : ∀ {is js : List (Instr Op Ask)}, Instr.sameAll is js = true ↔ is = js
+  | [], js => by cases js <;> simp [Instr.sameAll]
+  | i :: is, js => by cases js <;> simp [Instr.sameAll, i.same_iff, Instr.sameAll_iff (is := is)]
+
+end
+
+instance : DecidableEq (Value Op Ask) := fun _ _ => decidable_of_iff _ Value.same_iff
+instance : DecidableEq (Instr Op Ask) := fun _ _ => decidable_of_iff _ Instr.same_iff
+
+mutual
+
+def Stmt.same : Stmt Op Ask → Stmt Op Ask → Bool
+  | .instr i, .instr i' => i = i'
+  | .terminal t l i c, .terminal t' l' i' c' => i = i' && l = l' && c = c' && t.same t'
+  | .scope s b, .scope s' b' | .prunedScope s b, .prunedScope s' b' => s = s' && Stmt.sameAll b b'
+  | _, _ => false
+
+def Stmt.sameAll : List (Stmt Op Ask) → List (Stmt Op Ask) → Bool
+  | [], [] => true
+  | s :: ss, s' :: ss' => s.same s' && Stmt.sameAll ss ss'
+  | _, _ => false
+
+def Terminal.same : Terminal Op Ask → Terminal Op Ask → Bool
+  | .break b h, .break b' h' | .continue b h, .continue b' h' => b = b' && h = h'
+  | .return x, .return x' | .throw x, .throw x' => x = x'
+  | .switch a x cs, .switch a' x' cs' => a = a' && x = x' && Case.sameAll cs cs'
+  | .doWhile b a t, .doWhile b' a' t' => a = a' && t = t' && Stmt.sameAll b b'
+  | .while a t b, .while a' t' b' => a = a' && t = t' && Stmt.sameAll b b'
+  | .for i a t u b, .for i' a' t' u' b' => i = i' && a = a' && t = t' && u = u' && Stmt.sameAll b b'
+  | .forOf i a t b, .forOf i' a' t' b' => i = i' && a = a' && t = t' && Stmt.sameAll b b'
+  | .forIn a i b, .forIn a' i' b' => a = a' && i = i' && Stmt.sameAll b b'
+  | .if a x y n, .if a' x' y' n' => a = a' && x = x' && Stmt.sameAll y y' && Stmt.sameSome n n'
+  | .label b, .label b' => Stmt.sameAll b b'
+  | .try b x h, .try b' x' h' => x = x' && Stmt.sameAll b b' && Stmt.sameAll h h'
+  | _, _ => false
+
+def Stmt.sameSome : Option (List (Stmt Op Ask)) → Option (List (Stmt Op Ask)) → Bool
+  | none, none => true
+  | some b, some b' => Stmt.sameAll b b'
+  | _, _ => false
+
+def Case.same : Case Op Ask → Case Op Ask → Bool
+  | ⟨x, b⟩, ⟨x', b'⟩ => x = x' && Stmt.sameAll b b'
+
+def Case.sameAll : List (Case Op Ask) → List (Case Op Ask) → Bool
+  | [], [] => true
+  | c :: cs, c' :: cs' => c.same c' && Case.sameAll cs cs'
+  | _, _ => false
+
+end
+
+mutual
+
+theorem Stmt.same_iff : ∀ {a b : Stmt Op Ask}, a.same b = true ↔ a = b
+  | .instr i, b => by cases b <;> simp [Stmt.same]
+  | .terminal t l i c, b => by cases b <;> simp only [Stmt.same, Bool.and_eq_true, decide_eq_true_eq, t.same_iff, Stmt.terminal.injEq, reduceCtorEq, Bool.false_eq_true]; grind
+  | .scope s b, c => by cases c <;> simp [Stmt.same, Stmt.sameAll_iff (ss := b)]
+  | .prunedScope s b, c => by cases c <;> simp [Stmt.same, Stmt.sameAll_iff (ss := b)]
+
+theorem Stmt.sameAll_iff : ∀ {ss ts : List (Stmt Op Ask)}, Stmt.sameAll ss ts = true ↔ ss = ts
+  | [], ts => by cases ts <;> simp [Stmt.sameAll]
+  | s :: ss, ts => by cases ts <;> simp [Stmt.sameAll, s.same_iff, Stmt.sameAll_iff (ss := ss)]
+
+theorem Terminal.same_iff : ∀ {a b : Terminal Op Ask}, a.same b = true ↔ a = b
+  | .break l h, b => by cases b <;> simp [Terminal.same]
+  | .continue l h, b => by cases b <;> simp [Terminal.same]
+  | .return x, b => by cases b <;> simp [Terminal.same]
+  | .throw x, b => by cases b <;> simp [Terminal.same]
+  | .switch a x cs, b => by cases b <;> simp [Terminal.same, Case.sameAll_iff (cs := cs), and_assoc]
+  | .doWhile b a t, c => by cases c <;> simp only [Terminal.same, Bool.and_eq_true, decide_eq_true_eq, Stmt.sameAll_iff (ss := b), Terminal.doWhile.injEq, reduceCtorEq, Bool.false_eq_true]; grind
+  | .while a t b, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := b), and_assoc]
+  | .for i a t u b, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := b), and_assoc]
+  | .forOf i a t b, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := b), and_assoc]
+  | .forIn a i b, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := b), and_assoc]
+  | .if a x y n, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := y), Stmt.sameSome_iff (b := n), and_assoc]
+  | .label b, c => by cases c <;> simp [Terminal.same, Stmt.sameAll_iff (ss := b)]
+  | .try b x h, c => by cases c <;> simp only [Terminal.same, Bool.and_eq_true, decide_eq_true_eq, Stmt.sameAll_iff (ss := b), Stmt.sameAll_iff (ss := h), Terminal.try.injEq, reduceCtorEq, Bool.false_eq_true]; grind
+
+theorem Stmt.sameSome_iff : ∀ {b c : Option (List (Stmt Op Ask))}, Stmt.sameSome b c = true ↔ b = c
+  | none, c => by cases c <;> simp [Stmt.sameSome]
+  | some b, c => by cases c <;> simp [Stmt.sameSome, Stmt.sameAll_iff (ss := b)]
+
+theorem Case.same_iff : ∀ {a b : Case Op Ask}, a.same b = true ↔ a = b
+  | ⟨x, b⟩, ⟨x', b'⟩ => by simp [Case.same, Stmt.sameAll_iff (ss := b)]
+
+theorem Case.sameAll_iff : ∀ {cs ds : List (Case Op Ask)}, Case.sameAll cs ds = true ↔ cs = ds
+  | [], ds => by cases ds <;> simp [Case.sameAll]
+  | c :: cs, ds => by cases ds <;> simp [Case.sameAll, c.same_iff, Case.sameAll_iff (cs := cs)]
+
+end
+
+instance : DecidableEq (Stmt Op Ask) := fun _ _ => decidable_of_iff _ Stmt.same_iff
+instance : DecidableEq (Terminal Op Ask) := fun _ _ => decidable_of_iff _ Terminal.same_iff
+instance : DecidableEq (Case Op Ask) := fun _ _ => decidable_of_iff _ Case.same_iff
+
+end
+
 structure Function (Op Ask : Type) where
   name : Option String := none
   kind : Graph.FunctionKind := .other
@@ -104,7 +240,7 @@ structure Function (Op Ask : Type) where
   generator : Bool := false
   directives : List String := []
   loc : Loc := {}
-deriving Repr
+deriving DecidableEq, Repr
 
 /-! ## What it means -/
 
@@ -115,6 +251,7 @@ structure Loop (Op Ask : Type) where
   test : Value Op Ask
   update : Option (Value Op Ask) := none
   body : List (Stmt Op Ask)
+deriving DecidableEq
 
 /-- What is left to do around what runs now, from the inside to the outside. -/
 inductive Frame (Op Ask : Type) where
@@ -137,6 +274,7 @@ inductive Frame (Op Ask : Type) where
   | switch
   | try (binding : Option Place) (handler : List (Stmt Op Ask))
   | scope (scope : Scope Ask)
+deriving DecidableEq
 
 section
 variable {Op Ask : Type}
