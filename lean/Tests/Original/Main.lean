@@ -143,10 +143,12 @@ def all (config : Config) (isLint : Bool) (file : String) (stages : List Stage) 
           sameFunction r.graph theirs
         if let .ok (effects, inners, _) := effects then
           let r := inferMutationAliasingRanges before.context types inners false effects {} g
-          match Validate.late { config, context := before.context, types, inners } r.graph effects with
+          let A : Validate.Analysis Op Ask := { config, context := before.context, types, inners }
+          match Validate.late A r.graph effects with
           | .ok more =>
-            c := sayings ["inferMutationAliasingRanges", "validateLocalsNotReassignedAfterRender", "validateNoRefAccessInRender", "validateNoSetStateInRender", "validateNoFreezingKnownMutableFunctions"]
-              (r.complaints ++ more) c
+            let last := Validate.last A (inferReactivePlaces before.context types inners r.ranges r.graph).contains r.graph
+            c := sayings ["inferMutationAliasingRanges", "validateLocalsNotReassignedAfterRender", "validateNoRefAccessInRender", "validateNoSetStateInRender", "validateNoFreezingKnownMutableFunctions",
+              "validateExhaustiveDependencies"] (r.complaints ++ more ++ last) c
           | .error e => c := c.note "the validations" file (said (.error e))
         let ranged := do
           let (effects, inners, _) ← said effects

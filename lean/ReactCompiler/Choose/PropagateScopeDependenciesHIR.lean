@@ -269,10 +269,11 @@ partial def objects (E : Env Op Ask) (temps : Temporaries) (chains : Chains) (ca
             ((objects E temps chains called params (some captured) (n + 1) g).getD g.entry {}).foldl (fun s _ d => s.add d) s
           else s
         | none => s
-      | .startMemoize _ ds => if !E.config.preserveManualMemoization then s else ds.foldl (init := s) fun s d =>
-          if !isFixed d.place then s else
+      | .startMemoize _ ds _ => if !E.config.preserveManualMemoization then s else ds.foldl (init := s) fun s d => match d.root with
+          | .inl x =>
             let plain := (d.path.takeWhile (!·.optional)).length
-            (List.range plain).foldl (fun s n => s.add { E.whole d.place with path := d.path.take n }) s
+            if !isFixed x then s else (List.range plain).foldl (fun s n => s.add { E.whole x with path := d.path.take n }) s
+          | .inr _ => s
       | _ => s))
 
 /-! ## The smallest dependencies -/

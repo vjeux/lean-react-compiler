@@ -124,8 +124,9 @@ function instruction(v) {
     case 'IteratorNext': return op(v.kind, [], [place(v.iterator), place(v.collection)]);
     case 'NextPropertyOf': return op(v.kind, [], [place(v.value)]);
     case 'StartMemoize': {
-      const deps = (v.deps ?? []).filter(d => d.root.kind === 'NamedLocal');
-      return op(v.kind, [v.manualMemoId, ...deps.map(d => d.path.map(p => (p.optional ? '?' : '.') + p.property).join('\n'))], deps.map(d => place(d.root.value)));
+      const deps = v.deps ?? [], at = l => l == null ? '' : span(l).join(' ');
+      return op(v.kind, [v.manualMemoId, at(v.depsLoc), ...deps.map(d => [d.root.kind === 'Global' ? 'outside ' + d.root.identifierName : d.root.constant ? 'constant' : 'variable', at(d.loc), ...d.path.map(p => (p.optional ? '?' : '.') + p.property)].join('\n'))],
+        deps.filter(d => d.root.kind === 'NamedLocal').map(d => place(d.root.value)));
     }
     case 'FinishMemoize': return op(v.kind, [v.manualMemoId], [place(v.decl)]);
     default: return op(v.kind, [], []);
@@ -216,6 +217,7 @@ for (const file of all) {
   const on = options.environment ?? {};
   const config = Object.fromEntries([...Object.entries(environment).filter(([, v]) => typeof v === 'boolean'), ...(environment.customMacros ?? []).map(m => ['customMacros ' + m, true]),
     ...['validateHooksUsage', 'validateRefAccessDuringRender', 'validateNoSetStateInRender', 'enableUseKeyedState'].map(k => [k, on[k] ?? k !== 'enableUseKeyedState']),
+    ['validateExhaustiveMemoizationDependencies', on.validateExhaustiveMemoizationDependencies ?? true], ['validateExhaustiveEffectDependencies ' + (on.validateExhaustiveEffectDependencies ?? 'off'), true],
     ['lint', options.outputMode === 'lint'],
     ...(on.validateNoCapitalizedCalls ? ['validateNoCapitalizedCalls', ...on.validateNoCapitalizedCalls.map(n => 'validateNoCapitalizedCalls ' + n)] : []).map(k => [k, true])]);
   // What people see: the text in the file beside the input.

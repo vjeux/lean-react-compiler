@@ -1,3 +1,4 @@
+import ReactCompiler.Validate.ValidateExhaustiveDependencies
 import ReactCompiler.Validate.ValidateHooksUsage
 import ReactCompiler.Validate.ValidateLocalsNotReassignedAfterRender
 import ReactCompiler.Validate.ValidateNoCapitalizedCalls
@@ -29,6 +30,9 @@ def late {Op Ask : Type} (A : Analysis Op Ask) (f : Graph.Function Op Ask) (doin
   let refs ← if A.config.validateRefAccessDuringRender then validateNoRefAccessInRender A f doings else pure []
   return validateLocalsNotReassignedAfterRender A f doings ++ refs ++ (if A.config.validateNoSetStateInRender then validateNoSetStateInRender A f else []) ++
     validateNoFreezingKnownMutableFunctions A f doings
+
+/-- What can be said after `inferReactivePlaces`, which has found the variables in `reactive`. -/
+def last {Op Ask : Type} (A : Analysis Op Ask) (reactive : Nat → Bool) (f : Graph.Function Op Ask) : List Complaint := validateExhaustiveDependencies A reactive f
 
 /-- What is no mistake, and mostly better in another way. -/
 def advice {Op Ask : Type} (config : Config) (C : Context Op Ask) (f : Graph.Function Op Ask) : List Complaint :=

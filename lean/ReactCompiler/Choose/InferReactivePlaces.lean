@@ -13,11 +13,6 @@ namespace ReactCompiler.Choose
 
 open Std (TreeMap TreeSet)
 
-/-- A hook always gives the same one, such as the setter of a state. -/
-def Types.isStable (t : Types) (x : Place) : Bool := match t.get x with
-  | .function (some s) _ _ => ["BuiltInSetState", "BuiltInSetActionState", "BuiltInDispatch", "BuiltInStartTransition", "BuiltInSetOptimistic"].contains s
-  | .object (some s) => s == "BuiltInUseRefId"
-  | _ => false
 
 /-- It has such a value in it, as the result of `useState`. -/
 def Types.hasStable (t : Types) (x : Place) : Bool := match t.get x with

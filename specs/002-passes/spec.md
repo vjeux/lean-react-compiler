@@ -159,7 +159,7 @@ Of the blocks that it refuses, 128 are within another one that is remembered, wh
 
 ### Validate: mistakes in the source
 
-- refuses: `validateHooksUsage`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`, and what `inferMutationAliasingRanges` finds on its way; only when somebody asks for it `validateNoCapitalizedCalls`, TODO `assertValidMutableRanges`, `validateExhaustiveDependencies`
+- refuses: `validateHooksUsage`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`, `validateExhaustiveDependencies`, and what `inferMutationAliasingRanges` finds on its way; only when somebody asks for it `validateNoCapitalizedCalls`, TODO `assertValidMutableRanges`
 - as advice: `validateNoJSXInTryStatement`, `validateStaticComponents`, TODO `validateNoSetStateInEffects`, `validateNoDerivedComputationsInEffects`
 
 For a function with a mistake `def ReactCompiler.Code.compile` gives no trees, but a list of complaints (`structure ReactCompiler.Complaint`): what is wrong, and what is to say about which places. The texts are the original's, and `def ReactCompiler.Refusal.printed` writes them as people know them, with the lines of the source around each place. These passes are in `ReactCompiler.Validate`. No theorem speaks of them. A mistake that they miss is a rule that the program breaks, and the theorems are about programs that keep the rules.
@@ -174,6 +174,7 @@ On its own test inputs they say what the original says, the same complaints with
 | a function that is called after the render writes a variable of the component (`validateLocalsNotReassignedAfterRender`) | 14 | 14 |
 | a function that changes a local value is given to a hook or to a component (`validateNoFreezingKnownMutableFunctions`) | 14 | 14 |
 | each render sets a state (`validateNoSetStateInRender`) | 13 | 13 |
+| the array of `useMemo` or `useCallback` has something missing, or too much; the same for `useEffect` when somebody asks for it (`validateExhaustiveDependencies`) | 17 | 17 |
 | a component is called, and not written as JSX (`validateNoCapitalizedCalls`) | 3 | 3 |
 | a component is made in a render (`validateStaticComponents`) | 9 | 9 |
 | JSX within `try` (`validateNoJSXInTryStatement`) | 2 | 2 |

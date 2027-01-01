@@ -125,10 +125,11 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
     all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
     let { graph := f, ranges, complaints, .. } := inferMutationAliasingRanges C types inners false doings {} (← found ((← get).graphs.lookup main))
-    -- an element and the object that is made for it can have the same mistake
-    let mistakes := (early ++ complaints ++ (← Validate.late { config, context := C, types, inners } f doings)).eraseDups
-    let advice := Validate.advice config C f
     let reactive := inferReactivePlaces C types inners ranges f
+    let A : Validate.Analysis Op Ask := { config, context := C, types, inners }
+    -- an element and the object that is made for it can have the same mistake
+    let mistakes := (early ++ complaints ++ (← Validate.late A f doings) ++ Validate.last A reactive.contains f).eraseDups
+    let advice := Validate.advice config C f
     let outermost (pass : String) (f : Graph.Function Op Ask) : M Unit := all pass fun fs => fs.map fun (n, g) => (n, if n = main then f else g)
     let blocks : M Passed := do
       outermost "inferMutationAliasingRanges" f

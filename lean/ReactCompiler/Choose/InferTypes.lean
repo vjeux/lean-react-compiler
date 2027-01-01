@@ -58,6 +58,10 @@ def isRefValue (t : Types) (x : Place) : Bool := t.hasShape x "BuiltInRefValue"
 
 def isRefOrValue (t : Types) (x : Place) : Bool := t.isRef x || t.isRefValue x
 
+/-- What is the same one in each render, unless somebody has chosen between two: a ref, and what sets a state. -/
+def isStable (t : Types) (x : Place) : Bool :=
+  t.isRef x || ["BuiltInSetState", "BuiltInSetActionState", "BuiltInDispatch", "BuiltInStartTransition", "BuiltInSetOptimistic"].any (t.isFunction x)
+
 /-- `use` from React. -/
 def isUse (t : Types) (x : Place) : Bool := match t.get x with
   | .function (some s) _ _ => s == "BuiltInUseOperator"

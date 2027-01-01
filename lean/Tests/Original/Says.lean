@@ -17,6 +17,7 @@ def finder (c : Complaint) : Option String := match c.category with
   | .capitalizedCalls => some "validateNoCapitalizedCalls"
   | .refs => some "validateNoRefAccessInRender"
   | .renderSetState => some "validateNoSetStateInRender"
+  | .memoDependencies | .effectExhaustiveDependencies => some "validateExhaustiveDependencies"
   | .errorBoundaries => some "validateNoJSXInTryStatement"
   | .staticComponents => some "validateStaticComponents"
   | .globals | .purity => some "inferMutationAliasingRanges"

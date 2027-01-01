@@ -52,6 +52,16 @@ deriving DecidableEq, Repr, Inhabited
 def Part.place : Part → Place
   | .one _ x | .rest x => x
 
+/-- A dependency as somebody has given it to `useMemo` or `useCallback` (`ManualMemoDependency`). -/
+structure Given where
+  /-- A variable of the component, or the name of one that is declared outside. -/
+  root : Place ⊕ String
+  path : List PathStep := []
+  /-- Its value is known, and a pass has put that where the variable was read. -/
+  isConstant : Bool := false
+  loc : Loc := {}
+deriving DecidableEq, Repr
+
 inductive Look where
   | load (x : Place)
   | store (kind : Kind) (target x : Place)
@@ -113,8 +123,8 @@ inductive Look where
   | regExp
   | metaProperty
   | debugger
-  /-- Where a call of `useMemo` or `useCallback` was, with the dependencies that were given. -/
-  | startMemoize (id : Nat) (dependencies : List Dependency)
+  /-- Where a call of `useMemo` or `useCallback` was, with the dependencies that were given, and where they are. -/
+  | startMemoize (id : Nat) (dependencies : List Given) (loc : Option Loc := none)
   | finishMemoize (id : Nat) (x : Place)
   | unsupported
 deriving Repr, Inhabited
@@ -127,6 +137,11 @@ structure Context (Op Ask : Type) where
   name : Nat → Option String
   /-- An instruction that can be left out when nobody uses its value. -/
   idle : Op → Bool
+
+/-- Which wrong dependencies it says something about. -/
+inductive Report where
+  | off | all | missing | extra
+deriving DecidableEq, Repr, Inhabited
 
 /-- React Compiler's options that matter here, with their defaults. -/
 structure Config where
@@ -148,6 +163,8 @@ structure Config where
   validateHooksUsage : Bool := true
   validateRefAccessDuringRender : Bool := true
   validateNoSetStateInRender : Bool := true
+  validateExhaustiveMemoizationDependencies : Bool := true
+  validateExhaustiveEffectDependencies : Report := .off
   validateNoImpureFunctionsInRender : Bool := false
   /-- With the names that are allowed. -/
   validateNoCapitalizedCalls : Option (List String) := none

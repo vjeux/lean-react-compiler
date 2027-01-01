@@ -51,6 +51,22 @@ def propertyOf : List String → Property
   | n :: _ => .name n
   | [] => .name ""
 
+def loc? (s : String) : Option Loc := match s.splitOn " " with
+  | [a, b] => do return ⟨← a.toNat?, ← b.toNat?⟩
+  | _ => none
+
+/-- The dependencies that somebody has given to `useMemo`. Only variables of the component are operands. -/
+def given : List String → List Place → List Given
+  | [], _ => []
+  | s :: ss, xs =>
+    let (kind, loc, path) := match s.splitOn "\n" with
+      | kind :: loc :: path => (kind, (loc? loc).getD {}, path.map fun s => ({ property := .name (afterPrefix s 1), optional := s.startsWith "?" } : PathStep))
+      | _ => ("", {}, [])
+    if kind.startsWith "outside " then { root := .inr (afterPrefix kind 8), path, loc } :: given ss xs
+    else match xs with
+      | x :: xs => { root := .inl x, path, loc, isConstant := kind == "constant" } :: given ss xs
+      | [] => []
+
 def look (i : Graph.Instr Op) : Look := match i.action with
   | .load x => .load x
   | .store k x y => .store k x y
@@ -95,7 +111,7 @@ def look (i : Graph.Instr Op) : Look := match i.action with
     | "GetIterator", [x] => .getIterator x
     | "IteratorNext", [x, y] => .iteratorNext x y
     | "NextPropertyOf", [x] => .nextPropertyOf x
-    | "StartMemoize", xs => .startMemoize ((o.shape.headD "").toNat!) ((xs.zip o.shape.tail).map fun (x, path) => { place := x, path := ((path.splitOn "\n").filter (· != "")).map fun s => { property := .name (afterPrefix s 1), optional := s.startsWith "?" } })
+    | "StartMemoize", xs => .startMemoize ((o.shape.headD "").toNat!) (given (o.shape.drop 2) xs) (loc? (o.shape[1]?.getD ""))
     | "FinishMemoize", [x] => .finishMemoize ((o.shape.headD "").toNat!) x
     | "Debugger", _ => .debugger
     | _, _ => .unsupported
@@ -133,6 +149,9 @@ def configOf (on : List String) : Config where
   validateHooksUsage := on.contains "validateHooksUsage"
   validateRefAccessDuringRender := on.contains "validateRefAccessDuringRender"
   validateNoSetStateInRender := on.contains "validateNoSetStateInRender"
+  validateExhaustiveMemoizationDependencies := on.contains "validateExhaustiveMemoizationDependencies"
+  validateExhaustiveEffectDependencies := if on.contains "validateExhaustiveEffectDependencies all" then .all else if on.contains "validateExhaustiveEffectDependencies missing-only" then .missing
+    else if on.contains "validateExhaustiveEffectDependencies extra-only" then .extra else .off
   validateNoImpureFunctionsInRender := on.contains "validateNoImpureFunctionsInRender"
   validateNoCapitalizedCalls := if on.contains "validateNoCapitalizedCalls" then some (on.filterMap fun s => if s.startsWith "validateNoCapitalizedCalls " then some (afterPrefix s 27) else none) else none
   validateNoJSXInTryStatements := on.contains "validateNoJSXInTryStatements"

@@ -167,7 +167,7 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .updateContext .., [x], _ => .updateContext x
     | .destructure p, [x], ys => let (isArray, parts) := p.parts ys; .pattern kind isArray parts x
     | .debugger, _, _ => .debugger
-    | .startMemoize n ds, xs, _ => .startMemoize n (xs.zipIdx.map fun (x, i) => { place := x, path := ((ds.getD [])[i]?).getD [] })
+    | .startMemoize n ds, xs, _ => .startMemoize n (xs.zipIdx.map fun (x, i) => { root := .inl x, path := ((ds.getD [])[i]?).getD [] })
     | .finishMemoize n, [x], _ => .finishMemoize n x
     | _, _, _ => .unsupported
 
