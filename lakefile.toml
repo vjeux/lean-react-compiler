@@ -10,7 +10,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "lean-web-facts"
 git = "https://github.com/vjeux/lean-web-facts"
-rev = "b371c15421e0c3d9c80f11585b01f4cac7fcb167"
+rev = "04982ea364f50f3de23865af2446c4d11eff8cdf"
 
 # The compiler and its proofs: every module of lean/ReactCompiler.
 [[lean_lib]]

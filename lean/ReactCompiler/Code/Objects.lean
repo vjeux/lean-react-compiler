@@ -339,14 +339,17 @@ end
 section
 variable {S : Sorts} {F : Filling S}
 
+theorem pure_behind (hF : F.Pure) (x : RealTerm) : F.behind x = none := Option.bind_eq_none_iff.2 fun r _ => hF.marks r
+
 mutual
 theorem onVal_eq (hF : F.Pure) : ∀ v : Val S, onVal F.addr v = F.val v
-  | .sym r => by rw [F.val_sym (hF r)]; rfl
+  | .sym r => by rw [F.val_sym (hF.unknown r)]; rfl
+  | .real x => by rw [F.val_real (pure_behind hF x)]; rfl
   | .completion t v w => by rw [onVal, Filling.val, onVal_eq hF v, onVal_eq hF w]
   | .closure a vs => by rw [onVal, Filling.val, onVals_same hF vs]
   | .prop o k => by rw [onVal, Filling.val, onVal_eq hF k]
   | .rest vs => by rw [onVal, Filling.val, onVals_same hF vs]
-  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .real _ | .charSet _
+  | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .charSet _
   | .interval _ _ _ | .absent => rfl
 theorem onVals_same (hF : F.Pure) : ∀ vs : List (Val S), onVals F.addr vs = F.vals vs
   | [] => rfl
