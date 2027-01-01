@@ -1,5 +1,5 @@
-import Facts.Syntax.Read
 import ReactCompiler.Code.Entry
+import Tests.Runs
 
 /-!
 # The inputs of React Compiler's own tests
@@ -46,6 +46,8 @@ structure Outcome where
   /-- The functions within it, and itself. -/
   functions : Nat := 0
   faults : List String := []
+  /-- Why no text comes out of its graphs. -/
+  unprinted : Option String := none
 
 def outcomes (source : String) : Except String (List Outcome) := do
   let m ← read source
@@ -55,13 +57,13 @@ def outcomes (source : String) : Except String (List Outcome) := do
       let name := t.name.getD ""
       modify ((match lower t.func t.isExpr outside with
         | .error e => { name, why := some e }
-        | .ok l => { name, why := none, functions := l.functions.length, faults := faults l }) :: ·)
+        | .ok l => { name, why := none, functions := l.functions.length, faults := faults l, unprinted := match again name l with | .ok _ => none | .error e => some e }) :: ·)
     return t.func
   return ((eachTop compile m).run []).2.reverse
 
 /-- How often each thing occurs, the most frequent first. -/
 def counted (xs : List String) : List (String × Nat) :=
-  let m : Std.HashMap String Nat := xs.foldl (fun m x => m.insert x (m.getD x 0 + 1)) {}
+  let m : Std.HashMap String Nat := (xs.map fun x => (x.splitOn ": ").headD "").foldl (fun m x => m.insert x (m.getD x 0 + 1)) {}
   m.toList.mergeSort fun a b => b.2 < a.2 || (a.2 == b.2 && a.1 ≤ b.1)
 
 def main (dir : String) : IO UInt32 := do
@@ -73,17 +75,21 @@ def main (dir : String) : IO UInt32 := do
     let mut compiled := 0
     let mut inner := 0
     let mut alone := []
+    let mut unprinted := []
     let mut wrong := #[]
     for f in here do
       match outcomes (← IO.FS.readFile f) with
       | .error e => unread := unread.push s!"{f}: {e}"
       | .ok os => for o in os do
         for w in o.faults do wrong := wrong.push s!"{f}: {o.name}: {w}"
+        if let some why := o.unprinted then unprinted := why :: unprinted
         match o.why with
         | none => compiled := compiled + 1; inner := inner + o.functions
         | some why => alone := why :: alone
     IO.println s!"{here.size} files {what}, {unread.size} of them can't be read: {compiled} functions as graphs ({inner} with those within them), {alone.length} left alone, {wrong.size} faults"
     for (why, n) in counted alone do IO.println s!"  {n}  {why}"
+    IO.println s!"  {compiled - unprinted.length} of these come back as text"
+    for (why, n) in counted unprinted do IO.println s!"  {n}  {why}"
     for b in unread ++ wrong do IO.println s!"  {b}"
     bad := bad + wrong.size
   return if bad == 0 then 0 else 1

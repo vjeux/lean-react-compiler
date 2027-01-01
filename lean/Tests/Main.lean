@@ -1,10 +1,13 @@
 import Tests.Fixtures
+import Tests.Random
 import Tests.Runs
 
 /-!
 # The checks that are programs
 
-- `lake exe react-compiler-check runs <file.js>…` runs each script twice, as it is and with its functions as graphs, and says where the two differ.
+- `lake exe react-compiler-check runs <file.js>…` runs each script three times: as it is, with its functions as graphs, and with the functions that come out. It says where these differ.
+- `lake exe react-compiler-check print <file.js>` prints a script with the functions that come out.
+- `lake exe react-compiler-check random <first> <count>` does the same as `runs` with functions that are made by chance. Each has a number, and the same number gives the same function.
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
 -/
 
@@ -16,21 +19,42 @@ def main (args : List String) : IO UInt32 := do
     let r ← IO.ofExcept ready
     let mut bad := 0
     for file in files do
-      let source ← IO.FS.readFile file
-      let fs ← IO.ofExcept (graphs source)
-      for (name, l) in fs do if let .error why := l then IO.println s!"{file}: {name} is no graph: {why}"
-      let asIs := r.asIs source
-      let withGraphs := r.withGraphs source (fs.filterMap fun (name, l) => l.toOption.map (name, ·))
-      match asIs, withGraphs with
-      | .ok a, .ok b => if a == b then IO.println s!"{file}: the same, {a.printed.length} lines, {a.ended}" else
-          bad := bad + 1
-          IO.println s!"{file}: different\n  as it is: {repr a}\n  as graphs: {repr b}"
-      | a, b =>
-        bad := bad + 1
-        let show_ : Except String Result → String | .ok a => s!"{repr a}" | .error e => e
-        IO.println s!"{file}:\n  as it is: {show_ a}\n  as graphs: {show_ b}"
+      let script ← IO.ofExcept (read (Facts.Source.ofString (← IO.FS.readFile file)))
+      let (graphs, fs) ← functions file script
+      -- A program can see the text of its functions. So all three begin with the same text, which is printed, too.
+      let source := Facts.Syntax.print script
+      let all := [("as it is", r.asIs source), ("as graphs", r.withGraphs source graphs), ("printed again", r.asIs (Facts.Syntax.print (withFunctions script fs)))]
+      match all.map (·.2.toOption) with
+      | some a :: others =>
+        if others.all fun b => b == some a then
+          IO.println s!"{file}: the same, {a.printed.length} lines, {a.ended}"
+          continue
+      | _ => pure ()
+      bad := bad + 1
+      IO.println s!"{file}: different"
+      for (what, x) in all do IO.println s!"  {what}: {match x with | .ok a => s!"{repr a}" | .error e => e}"
     return if bad == 0 then 0 else 1
+  | ["print", file] =>
+    let script ← IO.ofExcept (read (Facts.Source.ofString (← IO.FS.readFile file)))
+    let (_, fs) ← functions file script
+    for (x, f) in fs do IO.println s!"{x}: {Facts.Source.toText (Facts.Syntax.print [.func f])}"
+    return 0
+  | ["random", first, count] => Random.main (first.toNat?.getD 0) (count.toNat?.getD 0)
   | ["fixtures", dir] => Fixtures.main dir
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check fixtures <directory>"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>"
     return 2
+where
+  /-- The functions of a script as graphs, and what comes out for each. It says which ones are left alone. -/
+  functions (file : String) (script : Facts.Syntax.Script) : IO (List (String × ReactCompiler.Code.Lowered) × List (String × Facts.Syntax.Func)) := do
+    let mut gs := []
+    let mut fs := []
+    for (name, l) in graphs script do
+      match l with
+      | .error why => IO.println s!"{file}: {name} is no graph: {why}"
+      | .ok l =>
+        gs := gs ++ [(name, l)]
+        match again name l with
+        | .ok f => fs := fs ++ [(name, f)]
+        | .error why => IO.println s!"{file}: {name} can't be printed: {why}"
+    return (gs, fs)

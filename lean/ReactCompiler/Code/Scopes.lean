@@ -190,12 +190,14 @@ partial def func (f : Func) (isExpr : Bool) : M Func := do
     let functions := (lexical f.body).filter (·.2 == .function)
     let others := (lexical f.body).filter (·.2 != .function)
     let vars := (f.body.flatMap varNames).map (·, Declared.var)
-    declaring (params ++ functions ++ others ++ vars) do
-      let params ← (declV ()).slots f.params
+    declaring params do
+      let slots ← (declV ()).slots f.params
       let rest ← (declV ()).patternMaybe f.rest
-      let body ← f.body.mapM stmt
-      -- A declaration is renamed where it stands.
-      return { f with params, rest, body }
+      -- What the body declares isn't there for the parameters. A `var` or a function with the name of a parameter is that variable.
+      let isParam (x : String × Declared) := params.any (·.1 == x.1)
+      declaring ((functions ++ others ++ vars).filter (!isParam ·)) do
+        -- A declaration is renamed where it stands.
+        return { f with params := slots, rest, body := ← f.body.mapM stmt }
 
 partial def block (ss : List Stmt) : M (List Stmt) := declaring (lexical ss) (ss.mapM stmt)
 
@@ -230,8 +232,10 @@ partial def stmt (s : Stmt) : M Stmt := match s with
   | s => (exprV ()).inStmt s
 where
   inLoop (kind : DeclKind) (p : Pattern) (init : Option Expr) (e : Expr) (body : Stmt) (make : ForStart → Expr → Stmt → Stmt) : M Stmt := do
-    let e ← expr e
     let names := if kind == .var then [] else (boundIn p).map (·, if kind == .const then Declared.const else .let)
+    -- The names are there for `e`, too, as other variables that never get a value.
+    let used := (((namesVisit ()).expr e).run {}).2
+    let e ← declaring (names.filter (used.contains ·.1)) (expr e)
     declaring names do
       return make (.decl kind (← (declV ()).pattern p) (← maybe expr init)) e (← stmt body)
 
