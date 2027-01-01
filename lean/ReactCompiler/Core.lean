@@ -144,15 +144,149 @@ inductive Forever : Conf F → List M.Choice → Prop where
 
 end
 
+/-! ## When two programs are the same -/
+
+/-- Two lists that go together, element by element. -/
+inductive Pairs {α β : Type} (R : α → β → Prop) : List α → List β → Prop where
+  | nil : Pairs R [] []
+  | cons {a b as bs} (h : R a b) (hs : Pairs R as bs) : Pairs R (a :: as) (b :: bs)
+
+theorem Pairs.mono {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) {as : List α} {bs : List β} (hs : Pairs R as bs) : Pairs S as bs := by
+  induction hs with
+  | nil => exact .nil
+  | cons ha _ ih => exact .cons (h _ _ ha) ih
+
+inductive End.Alike {V : Type} (R : V → V → Prop) : End V → End V → Prop where
+  | value {v w} (h : R v w) : Alike R (.value v) (.value w)
+  | thrown {v w} (h : R v w) : Alike R (.thrown v) (.thrown w)
+
+theorem End.Alike.mono {V : Type} {R S : V → V → Prop} (h : ∀ v w, R v w → S v w) {e f : End V} (he : End.Alike R e f) : End.Alike S e f := by
+  cases he with
+  | value hv => exact .value (h _ _ hv)
+  | thrown hv => exact .thrown (h _ _ hv)
+
+/-- When nobody can tell two worlds apart: the objects are elsewhere in memory, and there is other garbage. A `Match` says which object of the one world is which of the other.
+It grows while both make new objects. -/
+structure Likeness (M : Meaning) where
+  Match : Type
+  later : Match → Match → Prop
+  value : Match → M.Value → M.Value → Prop
+  world : Match → M.World → M.World → Prop
+  /-- Two instructions on their way, which have the world with them. -/
+  going : Match → M.Going → M.Going → Prop
+  /-- Two instructions that wait for a function that they called. The world is not with them. -/
+  waiting : Match → M.Going → M.Going → Prop
+
+namespace Likeness
+
+variable (L : Likeness M)
+
+/-- What one step of two instructions that are alike comes to. Where the first one stops, nothing is said. -/
+inductive Steps (m : L.Match) (g h : M.Going) : Progress M.Going M.Value M.World M.Choice M.Fn → Progress M.Going M.Value M.World M.Choice M.Fn → Prop where
+  | next {n g' h'} (hn : L.later m n) (hg : L.going n g' h') : Steps m g h (.next g') (.next h')
+  | needs {k l} (hk : ∀ x, (k x = none ∧ l x = none) ∨ ∃ n g' h', k x = some g' ∧ l x = some h' ∧ L.later m n ∧ L.going n g' h') : Steps m g h (.needs k) (.needs l)
+  | calls {n f vs ws u w} (hn : L.later m n) (ha : Pairs (L.value n) vs ws) (hw : L.world n u w) (hg : L.waiting n g h) : Steps m g h (.calls f vs u) (.calls f ws w)
+  | ends {n d e u w} (hn : L.later m n) (he : End.Alike (L.value n) d e) (hw : L.world n u w) : Steps m g h (.ends d u) (.ends e w)
+  | stops {p} : Steps m g h .stops p
+
+/-- What is seen of two runs. -/
+inductive Sees (m : L.Match) : Seen M → Seen M → Prop where
+  | waits {g h} (hg : L.going m g h) : Sees m (.waits g) (.waits h)
+  | ended {d e u w} (he : End.Alike (L.value m) d e) (hw : L.world m u w) : Sees m (.ended d u) (.ended e w)
+
+/-- The instructions can't tell either: what is alike does the same. For JavaScript this is what lean-web-facts proves of the machine (`Facts.step_goes`). -/
+structure Lawful : Prop where
+  refl : ∀ m, L.later m m
+  trans : ∀ {m n o}, L.later m n → L.later n o → L.later m o
+  value_later : ∀ {m n v w}, L.later m n → L.value m v w → L.value n v w
+  waiting_later : ∀ {m n g h}, L.later m n → L.waiting m g h → L.waiting n g h
+  /-- Everything is like itself. -/
+  self : ∀ g, ∃ m, L.going m g g
+  /-- What is like something that is like a third one is like that, too. -/
+  comp : ∀ {m n s t u}, L.Sees m s t → L.Sees n t u → ∃ o, L.Sees o s u
+  answer : ∀ {m vs ws} (a : M.Ask), Pairs (L.value m) vs ws → M.answer a vs = M.answer a ws
+  start : ∀ {m vs ws u w} (op : M.Op), Pairs (L.value m) vs ws → L.world m u w → L.going m (M.start op vs u) (M.start op ws w)
+  step : ∀ {m g h}, L.going m g h → L.Steps m g h (M.step g) (M.step h)
+  back : ∀ {m g h d e u w}, L.waiting m g h → End.Alike (L.value m) d e → L.world m u w → L.going m (M.back g d u) (M.back h e w)
+
+/-- Only what is equal is alike. -/
+def equal (M : Meaning) : Likeness M where
+  Match := Unit
+  later _ _ := True
+  value _ := Eq
+  world _ := Eq
+  going _ := Eq
+  waiting _ := Eq
+
+end Likeness
+
+theorem Pairs.eq {α : Type} {as bs : List α} (h : Pairs Eq as bs) : as = bs := by
+  induction h with
+  | nil => rfl
+  | cons h _ ih => rw [h, ih]
+
+theorem Pairs.refl {α : Type} {R : α → α → Prop} (h : ∀ a, R a a) : ∀ as : List α, Pairs R as as
+  | [] => .nil
+  | a :: as => .cons (h a) (Pairs.refl h as)
+
+theorem End.Alike.eq {V : Type} {d e : End V} (h : End.Alike Eq d e) : d = e := by cases h <;> (rename_i h; rw [h])
+
+theorem End.Alike.refl {V : Type} {R : V → V → Prop} (h : ∀ v, R v v) : ∀ e : End V, End.Alike R e e
+  | .value v => .value (h v)
+  | .thrown v => .thrown (h v)
+
+theorem Likeness.equal_lawful (M : Meaning) : (Likeness.equal M).Lawful where
+  refl _ := trivial
+  trans _ _ := trivial
+  value_later _ h := h
+  waiting_later _ h := h
+  self g := ⟨(), rfl⟩
+  comp h h' := by
+    refine ⟨(), ?_⟩
+    cases h with
+    | waits h => cases h; exact h'
+    | ended he hw => cases he.eq; cases hw; exact h'
+  answer _ h := by rw [Pairs.eq h]
+  start _ h hw := by rw [Pairs.eq h, show _ = _ from hw]; rfl
+  step {m g h} hg := by
+    cases hg
+    cases M.step g with
+    | next g' => exact .next (n := ()) trivial rfl
+    | needs k => exact .needs fun x => by cases k x with
+      | none => exact .inl ⟨rfl, rfl⟩
+      | some g' => exact .inr ⟨(), g', g', rfl, rfl, trivial, rfl⟩
+    | calls f vs w => exact .calls (n := ()) trivial (Pairs.refl (fun _ => rfl) vs) rfl rfl
+    | ends e w => exact .ends (n := ()) trivial (End.Alike.refl (fun _ => rfl) e) rfl
+    | stops => exact .stops
+  back h he hw := by rw [show _ = _ from h, he.eq, show _ = _ from hw]; rfl
+
 /-- Whoever uses the functions sees the same of the second program as of the first one: whatever it does with them, and whatever comes from outside. Where the first one stops,
 nothing is claimed. The two can be written in different forms. -/
-def Same {F G : Form M} (P : Program F) (Q : Program G) : Prop :=
+def Same (L : Likeness M) {F G : Form M} (P : Program F) (Q : Program G) : Prop :=
   ∀ (g : M.Going) (cs : List M.Choice),
-    (∀ s, Shows P ⟨.instr g, []⟩ cs s → Shows Q ⟨.instr g, []⟩ cs s) ∧ (Forever P ⟨.instr g, []⟩ cs → Forever Q ⟨.instr g, []⟩ cs)
+    (∀ s, Shows P ⟨.instr g, []⟩ cs s → ∃ m s', L.Sees m s s' ∧ Shows Q ⟨.instr g, []⟩ cs s') ∧ (Forever P ⟨.instr g, []⟩ cs → Forever Q ⟨.instr g, []⟩ cs)
 
-theorem Same.refl {F : Form M} (P : Program F) : Same P P := fun _ _ => ⟨fun _ h => h, fun h => h⟩
+theorem Same.trans {L : Likeness M} (hL : L.Lawful) {F G H : Form M} {P : Program F} {Q : Program G} {R : Program H} (h : Same L P Q) (h' : Same L Q R) : Same L P R :=
+  fun g cs => by
+    refine ⟨fun s hs => ?_, fun hs => (h' g cs).2 ((h g cs).2 hs)⟩
+    obtain ⟨m, t, ht, hs⟩ := (h g cs).1 s hs
+    obtain ⟨n, u, hu, hs⟩ := (h' g cs).1 t hs
+    obtain ⟨o, ho⟩ := hL.comp ht hu
+    exact ⟨o, u, ho, hs⟩
 
-theorem Same.trans {F G H : Form M} {P : Program F} {Q : Program G} {R : Program H} (h : Same P Q) (h' : Same Q R) : Same P R := fun g cs =>
-  ⟨fun s hs => (h' g cs).1 s ((h g cs).1 s hs), fun hs => (h' g cs).2 ((h g cs).2 hs)⟩
+/-- Programs that are the same up to equality are the same up to any likeness. -/
+theorem Same.of_equal {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) {F G : Form M} {P : Program F} {Q : Program G}
+    (h : Same (.equal M) P Q) : Same L P Q := fun g cs => by
+  refine ⟨fun s hs => ?_, (h g cs).2⟩
+  obtain ⟨_, t, ht, hs⟩ := (h g cs).1 s hs
+  cases ht with
+  | waits hg =>
+    cases hg
+    obtain ⟨m, hm⟩ := hL.self _
+    exact ⟨m, _, .waits hm, hs⟩
+  | ended he hw =>
+    cases he.eq; cases hw
+    obtain ⟨m, hm⟩ := hv _ _
+    exact ⟨m, _, hm, hs⟩
 
 end ReactCompiler
