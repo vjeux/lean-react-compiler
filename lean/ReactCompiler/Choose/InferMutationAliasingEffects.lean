@@ -1,4 +1,4 @@
-import ReactCompiler.Choose.InferTypes
+import ReactCompiler.Choose.Hidden
 import ReactCompiler.Flow.Scopes
 import Std.Data.TreeSet
 
@@ -503,15 +503,12 @@ def isJsxType : Ty → Bool
   | .object (some s) => s == "BuiltInJsx"
   | _ => false
 
-def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
+/-- What the instruction itself does. -/
+def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   let env ← read
   let to := i.lvalue
   let types := env.types
   let primitive : List Fx := [new to .primitive]
-  match env.context.look i with
-  | .call f args | .callMethod _ f args =>
-    if (types.hook? f).isSome || types.isUse f then for arg in args do if let .spread x := arg then if !(← goesOver x).isEmpty then throw (spreadsIntoHook x)
-  | _ => pure ()
   let call (receiver callee : Place) (mutates : Bool) (args : List Arg) : List Fx := [.apply receiver callee mutates args to ((types.signature? (types.get callee)).map Call.signature) i.loc]
   match env.context.look i with
   | .array xs =>
@@ -520,8 +517,8 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       | .spread x => return (← goesOver x) ++ [.capture x to]
       | .hole => return []
     return new to :: es.flatten
-  | .object _ xs => return new to :: xs.map (.capture · to)
-  | .extend x _ xs => return changes x :: xs.map (.capture · x) ++ [.assign x to]
+  | .object _ xs _ _ => return new to :: xs.map (.capture · to)
+  | .extend x _ xs _ => return changes x :: xs.map (.capture · x) ++ [.assign x to]
   | .await x => return [new to, .mutate .transitive true x, .capture x to]
   | .new f xs => return call f f false xs
   | .call f xs => return call f f true xs
@@ -550,10 +547,8 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       (tag.toList ++ children.filter fun x => !parts.any (·.id = x.id)).map .render ++ (attributes.filter fun (n, x) => n.isSome && shows x).map fun (_, x) => .render x
   | .jsxFragment children _ => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
   | .declare _ x => return [new x .primitive, new to .primitive]
-  -- the original says nothing of a change here. `const [a, b] = numbers()` takes two values out of the generator, and it has others after that
-  | .pattern _ isArray parts x =>
-    let over ← if isArray then goesOver x else pure []
-    return over ++ parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
+  | .pattern _ _ parts x =>
+    return parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
       | .one _ y => [.createFrom x y]
       | .rest y => [new y (if env.frozenRests.contains y.id then .frozen else .mutable), .capture x y]) ++ [.assign x to]
   | .loadContext x => return [.createFrom x to]
@@ -569,6 +564,15 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .loadGlobal _ => return [.create to .global .global]
   | .startMemoize .. | .finishMemoize .. => return (if env.config.preserveManualMemoization then i.action.reads.map (.freeze · .hookCaptured) else []) ++ primitive
   | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive .. | .regExp | .template _ | .unary .. | .unsupported => return primitive
+
+/-- The same, and what code does that runs although nobody calls it. A hook can't get what such code changes, since nobody may change it after that. -/
+def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
+  let env ← read
+  let look := env.context.look i
+  let hidden := if env.config.hiddenCode then look.hidden env.types.certain else []
+  if let some x := hidden.head? then if let some f := (match look with | .call f _ | .callMethod _ f _ => some f | _ => none) then
+    if (env.types.hook? f).isSome || env.types.isUse f then throw (spreadsIntoHook x)
+  return hidden.map (.mutate .transitive true ·) ++ (← visible i)
 
 /-! ## Before it begins -/
 

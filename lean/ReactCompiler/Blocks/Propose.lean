@@ -146,8 +146,8 @@ def homes (params : List Nat) (wants : List (Wants Op)) : Std.HashMap Nat (Optio
       | some b' => if b == b' then t else t.insert x none
     | _ => t) {}
 
-/-- The smallest guide that agrees with each instruction of `f`. -/
-def propose (role : Action Op → Role) (f : Function Op Ask) : Guide Op Ask :=
+/-- The smallest guide that agrees with each instruction of `f`. What is so from some place on isn't in it. -/
+def regions (role : Action Op → Role) (f : Function Op Ask) : Guide Op Ask :=
   let wants := stmtsWants {} f.body
   let all := regionIds f
   let home := homes ((f.context ++ f.params.map (·.place)).map Place.decl) wants
@@ -255,15 +255,6 @@ def order (p : Point Op Ask) : Nat × Nat :=
 section
 variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role)
 
-/-- Where it goes on, with what is known there. -/
-def nexts (p : Point Op Ask) (fs : List Fact) : List (Point Op Ask × List Fact) :=
-  let go (e : Chart.Edge (Point Op Ask)) := (e.to, moved e.moves fs)
-  match p.act with
-  | .stops | .returns _ | .throws _ => []
-  | .goes e => [go e]
-  | .asks _ _ yes no => [go yes, go no]
-  | .picks _ _ arms otherwise => arms.map (go ·.2) ++ [go otherwise]
-  | .runs _ args x xs after caught => (after, ran (p.role role) args x xs fs) :: caught.toList.map fun (y, e) => (e.to, moved e.moves (kept (p.role role) y.toList fs))
 
 /-- Goes through the function until nothing changes any more. `keeps` says which facts are worth it. -/
 partial def explore (keeps : Point Op Ask → Fact → Bool) (todo : Std.TreeMap ((Nat × Nat) × Nat) Unit (compareLex (compareOn fun x => x.1.1) (compareLex (compareOn fun x => x.1.2) (compareOn fun x => x.2))))
@@ -272,7 +263,7 @@ partial def explore (keeps : Point Op Ask → Fact → Bool) (todo : Std.TreeMap
   | some k => match F.all[k.2]? with
     | none => F
     | some (p, fs, _) =>
-      let (todo, F) := (nexts role p fs).foldl (init := (todo.erase k, F)) fun (todo, F) (q, gs) =>
+      let (todo, F) := (onward (p.role role) fs p.act).foldl (init := (todo.erase k, F)) fun (todo, F) (q, gs) =>
         let gs := (gs.filter (keeps q)).eraseDups
         let m := pointMark q
         let same := F.marks.getD m []
@@ -285,13 +276,16 @@ partial def explore (keeps : Point Op Ask → Fact → Bool) (todo : Std.TreeMap
         | none => (todo.insert (order q, F.all.size) (), { all := F.all.push (q, gs, 1), marks := F.marks.insert m (F.all.size :: same) })
       explore keeps todo F
 
-/-- All points of a function. Facts are worth it about variables that are read somewhere and have objects of this render. -/
+/-- All points of a function. Facts are worth it about variables that are read somewhere, and have objects of this render or had some: a read that is marked has none for the guide. -/
 def pointsOf (G : Guide Op Ask) (f : Function Op Ask) : Points Op Ask :=
   let start : Point Op Ask := ⟨.stmts f.body, []⟩
-  let reads : Std.HashMap Nat Nat := (stmtsReads f.body).foldl (fun m x => m.insert x (m.getD x 0 + 1)) {}
+  let reads : Std.HashSet Nat := .ofList (stmtsReads f.body)
+  let marked : Std.HashSet Nat := .ofList ((stmtsWants {} f.body).flatMap fun
+    | .runs _ a => (saysGiven a).map (·.decl)
+    | _ => [])
   let useful (q : Point Op Ask) (x : Nat) : Bool := match x with
     | 0 => !(q.spot matches .stmts _)
-    | x + 1 => 0 < reads.getD x 0 && !(G.has x).isEmpty
+    | x + 1 => reads.contains x && (!(G.has x).isEmpty || marked.contains x)
   let keeps (q : Point Op Ask) : Fact → Bool
     | .given x => useful q x
     | .same x y | .inside x y => useful q x && useful q y
@@ -360,15 +354,17 @@ def Points.table (F : Points Op Ask) : Table Op Ask :=
 section
 variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (f : Function Op Ask)
 
+/-- The guide for a function as it is, with the marks that it has. -/
+def propose : Guide Op Ask := let G := regions role f; { G with known := (pointsOf role G f).table }
+
 /-- The same function, where each read says whether React has got the objects by then, and the guide for it. -/
 def withMarks : Function Op Ask × Guide Op Ask :=
-  let G₀ := propose role f
-  let f := { f with body := f.body.map (flagStmt G₀ (pointsOf role G₀ f).givens) }
-  -- for the new guide the marked reads have no objects, so the first one says what is worth it
-  (f, { propose role f with known := (pointsOf role G₀ f).table })
+  let G := regions role f
+  let f := { f with body := f.body.map (flagStmt G (pointsOf role G f).givens) }
+  (f, propose role f)
 
 /-- The same function, where each block says all that it depends on and all that it gives, and has these marks, and the guide for it. Blocks in loops and in others have to be given up before. -/
-def complete : Function Op Ask × Guide Op Ask := withMarks role { f with body := completeStmts (propose role f).home [] f.body }
+def complete : Function Op Ask × Guide Op Ask := withMarks role { f with body := completeStmts (regions role f).home [] f.body }
 
 end
 
