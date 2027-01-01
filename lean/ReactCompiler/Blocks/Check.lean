@@ -30,6 +30,8 @@ structure Guide where
   holds : Nat → List Nat
   /-- The block that a variable belongs to, if no other code writes it. -/
   home : Nat → Option Nat
+  /-- The regions of objects that go to a hook that keeps them for anybody to change. No block looks at them. -/
+  lent : List Nat := []
 
 /-- Where an instruction stands. -/
 structure Site where
@@ -72,8 +74,8 @@ variable (G : Guide) (role : Action Op → Role) (here : Site)
 /-- The regions whose objects one reaches from some variables. -/
 def reaches (xs : List Place) : List Nat := xs.flatMap (G.reach ·.decl)
 
-/-- The region whose objects an instruction can change, if it's in one: those of region 0 are never changed after the instruction that made them. -/
-def Site.own : List Nat := if here.region = 0 then [] else [here.region]
+/-- The region whose objects an instruction can change, if it's in one: those of regions 0 and 1 are never changed after the instruction that made them. -/
+def Site.own : List Nat := if Nat.ble here.region 1 then [] else [here.region]
 
 /-- The regions that one reaches from the value of an instruction. -/
 def actionReach (a : Action Op) : List Nat := match a with
@@ -97,7 +99,7 @@ def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
     targets.all (writesOK G here (actionReach G role here a) ·.decl) &&
     -- what one reaches from something that one reaches
     r.all (fun b => within (G.holds b) r) &&
-    (!here.block || r.all fun b => b == here.region || b == 0 || b == 1 || !here.open_.contains b) &&
+    (!here.block || r.all fun b => (b == here.region || b == 0 || b == 1 || !here.open_.contains b) && !G.lent.contains b) &&
     match role a with
     | .reads | .shows => true
     | .closes => r.isEmpty
@@ -105,7 +107,7 @@ def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
     | .stores => within (reaches G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
     | .calls => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
-    | .lends => !here.block && !r.any fun b => blocks.contains b || b == 1
+    | .lends => !here.block && within r G.lent && !G.lent.any fun b => blocks.contains b || b == 1
 
 mutual
 def valueReach : Value Op Ask → List Nat

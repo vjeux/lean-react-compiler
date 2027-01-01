@@ -95,8 +95,8 @@ theorem actionOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here
     simp only [actionOK, Bool.and_eq_true] at h ⊢
     refine ⟨⟨⟨h.1.1.1, h.1.1.2⟩, ?_⟩, h.2⟩
     have := h.1.2
-    simp only [Bool.or_eq_true, List.all_eq_true] at this ⊢
-    refine this.imp_right fun h b hb => (h b hb).imp_right fun h => ?_
+    simp only [Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true] at this ⊢
+    refine this.imp_right fun h b hb => ⟨(h b hb).1.imp_right fun h => ?_, (h b hb).2⟩
     simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h ⊢
     exact fun hm => h (ho b hm)
 

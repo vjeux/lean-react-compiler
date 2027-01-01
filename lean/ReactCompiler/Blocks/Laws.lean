@@ -169,6 +169,14 @@ variable {Ref X : Type} {on : (Ref → Ref) → X → X} {S T : Ref → Prop} {x
 
 theorem mono (h : Only on S x) (hs : ∀ r, S r → T r) : Only on T x := fun s t hst => h s t fun r hr => hst r (hs r hr)
 
+open Classical in
+/-- Only these, and only those. -/
+theorem both (h : Only on S x) (h' : Only on T x) : Only on (fun r => S r ∧ T r) x := fun s t hst => by
+  refine (h s (fun r => if S r then s r else t r) fun r hr => (ite_eq_left hr).symm).trans (h' _ t fun r hr => ?_)
+  by_cases hs : S r
+  · exact (ite_eq_left hs).trans (hst r ⟨hs, hr⟩)
+  · exact ite_eq_right hs
+
 theorem occurs (h : Only on S x) {r : Ref} (hr : Occurs on x r) : S r := Classical.byContradiction fun hn => hr (h.mono fun _ ht e => hn (e ▸ ht))
 
 theorem same (h : Only on S x) (hid : ∀ x, on id x = x) {s : Ref → Ref} (hs : ∀ r, S r → s r = r) : on s x = x := (h s id hs).trans (hid x)
