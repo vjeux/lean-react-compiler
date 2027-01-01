@@ -73,6 +73,8 @@ structure Sources where
   collections : TreeMap Nat Place := {}
   /-- The variables that get their place directly before their value: nobody needs them before the declaration. -/
   atOnce : TreeMap Nat Unit := {}
+  /-- The values of the calls of `useMemo` and `useCallback` that were left out, as the copies before the marks have them. -/
+  copies : TreeMap Nat Place := {}
 
 /-- With what the instructions of a block say. -/
 def Sources.add (s : Sources) : List (Graph.Instr Op) → Sources
@@ -82,6 +84,9 @@ def Sources.add (s : Sources) : List (Graph.Instr Op) → Sources
     | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
     | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
     | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
+    | .load x => match is with
+      | ⟨_, _, .op (.finishMemoize n) .., _⟩ :: _ => { s with copies := s.copies.insert n { i.lvalue with loc := x.loc } }
+      | _ => s
     | .op (.declareContext _) _ _ _ => match is with
       | ⟨_, _, .op (.storeContext _) (x :: _) _ _, _⟩ :: _ => if x.decl = i.lvalue.decl then { s with atOnce := s.atOnce.insert x.decl () } else s
       | _ => s
@@ -151,8 +156,8 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .updateContext .., [x], _ => .updateContext x
     | .destructure p, [x], ys => let (isArray, parts) := p.parts ys; .pattern kind isArray parts x
     | .debugger, _, _ => .debugger
-    | .startMemoize n ds, xs, _ => .startMemoize n (xs.zipIdx.map fun (x, i) => { root := .inl x, path := ((ds.getD [])[i]?).getD [] })
-    | .finishMemoize n, [x], _ => .finishMemoize n x
+    | .startMemoize n, xs, _ => .startMemoize n (xs.map fun x => { root := .inl x, loc := x.loc }) (some i.loc)
+    | .finishMemoize n, _, _ => .finishMemoize n (s.copies.getD n default)
     | _, _, _ => .unsupported
 
 /-- What a call is when React Compiler knows the function: `String(a)` only looks at `a`, and `createElement(a)` gives `a` to React. It is a call of a function that nobody knows when there are
@@ -178,7 +183,9 @@ def _root_.ReactCompiler.Choose.Look.role (types : Types) (l : Look) : Rules.Rol
   | .object _ _ spreads _ => if spreads.isEmpty then .makes else .calls
   | .loadContext _ | .typeCast _ => .makes
   | .function _ => .closes
-  | .binary "===" .. | .binary "!==" .. | .unary "!" _ | .unary "typeof" _ | .startMemoize .. | .finishMemoize .. => .tells
+  | .binary "===" .. | .binary "!==" .. | .unary "!" _ | .unary "typeof" _ => .tells
+  -- a pass can add one only when it's this
+  | .startMemoize .. | .finishMemoize .. => .computes
   -- it can run here
   | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes
   | .loadProperty .. | .loadElement .. | .loadForUpdate .. | .loadGlobal _ => .reads

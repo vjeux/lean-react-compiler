@@ -113,4 +113,45 @@ def method : Use := { op := .object [.method (.name "m")] }
 
 #guard role some' method = some .calls
 
+/-! ## Calls of `useMemo` -/
+
+namespace Memo
+
+/-- `const x = useMemo(() => …, [a]); return x`, where `hook` is called, and `more` comes after it. -/
+def memo (hook : Global) (more : List (Graph.Instr Op) := []) : Graph.Function Op Ask where
+  params := [{ place := v 1 }]
+  returns := v 9
+  entry := 0
+  blocks := [{
+    id := 0, last := .return .explicit (v 6)
+    instrs := [i 2 (.loadGlobal hook), i 3 (.function 1 default) [1], i 4 (.array [.one]) [1], i 6 (.call [.one, .one]) [2, 3, 4]] ++ more }]
+
+def useMemo : Global := .importSpecifier "useMemo" "react" "useMemo"
+
+/-- What is there when React has forgotten. -/
+def forgotten (f : Graph.Function Op Ask) : List (Option (Forgotten Op)) := (f.blocks.flatMap (·.instrs)).map (Forget.what f (.ofList [6]))
+
+-- the function is called, the array becomes a mark, and nobody reads the hook
+#guard forgotten (memo useMemo) == [some (.runs (.primitive .undefined) []), none, some (.runs (.startMemoize 6) [v 1]), some (.runs (.call []) [v 3])]
+#guard forgotten (memo (.importSpecifier "useCallback" "react" "useCallback")) == [some (.runs (.primitive .undefined) []), none, some (.runs (.startMemoize 6) [v 1]), some (.gives (v 3))]
+-- of another hook, or a `useMemo` that isn't React's, nothing is known
+#guard forgotten (memo (.importSpecifier "useMemo" "./other" "useMemo")) == [none, none, none, none]
+#guard forgotten (memo (.importSpecifier "useOther" "react" "useOther")) == [none, none, none, none]
+#guard forgotten (memo (.moduleLocal "useMemo")) == [none, none, none, none]
+-- an array that somebody else gets, too, has to stay, and so does a hook that is read twice
+#guard forgotten (memo useMemo [i 7 (.propertyLoad (.name "length")) [4]]) == [some (.runs (.primitive .undefined) []), none, none, some (.runs (.call []) [v 3]), none]
+#guard forgotten (memo useMemo [i 7 (.call []) [2]]) == [none, none, some (.runs (.startMemoize 6) [v 1]), some (.runs (.call []) [v 3]), none]
+
+/-- How many calls `compile` leaves out when the function makes an array with `a` in it. -/
+def dropped (f : Graph.Function Op Ask) : Option Nat :=
+  let inner : Graph.Function Op Ask := {
+    context := [v 1], returns := v 29, entry := 10
+    blocks := [{ id := 10, instrs := [{ lvalue := v 21, action := .load (v 1) }, i 22 (.array [.one]) [21]], last := .return .implicit (v 22) }] }
+  (compile {} (fun x => if x = 1 then some "a" else none) [(0, { f.numberInstructions with kind := .component }), (1, inner)]).toOption.bind fun c => (c.functions.lookup 0).map (·.dropped.size)
+
+#guard dropped (memo useMemo) = some 1
+#guard dropped (memo (.moduleLocal "useMemo")) = some 0
+
+end Memo
+
 end ReactCompiler.Code.Wrong

@@ -67,6 +67,13 @@ def finish {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask)
   | some tree => some { graph, tree, role, versions, right := h }
   | none => none
 
+/-- It begins with this graph. -/
+theorem finish_graph {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] {N : Knows Op Ask} {role : Action Op → Role} {graph : Graph.Function Op Ask} {versions : List (Version Op Ask)} {d : Done N}
+    (h : finish N role graph versions = some d) : d.graph = graph := by
+  unfold finish at h
+  split at h <;> cases h
+  rfl
+
 variable {M : Meaning}
 
 /-- A program of graphs and trees. -/

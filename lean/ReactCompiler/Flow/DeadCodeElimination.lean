@@ -79,9 +79,9 @@ def keep (b : Block Op Ask) (u : Used) : List (Instr Op) → List (Instr Op)
 end DeadCodeElimination
 
 open DeadCodeElimination in
-/-- One function, without the check. `named` says which variables have a name in the source. -/
-def Graph.Function.deadCodeElimination {Op Ask : Type} (idle : Op → Bool) (named : Nat → Bool) (f : Graph.Function Op Ask) : Graph.Function Op Ask :=
-  let u := rounds idle named f.blocks (f.places.length + 1) {}
+/-- One function, without the check. `named` says which variables have a name in the source, and `needed` are some that somebody else uses. -/
+def Graph.Function.deadCodeElimination {Op Ask : Type} (idle : Op → Bool) (named : Nat → Bool) (f : Graph.Function Op Ask) (needed : List Nat := []) : Graph.Function Op Ask :=
+  let u := rounds idle named f.blocks (f.places.length + 1) { ids := .ofList needed }
   { f with blocks := f.blocks.map fun b => { b with phis := b.phis.filter fun φ => u.has φ.place, instrs := keep b u b.instrs } }
 
 section

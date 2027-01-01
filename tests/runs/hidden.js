@@ -3,7 +3,7 @@
 // made that itself. So each render has to make a new one: when only the call that makes it is remembered, the next render gets one that isn't new any more, and shows another number.
 let caches = [], next = 0, states = [], nextState = 0;
 function _c(n) { if (next === caches.length) caches.push(Array(n).fill(caches)); return caches[next++]; }
-function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+function _changed(a, b) { return a !== b ? a === a || b === b : a === 0 && 1 / a !== 1 / b; }
 function useState(x) { const i = nextState++; if (!(i in states)) states[i] = typeof x === "function" ? x() : x; return [states[i], (y) => { states[i] = typeof y === "function" ? y(states[i]) : y; }]; }
 function jsx(type, props, key) { return { type, props, key }; }
 const jsxs = jsx;

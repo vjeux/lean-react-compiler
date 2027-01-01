@@ -11,6 +11,7 @@ import ReactCompiler.Flow.Assert
 import ReactCompiler.Flow.RewriteInstructionKindsBasedOnReassignment
 import ReactCompiler.Flow.PruneUnusedLValues
 import ReactCompiler.Flow.ExtractScopeDeclarationsFromDestructuring
+import ReactCompiler.Flow.Forget
 import ReactCompiler.Flow.StabilizeBlockIds
 import ReactCompiler.Flow.Versions
 
@@ -453,6 +454,129 @@ def early : Tree.Function Op Ask where
 
 #guard !(early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 3⟩, [1])])).isOk
 #guard (early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 2⟩, [1])])).isOk
+
+/-! ## React has forgotten
+
+`call 1` stands for `useMemo` here. When React has forgotten, `call 2` is there instead, which prints its argument. The program in which that's so for good does nothing else
+(`Graph.Forget.covers`). One that prints something else, or nothing, does. -/
+
+namespace Forgets
+
+/-- It remembers 7, whatever it is asked. -/
+def hook : Function := { entry := 0, blocks := [{ id := 0, instrs := [i 1 (.number 7)], last := .return .explicit (v 1) }] }
+/-- It prints 1, and gives 7. -/
+def given : Function := { entry := 0, blocks := [{ id := 0, instrs := [i 1 (.number 1), i 2 .print [1], i 3 (.number 7)], last := .return .explicit (v 3) }] }
+def asks : Function := { entry := 0, blocks := [{ id := 0, instrs := [i 1 (.call 1)], last := .return .explicit (v 1) }] }
+
+def program (f : Function) : Program (Graph.form M) := fun
+  | 0 => f
+  | 1 => hook
+  | _ => given
+
+def isAsked (i : Instr Op) : Bool := i.action = .op (.call 1) []
+
+def what (_ : Nat) (i : Instr Op) : Option (Forgotten Op) := if i.action = .op (.call 1) [] then some (.runs (.call 2) []) else none
+
+/-- Where a run is when React forgets what it has for the next instruction. -/
+def other (c : Conf (Graph.form M)) : Option (Conf (Graph.form M)) := match c with
+  | ⟨.function f (.block b (i :: rest) last vars) w, below⟩ => match what f i with
+    | some (.runs op args) => (vars.read (args.map Place.id)).map fun vs => ⟨.instr (M.start op vs w), .function f (.block b (i :: rest) last vars) :: below⟩
+    | some (.gives x) => some ⟨.function f (.block b rest last (vars.set i.lvalue.id (vars x.id))) w, below⟩
+    | none => none
+  | _ => none
+
+/-- What comes of a run when React can forget, whichever way it goes. -/
+def all (P : Program (Graph.form M)) : Nat → Conf (Graph.form M) → Option (List Result)
+  | 0, _ => none
+  | n + 1, c => (match other c with | some c => all P n c | none => some []).bind fun rs => match step P c with
+    | .next c => (all P n c).map (· ++ rs)
+    | .ended e w => some (.ended e w :: rs)
+    | .stopped => some (.stopped :: rs)
+    | .needs _ _ => none
+
+abbrev mem : Memory M := .none fun _ => []
+
+theorem all_to {P : Program (Graph.form M)} {a b : (forgetting what mem P).State} {t} (h : (forgetting what mem P).To a t b) {n : Nat} {rs : List Result} (ha : all P n a.1 = some rs) :
+    ∃ m rs', all P m b.1 = some rs' ∧ ∀ r ∈ rs', r ∈ rs := by
+  induction h generalizing n rs with
+  | here => exact ⟨n, rs, ha, fun _ h => h⟩
+  | @next s s' t u h _ ih =>
+    cases n with
+    | zero => cases ha
+    | succ n =>
+      obtain ⟨xs, ho, ha⟩ := Option.bind_eq_some_iff.1 ha
+      rcases h with h | ⟨d, hr, hf, _⟩
+      · have h : step P s.1 = .next s'.1 := next_none (Graph.form_maps M) h
+        rw [h] at ha
+        obtain ⟨ys, hx, rfl⟩ := Option.map_eq_some_iff.1 ha
+        obtain ⟨m, rs', hm, hs⟩ := ih hx
+        exact ⟨m, rs', hm, fun r hr => List.mem_append_left _ (hs r hr)⟩
+      · have hd := reuses_none (Graph.form_maps M) hr
+        have sub : ∀ r ∈ xs, r ∈ rs := by
+          intro r hr
+          split at ha
+          · obtain ⟨ys, _, rfl⟩ := Option.map_eq_some_iff.1 ha; exact List.mem_append_right _ hr
+          · cases ha; exact List.mem_cons_of_mem _ hr
+          · cases ha; exact List.mem_cons_of_mem _ hr
+          · cases ha
+        rw [hd] at hf
+        have there {c c' : Conf (Graph.form M)} (hf : Forgets what c c') : other c = some c' := by
+          cases hf with
+          | runs h hv => simp only [other, h, hv, Option.map_some]
+          | gives h => simp only [other, h]
+        have rest : all P n s'.1 = some xs := by rw [there hf] at ho; exact ho
+        obtain ⟨m, rs', hm, hs⟩ := ih rest
+        exact ⟨m, rs', hm, fun r hr => sub r (hs r hr)⟩
+  | @gets s g x => exact (x : Empty).elim
+
+/-- A program isn't covered when its run comes to something that the other one never comes to. -/
+theorem not_covered {P Q : Program (Graph.form M)} (n : Nat) {e : End Nat} {w : List Nat} {rs : List Result} (hQ : run Q n (call (Graph.form M) []) = some (.ended e w))
+    (hP : all P n (call (Graph.form M) []) = some rs) (hr : .ended e w ∉ rs) (hs : .stopped ∉ rs) :
+    ¬Covers (.equal M) (.does (.call 0) [] []) (forgetting what mem P) (reusing mem Q) := by
+  intro h
+  -- what the first one comes to is among these
+  have found {t b r} (ht : (forgetting what mem P).To (call (Graph.form M) [], .none mem) t b)
+      (hb : (∃ e w, step P b.1 = .ended e w ∧ r = .ended e w) ∨ step P b.1 = .stopped ∧ r = .stopped) : r ∈ rs := by
+    obtain ⟨m, rs', hm, hs⟩ := all_to ht hP
+    refine hs _ ?_
+    cases m with
+    | zero => cases hm
+    | succ m =>
+      obtain ⟨_, _, hm⟩ := Option.bind_eq_some_iff.1 hm
+      rcases hb with ⟨e, w, hb, rfl⟩ | ⟨hb, rfl⟩ <;> rw [hb] at hm <;> cases hm <;> exact List.mem_cons_self
+  obtain ⟨t, d, _, hd, hend⟩ := shows_to (run_shows hQ)
+  obtain ⟨o, _, hd⟩ := To.nothing (mem := mem) hd (.none mem) fun _ h => h
+  cases hend with
+  | ended hend =>
+    rcases h.shows (b := (d, o)) hd (.ended ⟨(d, o), .nothing, hend⟩) with ⟨t', a, _, s', _, ha, hs', hm⟩ | ⟨_, _, t', a, _, _, ha, x, hx, hst⟩
+    · cases hm with
+      | ended he hw =>
+        cases he.eq; cases hw
+        cases hs' with
+        | ended hs' =>
+          obtain ⟨x, hx, hst⟩ := hs'
+          rw [reuses_none (Graph.form_maps M) hx] at hst
+          exact hr (found ha (.inl ⟨_, _, hst, rfl⟩))
+    · rw [reuses_none (Graph.form_maps M) hx] at hst
+      exact hs (found ha (.inr ⟨hst, rfl⟩))
+
+/-- React has forgotten: that's what the source can do. -/
+example : Covers (.equal M) (.does (.call 0) [] []) (forgetting what mem (program asks)) (reusing mem (Forget.program what (program asks))) :=
+  Forget.covers (fun f i k h => by unfold what at h; split at h <;> cases h; rename_i hi; exact ⟨_, _, _, _, hi, nofun⟩) _ _
+
+/-- This one prints 1 twice. -/
+def twice : Function → Function :=
+  let two (i : Instr Op) : List (Instr Op) := [{ i with lvalue := v 9, action := .op (.call 2) [] }, { i with action := .op (.call 2) [] }]
+  eachBlock fun b => { b with instrs := b.instrs.flatMap fun i => if isAsked i then two i else [i] }
+/-- This one doesn't call the function, and takes another value. -/
+def never : Function → Function := eachBlock fun b => { b with instrs := b.instrs.map fun i => if isAsked i then { i with action := .op (.number 0) [] } else i }
+
+example : ¬Covers (.equal M) (.does (.call 0) [] []) (forgetting what mem (program asks)) (reusing mem (program (twice asks))) :=
+  not_covered (rs := [.ended (.value 7) [], .ended (.value 7) [1]]) 40 (e := .value 7) (w := [1, 1]) (by decide +kernel) (by decide +kernel) (by decide) (by decide)
+example : ¬Covers (.equal M) (.does (.call 0) [] []) (forgetting what mem (program asks)) (reusing mem (program (never asks))) :=
+  not_covered (rs := [.ended (.value 7) [], .ended (.value 7) [1]]) 20 (e := .value 0) (w := []) (by decide +kernel) (by decide +kernel) (by decide) (by decide)
+
+end Forgets
 
 /-! ## All passes together -/
 

@@ -219,6 +219,14 @@ partial def usesOf (reactive : Nat → Bool) (isInner : Bool) (f : Graph.Functio
         uses := uses ++ inside.filter (isNew own)
       | .startMemoize _ wanted loc =>
         if !isInner then
+          -- where a pass reads a dependency before, this is what it reads
+          let origins := (← get).origins
+          let wanted := wanted.filterMap fun d => match d.root with
+            | .inr _ => some d
+            | .inl x => match origins[x.id]? with
+              | some (.one (.variable y p _)) => some { d with root := .inl y, path := p ++ d.path }
+              | some (.one (.outside n)) => some { d with root := .inr n }
+              | _ => if (A.context.name x.decl).isSome then some d else none
           memo := some (wanted, loc)
           uses := []
           own := {}

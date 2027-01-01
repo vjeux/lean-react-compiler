@@ -34,6 +34,8 @@ inductive Ty where
   | iter | chars
   /-- `/a/g`, which knows where it stopped. -/
   | pattern
+  /-- A handler for an event. -/
+  | click
 deriving BEq, Repr, Inhabited
 
 def Ty.isObject : Ty → Bool
@@ -87,8 +89,9 @@ def fresh (x : String) : Gen String := modifyGet fun s => (s!"{x}{s.next}", { s 
 
 def newGroup : Gen Nat := modifyGet fun s => (s.next + 1, { s with next := s.next + 1 })
 
-/-- These objects are in one another now. -/
+/-- These objects are in one another now. Group 0 is that of what comes from outside, and keeps its number. -/
 def join (a b : Nat) : Gen Unit := modify fun s =>
+  let (a, b) := if a == 0 then (b, a) else (a, b)
   let to (g : Nat) : Nat := if g == a then b else g
   { s with vars := s.vars.map (fun v => { v with group := to v.group }), frozen := (s.frozen.map to).eraseDups }
 
@@ -186,7 +189,7 @@ partial def expr (t : Ty) (n : Nat) : Gen Text := do
     pick [(3, return (s!"{xs}.values()", [← newGroup])), (1, return (s!"{xs}[Symbol.iterator]()", [← newGroup])), (1, return (s!"new Set({xs}).values()", [← newGroup])), (1, return (s!"counting({← of .num})", [← newGroup]))]
   | .chars => do let (s, _) ← expr .str n; return (s!"{s}[Symbol.iterator]()", [← newGroup])
   | .pattern => return (← one ["/a/g", "/t/g", "/./y"], [← newGroup])
-  | .setter | .ref | .rest => return plain "null"
+  | .setter | .ref | .rest | .click => return plain "null"
 
 /-- With a parameter of a function. What a function does when it's called is only reading, so it can use all variables. -/
 partial def inside {α : Type} (x : String) (t : Ty) (g : Gen α) : Gen α := block do
@@ -206,7 +209,9 @@ partial def element (n : Nat) : Gen Text := do
     freeze e.2
     return e
   let title ← if ← chance 30 then some <$> expr .str m else pure none
-  let click ← if ← chance 30 then some <$> handler m else pure none
+  let click ← if ← chance 30 then some <$> (do match ← varsOf .click with
+      | [] => handler m
+      | fs => if ← chance 70 then return (← one fs).name else handler m) else pure none
   let attributes := (title.toList.map fun t => s!"title: {t.1}") ++ click.toList.map fun f => s!"onClick: {f}"
   if (← chance 20) && n > 0 then
     let (o, gs) ← expr .thing m
@@ -234,7 +239,7 @@ end
 /-! ## Statements -/
 
 def declare (t : Ty) (kind : String) (e : Text) : Gen String := do
-  let x ← fresh (match t with | .num => "n" | .str => "s" | .bool => "b" | .nums => "xs" | .thing => "o" | .things => "ts" | .element => "e" | .fn => "f" | .setter => "set" | .ref => "r" | .rest => "rest" | .iter | .chars => "it" | .pattern => "re")
+  let x ← fresh (match t with | .num => "n" | .str => "s" | .bool => "b" | .nums => "xs" | .thing => "o" | .things => "ts" | .element => "e" | .fn => "f" | .setter => "set" | .ref => "r" | .rest => "rest" | .iter | .chars => "it" | .pattern => "re" | .click => "on")
   -- What is in one another is one group.
   let g ← match e.2 with
     | [] => pure 0
@@ -366,6 +371,65 @@ partial def statement (n : Nat) (inLoop : Bool := false) : Gen String := do
 
 end
 
+/-! ## What React calls -/
+
+/-- Each name in a text, with the one after a dot that follows it. A name after a dot, or before a colon, is that of a property. -/
+def namesIn (text : String) : List (String × String) :=
+  let isName (c : Char) : Bool := c.isAlphanum || c == '_'
+  let rec go : Nat → List Char → List Char → List (String × String)
+    | 0, _, _ | _, _, [] => []
+    | fuel + 1, before, c :: cs =>
+      if !isName c then go fuel (c :: before) cs else
+      let name := (c :: cs).takeWhile isName
+      let rest := (c :: cs).dropWhile isName
+      let path := match rest with
+        | '.' :: d :: ds => if isName d && ((d :: ds).dropWhile isName).head? != some '(' then .ofList ((d :: ds).takeWhile isName) else ""
+        | _ => ""
+      let isProperty := (match before with | '.' :: '.' :: _ => false | '.' :: _ => true | _ => false) || rest.head? == some ':'
+      (if isProperty then [] else [(String.ofList name, path)]) ++ go fuel (name.reverse ++ before) rest
+  go (text.length + 1) [] text.toList
+
+/-- A function that React calls, with the array of all that it uses from outside. It changes nothing there, and nobody changes any of it after that. With `says` it can say that it runs, but only
+when nothing in the array was made in this render: how often it runs then is no question of which object is which. -/
+def withArray (g : Gen String) (says : Bool := false) : Gen String := do
+  freeze (← captured)
+  modify fun s => { s with vars := s.vars.map fun v => { v with isLet := false } }
+  let vars := (← get).vars
+  let f ← block g
+  let used := (namesIn f).filter fun (x, _) => vars.any (·.name == x)
+  let isSure := used.all fun (x, _) => vars.any fun v => v.name == x && (!v.ty.isObject || ["items", "o", "things"].contains x)
+  let f ← if says && isSure && (← chance 50) then return ("() => { see(\"memo " ++ toString (← below 9) ++ "\");" ++ .ofList (f.toList.drop 7)) else pure f
+  let ds ← (used.map (·.1)).eraseDups.mapM fun x => do
+    let paths := (used.filter (·.1 == x)).map (·.2)
+    -- One property is enough when nothing else is used of it.
+    return if paths.eraseDups.length == 1 && paths.headD "" != "" && (← chance 40) then s!"{x}.{paths.headD ""}" else x
+  return s!"{f}, [{", ".intercalate ds}]"
+
+/-- `useMemo` and `useCallback`. -/
+def memo (n : Nat) : Gen String := do
+  let named (t : Ty) (e : String) : Gen String := do
+    let g ← newGroup
+    freeze [g]
+    declare t "const" (e, if t.isObject then [g] else [])
+  pick [
+    (3, do
+      let t ← one [Ty.num, .str, .nums, .nums, .thing, .things, .element]
+      let e ← withArray do return s!"() => ({(← expr t n).1})"
+      named t s!"useMemo({e})"),
+    (3, do
+      let t ← one [Ty.num, .nums, .nums, .thing, .things]
+      let e ← withArray (do
+        let first ← statements (n / 2) (1 + (← below 3))
+        let early ← if ← chance 30 then do let c := (← expr .bool 1).1; pure [s!"if ({c}) return {(← expr t (n / 2)).1};"] else pure []
+        return s!"() => \{ {" ".intercalate (first ++ early)} return {(← expr t n).1}; }") (says := true)
+      named t s!"useMemo({e})"),
+    (2, do
+      let e ← withArray do return (← expr .fn n).1
+      named .fn s!"useCallback({e})"),
+    (2, do
+      let e ← withArray (handler n)
+      named .click s!"useCallback({e})")]
+
 /-- A hook. What it gets and gives is there for good. -/
 def hook (n : Nat) : Gen String := do
   let num : Gen String := return (← expr .num n).1
@@ -401,7 +465,8 @@ def hook (n : Nat) : Gen String := do
       let x ← fresh "r"
       let e ← num
       add { name := x, ty := .ref }
-      return s!"const {x} = useRef({e});")]
+      return s!"const {x} = useRef({e});"),
+    (5, memo n)]
 
 /-- The component with this number. -/
 def component (seed : Nat) : String := (StateT.run (m := Id) (s := { seed := (UInt64.ofNat seed + 1) * 0x9E3779B97F4A7C15 }) do
@@ -439,13 +504,15 @@ let current = null, log = [], later = [], handlers = [];
 const see = (x) => { log.push(Object.is(x, -0) ? '-0' : String(x)); return x; };
 const instance = () => ({ caches: [], states: [], effects: [], nextCache: 0, nextState: 0, nextEffect: 0, parts: {} });
 function _c(n) { if (current === null) throw new RangeError('no render'); const i = current.nextCache++; if (i === current.caches.length) current.caches.push(Array(n).fill(empty)); return current.caches[i]; }
-function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+function _changed(a, b) { return a !== b ? a === a || b === b : a === 0 && 1 / a !== 1 / b; }
 function useState(x) {
   const me = current, i = me.nextState++;
   if (!(i in me.states)) { const s = me.states[i] = [typeof x === 'function' ? x() : x, (y) => { s[0] = typeof y === 'function' ? y(s[0]) : y; }]; }
   return [me.states[i][0], me.states[i][1]];
 }
 function useRef(x) { return useState({ current: x })[0]; }
+function useMemo(f, ds) { const me = current, i = me.nextState++, old = me.states[i]; if (old === undefined || ds.some((d, k) => !Object.is(d, old[1][k]))) me.states[i] = [f(), ds]; return me.states[i][0]; }
+function useCallback(f, ds) { return useMemo(() => f, ds); }
 function useEffect(f, ds) { const me = current, i = me.nextEffect++, old = me.effects[i]; me.effects[i] = ds; if (old === undefined || ds.some((d, k) => !Object.is(d, old[k]))) later.push(f); }
 function jsx(type, props, key) { return { type, props, key }; }
 function draw(x, parts, at) {

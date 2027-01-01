@@ -3,7 +3,7 @@
 // the caches in the order in which a render asks for them, and all places of a new one have the same in them.
 let caches = [], next = 0, states = [], nextState = 0;
 function _c(n) { if (next === caches.length) caches.push(Array(n).fill(caches)); return caches[next++]; }
-function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+function _changed(a, b) { return a !== b ? a === a || b === b : a === 0 && 1 / a !== 1 / b; }
 function useState(x) { const i = nextState++; if (!(i in states)) states[i] = typeof x === "function" ? x() : x; return [states[i], (y) => { states[i] = typeof y === "function" ? y(states[i]) : y; }]; }
 function jsx(type, props, key) { return { type, props, key }; }
 const jsxs = jsx;
@@ -129,6 +129,27 @@ function Todo({ items: initial, title = "Todo", onSave }) {
   return jsxs("section", { children: [jsxs("h1", { children: [title, " (", open.length, ")"] }), jsx("button", { onClick: () => { onSave(items); add("more"); }, children: "Save" }),
     jsx("ul", { children: open.map((item) => jsx("li", { children: item.text }, item.text)) })] });
 }
+// What is within `useMemo` and `useCallback`: one that the blocks remember, one that depends on less than all props, one without an array, and functions for a handler.
+function useMemo(f, ds) { const i = nextState++, old = states[i]; if (!old || !ds || ds.some((d, k) => !Object.is(d, old[1][k]))) states[i] = [f(), ds]; return states[i][0]; }
+const useCallback = (f, ds) => useMemo(() => f, ds);
+function Memo({ items, by }) {
+  const sorted = useMemo(() => { const all = [...items]; all.sort((a, b) => (a - b) * by); return all; }, [items, by]);
+  return jsx("p", { children: [sorted.join(" "), " of ", items.join(" ")] });
+}
+render(Memo, [{ items: [3, 1, 2], by: 1 }, { items: [3, 1, 2], by: -1 }, { items: [], by: 0 }, { items: [2], by: 0 }]);
+function Parts(props) {
+  const sum = useMemo(() => { if (!props.on) return 0; return props.list.a + props.list.b; }, [props.on, props.list.a, props.list.b]);
+  const all = useMemo(() => [props.list.a, sum]);
+  return jsxs("p", { children: [sum, "/", all.join("-")] });
+}
+render(Parts, [{ on: true, list: { a: 1, b: 2 } }, { on: true, list: { a: 1, b: 2 } }, { on: false, list: { a: 1, b: 2 } }, { on: true, list: { a: 2, b: 2 } }]);
+function Clicks({ step }) {
+  const [n, set] = useState(0);
+  const add = useCallback(() => set(n + step), [n, step]);
+  return jsx("button", { onClick: add, children: n });
+}
+render(Clicks, [{ step: 1 }, { step: 1 }, { step: 5 }, { step: 0 }, { step: 1 }], (x) => x.props.onClick());
+
 // What is asked for its next part is another one afterwards: an iterator, and a regular expression that looks further.
 function FirstOf({ users, title }) { const [first] = users.values(); return jsxs("p", { children: [title, first] }); }
 const users = new Map([[1, "Ada"], [2, "Grace"]]);

@@ -171,6 +171,10 @@ structure Counts where
   withBlocks : Nat := 0
   some_ : Nat := 0
   all_ : Nat := 0
+  /-- Calls of `useMemo` and `useCallback` in functions without a mistake, those that are left out, and functions where one stays. -/
+  calls : Nat := 0
+  dropped : Nat := 0
+  stay : List String := []
   /-- Why no block of a function can be remembered, whatever it is, with the function. -/
   alone : List (String × List String) := []
   /-- Why a block can't. -/
@@ -180,11 +184,15 @@ def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Boo
   let fs := (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main)).map fun (n, f) => (n, (if n == l.main then { f with kind } else f).markPredecessors)
   let named (d : Nat) : Bool := (l.names.lookup d).isSome
   modify fun c => { c with functions := c.functions + 1 }
-  match passes {} (fun d => l.names.lookup d) fs with
+  let treeOf (p : Passed) := (p.trees.lookup l.main).getD { body := [] }
+  let calls := (fs.head?.map fun (_, f) => (Forget.calls f named).length).getD 0
+  match chosen {} (fun d => l.names.lookup d) fs fun p => remember named p.look p.role (treeOf p) with
   | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {", ".intercalate (e.map (·.reason))}"] }
-  | .ok p =>
-    let some t := p.trees.lookup l.main | return
-    let r := remember named p.look p.role t
+  | .ok (p, r) =>
+    let t := treeOf p
+    if p.mistakes.isEmpty then
+      modify fun c => { c with calls := c.calls + calls, dropped := c.dropped + p.dropped.size }
+      if calls ≠ p.dropped.size then modify fun c => { c with stay := c.stay ++ [name] }
     if !p.mistakes.isEmpty then modify fun c => { c with mistakes := c.mistakes ++ [(name, (p.mistakes.map (·.reason)).eraseDups)] }
     if let .error why := accept fs { p with mistakes := [] } l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {", ".intercalate (why.map (·.reason))}"] }
     let ids := (stmtsBlocks t.body).map (·.1.id)
@@ -246,6 +254,8 @@ def main (dir : String) (only : Option String := none) : IO UInt32 := do
   (reasons c.alone).forM (IO.println ·)
   IO.println "why a block can't be:"
   (reasons c.why).forM (IO.println ·)
+  IO.println s!"{c.calls} calls of `useMemo` and `useCallback` in functions without a mistake, of which {c.dropped} are left out. One stays in {c.stay.length} functions"
+  if only.isSome then for s in c.stay do IO.println s!"  {s}"
   IO.println s!"{c.mistakes.length} functions with a mistake, which the compiler leaves alone:"
   (reasons c.mistakes).forM (IO.println ·)
   return 0

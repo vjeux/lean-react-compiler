@@ -563,7 +563,8 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .storeGlobal n x =>
     return [.mutateGlobal x (outside n i.loc), .assign x to]
   | .loadGlobal _ => return [.create to .global .global]
-  | .startMemoize .. | .finishMemoize .. => return (if env.config.preserveManualMemoization then i.action.reads.map (.freeze · .hookCaptured) else []) ++ primitive
+  | .startMemoize _ ds _ => return (if env.config.preserveManualMemoization then ds.filterMap fun d => d.root.getLeft?.map (.freeze · .hookCaptured) else []) ++ primitive
+  | .finishMemoize _ x => return (if env.config.preserveManualMemoization then [.freeze x .hookCaptured] else []) ++ primitive
   -- it knows where it stopped. The original takes it for a value like a number
   | .regExp => return if env.config.hiddenCode then [new to] else primitive
   | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive .. | .template _ | .unary .. | .unsupported => return primitive

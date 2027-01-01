@@ -17,7 +17,7 @@ if ($[1] === $[0] || _changed($[1], a)) {
 }
 const box = $[2];
 
-function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+function _changed(a, b) { return a !== b ? a === a || b === b : a === 0 && 1 / a !== 1 / b; }
 ```
 
 - `$[0]` is never written. In a new cache all places have the same in them, and so the first test says whether the block has never run.
@@ -69,7 +69,8 @@ def Tools.import_ (t : Tools) : Stmt := .importFrom { default_ := none, all := n
 /-- The second one. It's a declaration, so that it's there before the module runs. -/
 def Tools.declaration (t : Tools) : Stmt :=
   let inverse (x : String) : Expr := .binary .div (.num 1) (.name x)
-  let other : Expr := .binary .or (.binary .notSame (.name "a") (.name "b")) (.binary .and (.binary .same (.name "a") (.num 0)) (.binary .notSame (inverse "a") (inverse "b")))
+  let itself (x : String) : Expr := .binary .same (.name x) (.name x)
+  let other : Expr := .cond (.binary .notSame (.name "a") (.name "b")) (.binary .or (itself "a") (itself "b")) (.binary .and (.binary .same (.name "a") (.num 0)) (.binary .notSame (inverse "a") (inverse "b")))
   .func { name := some t.changed, arrow := false, async := false, generator := false, params := ["a", "b"].map fun x => .slot (.target (.name x)) none, rest := none, body := [.return_ (some other)] }
 
 /-! ## A block -/

@@ -23,12 +23,12 @@ def Op.gives? : Op → List (Option Primitive) → Option Primitive
   | .primitive p, [] => some p
   | .jsxText t, [] => some (.string t)
   | .typeCast, [p] => p
-  | .unary .void, [_] => some .undefined
+  | .unary .void, [_] | .startMemoize _, _ | .finishMemoize _, [] => some .undefined
   | _, _ => none
 
 /-- Whether it does nothing but give a constant, whatever its operands are. -/
 def Op.isIdle : Op → Bool
-  | .primitive _ | .jsxText _ | .unary .void => true
+  | .primitive _ | .jsxText _ | .unary .void | .startMemoize _ | .finishMemoize _ => true
   | _ => false
 
 /-- Whether a constant counts as true. What a fraction is rounded to isn't known here. -/
@@ -120,6 +120,8 @@ theorem gives_plan {op : Op} {cs : List (Option Primitive)} {c : Primitive} {vs 
   · subst h; cases hf with | const hf => cases hf; rfl
   · cases h
     cases hf with | any hf | const hf => cases hf; rfl
+  · cases h; cases vs <;> rfl
+  · cases hf; cases h; rfl
   · cases h
 
 theorem idle_plan {op : Op} (h : op.isIdle = true) (vs : List (Value M)) : (∃ p : Primitive, op.plan vs = .gives p.value) ∨ op.plan vs = .stops := by
@@ -135,6 +137,10 @@ theorem idle_plan {op : Op} (h : op.isIdle = true) (vs : List (Value M)) : (∃ 
     · exact .inr rfl
     · exact .inl ⟨.undefined, rfl⟩
     · exact .inr rfl
+  · exact .inl ⟨.undefined, by cases vs <;> rfl⟩
+  · cases vs with
+    | nil => exact .inl ⟨.undefined, rfl⟩
+    | cons => exact .inr rfl
   · cases h
 
 theorem isTrue_known {p : Primitive} {b : Bool} (h : p.isTrue? = some b) : isTrue (p.value : Value M) = b := by

@@ -52,10 +52,10 @@ def goes (s : State N.Const P Q) : Bool := match c.act s.left with
   | .runs op args .. => (N.gives op (args.map s.facts.leftConst)).isSome
   | _ => false
 
-/-- It can do so whatever is known. So it comes to the same point on all ways. -/
+/-- It can do so whatever is known. So it comes to the same point on all ways. An instruction with operands waits for the other one, which may not know what they are. -/
 def drifts (s : State N.Const P Q) : Bool := match c.act s.left with
   | .goes _ => true
-  | .runs op args .. => (N.gives op (args.map fun _ => none)).isSome
+  | .runs op args .. => args.isEmpty && (N.gives op []).isSome
   | _ => false
 
 /-- Whether it's at an entry. -/
@@ -162,7 +162,7 @@ def numbers {C : Type} (m : TreeMap Nat (Class C)) : TreeSet Nat := m.foldl (ini
   | .number n => s.insert n
   | _ => s
 
-/-- What matters from here on. A number that only one of the two functions has is of no use. -/
+/-- What matters from here on. A number that only one of the two functions has is of no use. In an entry it would do harm: this state can have a number there that isn't the same everywhere. -/
 def trim (s : State N.Const P Q) : State N.Const P Q :=
   let (live, live') := h.live s.left s.right
   let left := s.facts.left.filter fun x _ => live x
@@ -242,7 +242,7 @@ def run : Nat → List Nat → Table N.Const P Q → Except (String × Option (S
             | none => (work, t)
             | some e =>
               if s.facts.implies e.facts then (work, t)
-              else (if work.contains j then work else work ++ [j], { t with entries := t.entries.set! j { e with facts := meet N e.facts s.facts } })
+              else (if work.contains j then work else work ++ [j], { t with entries := t.entries.set! j (trim N h { e with facts := meet N e.facts s.facts }) })
         run n work t
 
 /-- What the check has to be told, or where it doesn't go on. -/

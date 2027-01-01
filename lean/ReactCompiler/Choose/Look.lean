@@ -146,6 +146,8 @@ deriving DecidableEq, Repr, Inhabited
 
 /-- React Compiler's options that matter here, with their defaults. -/
 structure Config where
+  /-- Calls of `useMemo` and `useCallback` are left out where the blocks remember the same. -/
+  dropManualMemoization : Bool := true
   /-- A call of `useMemo` or `useCallback` keeps at least what it kept. -/
   preserveManualMemoization : Bool := true
   /-- Hooks don't change what they get. -/

@@ -58,13 +58,16 @@ partial def without (p : Nat → Bool) (ss : List (Tree.Stmt Op Ask)) : List (Tr
 /-- After all passes, with as many blocks as the check accepts and a text can have, or with none. Of the regions that were given up only those are left that the check needs: each of them costs the
 text something, since nothing goes over its borders. A function with a mistake doesn't come through (spec 002 FR6). -/
 def Given.pass (g : Given) (tools : Option Memo.Tools) : Except Refusal Ready := do
-  let p ← passes {} (g.lowered.names.lookup ·) g.graphs
-  unless p.mistakes.isEmpty do throw p.mistakes
   let main := g.lowered.main
-  let some t := p.trees.lookup main | throw (Refusal.broken "there is no function")
-  let some tools := tools | return { passed := p, remembering := forget g.named p.look p.role t }
-  let fits (t : Tree.Function Op Ask) : Bool := (g.write (p.trees.map fun (n, u) => (n, if n == main then { t with body := without (fun _ => true) t.body } else u)) true (some tools)).isOk
-  let r := remember g.named p.look p.role t fits
+  let treeOf (p : Passed) : Tree.Function Op Ask := (p.trees.lookup main).getD { body := [] }
+  let some tools := tools | do
+    let p ← passes {} (g.lowered.names.lookup ·) g.graphs
+    unless p.mistakes.isEmpty do throw p.mistakes
+    return { passed := p, remembering := forget g.named p.look p.role (treeOf p) }
+  let (p, r) ← chosen {} (g.lowered.names.lookup ·) g.graphs fun p =>
+    let fits (t : Tree.Function Op Ask) : Bool := (g.write (p.trees.map fun (n, u) => (n, if n == main then { t with body := without (fun _ => true) t.body } else u)) true (some tools)).isOk
+    remember g.named p.look p.role (treeOf p) fits
+  unless p.mistakes.isEmpty do throw p.mistakes
   let fine (body : List (Tree.Stmt Op Ask)) : Bool := let t := { r.tree with body }; Blocks.check p.role (Blocks.propose p.role t) t
   let none_ := without (fun _ => true) r.tree.body
   let body := if fine none_ then none_ else ((Choose.scopesIn r.tree.body).map (·.id)).foldl (init := r.tree.body) fun body k =>

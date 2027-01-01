@@ -226,9 +226,9 @@ inductive Op where
   | destructure (pattern : Pattern)
   /-- No arguments. -/
   | debugger
-  /-- Where a call of `useMemo` or `useCallback` was, number `id`: the values that it depended on. They do nothing. -/
-  | startMemoize (id : Nat) (dependencies : Option (List (List PathStep)))
-  /-- Where it ended: the value. -/
+  /-- What is there instead of the array for a call of `useMemo` or `useCallback` that was left out (`Code/Forget.lean`): what was in it. It does nothing. `id` is the variable of the call. -/
+  | startMemoize (id : Nat)
+  /-- Where the value of that call was there. No arguments. The value is in the instruction before this one, a copy, so that nobody has to read it here. It does nothing either. -/
   | finishMemoize (id : Nat)
   /-- Something that the compiler doesn't know. -/
   | unsupported (what : String)

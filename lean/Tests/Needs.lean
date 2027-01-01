@@ -74,10 +74,8 @@ structure Count where
 
 def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) : StateM Count Unit := do
   let fs := (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main)).map fun (n, f) => (n, (if n == l.main then { f with kind } else f).markPredecessors)
-  let .ok p := passes {} (fun d => l.names.lookup d) fs | return
+  let .ok (p, r) := chosen {} (fun d => l.names.lookup d) fs fun p => remember (fun d => (l.names.lookup d).isSome) p.look p.role ((p.trees.lookup l.main).getD { body := [] }) | return
   if !p.mistakes.isEmpty then return
-  let some t := p.trees.lookup l.main | return
-  let r := remember (fun d => (l.names.lookup d).isSome) p.look p.role t
   for (s, body) in stmtsBlocks r.tree.body do
     let needs := ((ofStmts p r.guide s.id body).eraseDups.toArray.qsort (· < ·)).toList
     let line := if needs.isEmpty then "nothing else" else ", ".intercalate needs

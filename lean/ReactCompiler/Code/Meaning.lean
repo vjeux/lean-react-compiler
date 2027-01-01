@@ -249,8 +249,7 @@ def Op.plan : Op → List (Value M) → Plan M
   | .updateContext isPrefix increments, [env] => .runs n%"React.UpdateContext" [env, .bool isPrefix, .bool increments]
   | .destructure (.array items), [v] => .runs n%"React.ArrayPattern" [v, .rest (items.map Item.kind)]
   | .destructure (.object names rest), [v] => .runs n%"React.ObjectPattern" [v, .rest (names.map Property.key), .bool rest]
-  | .startMemoize _ _, _ => .gives .undefined
-  | .finishMemoize _, [_] => .gives .undefined
+  | .startMemoize _, _ | .finishMemoize _, [] => .gives .undefined
   -- No meaning yet.
   | .metaProperty _ _, _ | .taggedTemplate _, _ | .await, _ | .debugger, _ | .unsupported _, _ => .stops
   -- Not the operands that the instruction has.
