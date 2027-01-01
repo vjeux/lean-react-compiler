@@ -226,11 +226,13 @@ partial def lines (n : Nat) (later : List (String × Bool)) (left : Nat) (now : 
     else return (← stmt n) :: (← lines n later (left - 1) now)
 
 partial def stmt (n : Nat) : Gen Stmt := do
+  -- Nobody writes `x;`, and a function that reads a variable for nothing keeps it.
+  let shown (e : Expr) : Stmt := .expr (if e matches .name _ then call "see" [e] else e)
   let p ← around
   let small := n / 2
-  if p.depth > 7 || n < 2 then return .expr (← expr n)
+  if p.depth > 7 || n < 2 then return shown (← expr n)
   pick [
-    (8, return .expr (← expr n)),
+    (8, return shown (← expr n)),
     -- A `var` is a variable of the whole function, so that it needs a name that nothing else has. It can be declared more than once.
     (2, return .decl .var [.slot (.target (.name (← one ["v", "w"]))) (← perhaps 70 (expr n))]),
     (1, return .expr (.assign none (.target (.name (← one ["v", "w"]))) (← expr small))),
@@ -357,9 +359,9 @@ def outcome (r : Ready) (seed : Nat) : Outcome := Id.run do
   | .ok g =>
     let b := r.asIs (Facts.Syntax.print (withFunctions s [(name, g)]))
     if b.toOption != some a then return .wrong s!"  {text f}\n  {text g}\n{difference "printed again" b}"
-    match (compiled s).lookup name with
-    | none => return .unprinted s!"after the passes\n  {text f}"
-    | some g =>
+    match ((compile s).lookup name).getD (.error "it isn't there") with
+    | .error why => return .unprinted s!"after the passes, {why}\n  {text f}"
+    | .ok g =>
       let b := r.asIs (Facts.Syntax.print (withFunctions s [(name, g)]))
       if b.toOption == some a then return .same
       return .wrong s!"  {text f}\n  {text g}\n{difference "compiled" b}"

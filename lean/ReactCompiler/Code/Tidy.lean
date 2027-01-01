@@ -59,7 +59,18 @@ partial def lookStmt (path : Path) (s : Stmt) : Look Stmt := do
   | .decl _ ds => declares path (Scopes.boundInAll ds); (look path).inStmt s
   | .for_ (some (.decl _ ds)) .. => let p ← inner path; declares p (Scopes.boundInAll ds); (look p).inStmt s
   | .forIn (.decl _ q _) .. | .forOf _ (.decl _ q _) .. => let p ← inner path; declares p (Scopes.boundIn q); (look p).inStmt s
-  | .try_ _ handler _ => let p ← inner path; declares p ((handler.bind (·.param)).elim [] Scopes.boundIn); (look p).inStmt s
+  | .try_ body handler final =>
+    let handler ← handler.mapM fun h => do
+      -- The variable of `catch` and those of its block can't have the same name.
+      let p ← inner path
+      declares p (h.param.elim [] Scopes.boundIn)
+      return { h with param := ← (look p).patternMaybe h.param, body := ← h.body.mapM (lookStmt p) }
+    return .try_ (← (look path).stmts body) handler (← final.mapM (look path).stmts)
+  | .switch e cases =>
+    let e ← (look path).expr e
+    -- All cases are one block.
+    let p ← inner path
+    return .switch e (← cases.mapM fun c => return { c with test := ← c.test.mapM (look p).expr, body := ← c.body.mapM (lookStmt p) })
   | s => (look path).inStmt s
 end
 

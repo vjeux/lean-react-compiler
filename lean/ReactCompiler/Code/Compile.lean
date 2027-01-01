@@ -85,8 +85,17 @@ def trees (named : Nat → Bool) (fs : Functions) : Except String (List (Fn × T
   let t' := t.pruneUnusedLabels
   return (f, if Tree.agrees known t t' then t' else t)
 
-/-- Whether a function that was written says the same as the graphs that it was made from. -/
-def comesBack (outside : String → Global) (strict : Bool) (isExpr : Bool) (fs : Functions) (main : Fn) (shape : FunctionShape) (new : Func) : Except String Unit := do
+/-- The function that a text is, with the text of a function that was printed. -/
+def readFunc (strict : Bool) (f : Func) : Except String Func := do
+  let src := Facts.Syntax.print ((if strict then [.directive (Facts.Source.ofString "\"use strict\"")] else []) ++ [.expr (.func f)])
+  let tree ← (parseScript src).mapError reprStr
+  match (← viewOf src tree).getLast? with
+  | some (.expr (.func f)) => return f
+  | _ => throw "another statement"
+
+/-- The function that the text of a new one is, when it says the same as the graphs that it was made from. -/
+def comesBack (outside : String → Global) (strict : Bool) (isExpr : Bool) (fs : Functions) (main : Fn) (shape : FunctionShape) (new : Func) : Except String Func := do
+  let new ← (readFunc strict new).mapError ("what comes out can't be read again: " ++ ·)
   let l ← (lower new isExpr outside (strict := strict)).mapError ("what comes out can't be read again: " ++ ·)
   unless l.shape == shape do throw "what comes out has another name, or takes its arguments otherwise"
   let old := main :: functionsIn fs 100 main
@@ -95,8 +104,9 @@ def comesBack (outside : String → Global) (strict : Bool) (isExpr : Bool) (fs 
   let map := .ofList (again.zip old)
   for (f, g) in old.zip again do
     match fs.lookup f, l.functions.lookup g with
-    | some f, some g => (Graph.agreesApart known f (renumber map g)).mapError ("what comes out says something else: " ++ ·)
+    | some f, some g => (Graph.agreesApart known f (renumber map g)).mapError ("what comes out says something else, " ++ ·)
     | _, _ => throw "what comes out has other functions"
+  return new
 
 /-- What came of a function. -/
 inductive Verdict where
@@ -113,10 +123,7 @@ def compileFunction (outside : String → Global) (strict : Bool) (t : Top) : Ex
   -- The function itself comes first, since the passes that rename variables go from the outside to the inside.
   let fs := optimize named (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main))
   let ts ← trees named fs
-  let write (isShort : Bool) : Except String Func := do
-    let new ← codegen ts l.main l.names l.variables l.shape t.func.name isShort
-    comesBack outside strict t.isExpr fs l.main l.shape new
-    return new
+  let write (isShort : Bool) : Except String Func := codegen ts l.main l.names l.variables l.shape t.func.name isShort >>= comesBack outside strict t.isExpr fs l.main l.shape
   write true <|> write false
 
 /-- A module in which the functions that `mode` wants are compiled, and what came of each. -/

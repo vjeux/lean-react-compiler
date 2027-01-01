@@ -352,6 +352,10 @@ partial def expr (e : Expr) (name : String := "") : M Place := do
       return .goto .break next.id
     continueWith (.sequence block next.id) next
     return result
+  | .member (.object [.value (.name x) (.func f)]) false (.computed (.str y)) =>
+    -- `{ x: () => … }["x"]` is how `codegen` gives a function a name.
+    if f.name.isNone && x != "__proto__" && Source.ofString x == y then function f (.ofString x) (if f.arrow then .arrow else .expression)
+    else load (← expr (.object [.value (.name x) (.func f)])) (← key (.computed (.str y)))
   | .member e false k =>
     let o ← expr e
     load o (← key k)
@@ -745,9 +749,11 @@ partial def assignWithDefault (kind : Kind) (p : Facts.Syntax.Pattern) (init : O
 partial def function (f : Func) (name : Utf16) (form : FunctionForm) : M Place := do
   if f.async then unsupported "an async function"
   if f.generator then unsupported "a generator"
-  let captured ← capturedBy f
+  -- They are in the order in which they're declared. That of their uses can change when some go away.
+  let captured := (← (← capturedBy f).mapM fun x => return (x, ← placeOf x)).mergeSort fun a b => a.2.decl ≤ b.2.decl
+  let args := captured.map (·.2)
+  let captured := captured.map (·.1)
   let strict := (← get).strict || hasUseStrict f.body
-  let args ← captured.mapM placeOf
   let fn ← body f captured strict
   let shape := shapeOf f name form strict
   run (if form == .method then .objectMethod fn shape else .function fn shape) args

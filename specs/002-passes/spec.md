@@ -132,6 +132,7 @@ These can't be written in the right order yet, and the function is left alone: a
 - `o.m(a)`, `o.k += a`, `o[k]++` and `o.k ??= a` are several instructions, and become one expression again. Where something came between them that can't stand there, the function is left alone.
 - A variable that is used outside of the block that declares it is declared further out.
 - A function keeps its `name`, where another name for its variable would change it: `function f() { … }` with its own name, or `{ f: () => x }["f"]`.
+- A function keeps what it captures, also when a pass has dropped what it did with that: `function () { …; return x; y }`. The captured variables are in the order of their declarations.
 - At the end a pattern gets its defaults back, a parameter that the first line takes apart becomes the pattern, and a variable gets the name that it has in the source, where that hides nothing (`Code/Tidy.lean`).
 - Some instructions have no text yet: those of an iterator, and blocks that are remembered.
 

@@ -207,6 +207,17 @@ def freshTemporary : M String := do
   modify fun s => { s with taken := s.taken.insert s!"t{i}" }
   return s!"t{i}"
 
+/-- This name, or one like it when something else has it. -/
+def freshLike (x : String) : M String := do
+  let s ← get
+  let mut y := x
+  let mut i := 0
+  while s.taken.contains y do
+    y := s!"{x}_{i}"
+    i := i + 1
+  modify fun s => { s with taken := s.taken.insert y }
+  return y
+
 def nameOf (x : Nat) : M String := do
   match (← get).names[x]? with
   | some y => return y
@@ -318,7 +329,14 @@ def takeOne (x : Nat) (bound : Bool := false) : M Waiting := do
 
 /-- The value of an instruction, for whoever uses it. -/
 def gives (x : Option Place) (e : Expr) (name : Option String := none) (idle : Bool := isPlain e) (bound : Option String := none) : M Unit := do
-  let unused : M Unit := if idle then pure () else effect ({ id := 0, expr := e, name } : Waiting).here
+  let w : Waiting := { id := 0, expr := e, name }
+  let unused : M Unit := if idle then pure () else
+    match e, name with
+    -- A function that nobody uses has its name from a variable.
+    | .func _, some m => if Facts.Syntax.isIdentifier m then do
+        if ← isWithin then effect w.here else flush; declare (← freshLike m) w
+      else effect w.here
+    | _, _ => effect w.here
   match x with
   | none => unused
   | some x =>
@@ -445,7 +463,7 @@ partial def instr (i : Tree.Instr Op Ask) : M Unit := do
   match ownParts i, i.value with
   | some is, _ => instrs is
   | none, .action a => action i.lvalue a
-  | none, v => let w ← value v; gives i.lvalue w.expr w.name
+  | none, v => let w ← value v; gives i.lvalue w.expr w.name w.idle w.bound
 
 partial def action (x : Option Place) : Action Op → M Unit
   | .load y => do
@@ -643,7 +661,14 @@ partial def function (fn : Fn) (shape : FunctionShape) (captured : List Nat) : M
       refuse "a function that captures a variable that is made within an expression"
   let (g, after) ← ((body f shape known).run (← read)).run { before with names }
   modify fun s => { s with taken := after.taken, late := after.late }
-  return .func g
+  -- A function keeps what it captures, also when nothing in it is done with that any more. Code that never runs says so.
+  let has := Tidy.occurrences g
+  let kept : List String := captured.filterMap fun y => match (before.known[y]? : Option Expr), before.names[y]? with
+    | some (Expr.name n), _ | none, some n => if has.contains n then none else some n
+    | _, _ => none
+  if kept.isEmpty then return .func g
+  let ends := g.body.getLast?.any fun | .return_ _ | .throw _ => true | _ => false
+  return .func { g with body := g.body ++ (if ends then [] else [.return_ none]) ++ [.expr (match kept with | [n] => .name n | ns => .seq (ns.map .name))] }
 
 partial def body (f : Tree.Function Op Ask) (shape : FunctionShape) (known : HashMap Nat Expr := {}) : M Func := do
   modify fun s => { names := s.names, free := s.free, taken := s.taken, late := s.late, loose := s.loose, known, counts := countsOf f }
@@ -1047,6 +1072,9 @@ def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names :
     Except String Func := do
   let some f := functions.lookup main | throw "no function"
   let globals : HashSet String := .ofList (globalsOf (functions.map (·.2)) ++ name.toList)
+  -- A variable that the passes have dropped leaves its name to others.
+  let there : HashSet Nat := functions.foldl (init := {}) fun s (_, f) => let c := Codegen.countsOf f; (c.uses.keys ++ c.writes.keys).foldl .insert s
+  let names := names.filter fun (i, _) => there.contains i
   let given := names
   let (taken, names) := names.foldl (init := (globals, ({} : HashMap Nat String))) fun (taken, names) (i, x) => Id.run do
     let mut y := x

@@ -134,9 +134,11 @@ def again (name : String) (l : Lowered) : Except String Func := do
   codegen trees l.main l.names l.variables l.shape (some name)
 
 /-- What the compiler makes of the functions of a script, all passes included, with their names. -/
-def compiled (script : Script) : List (String × Func) := script.filterMap fun
-  | .func f => f.name.bind fun x => (compileFunction .global (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name }).toOption.map (x, ·)
+def compile (script : Script) : List (String × Except String Func) := script.filterMap fun
+  | .func f => f.name.map fun x => (x, compileFunction .global (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name })
   | _ => none
+
+def compiled (script : Script) : List (String × Func) := (compile script).filterMap fun (x, f) => f.toOption.map (x, ·)
 
 /-- The script with other functions in the place of some. -/
 def withFunctions (script : Script) (fs : List (String × Func)) : Script := script.map fun
