@@ -179,7 +179,7 @@ partial def called (E : Env Op Ask) (f : Graph.Function Op Ask) : StateM Calls (
       | .call callee args => match temps[callee.id]? with
         | some n => out := out.insert n
         | none => if (E.types.hook? callee).isSome then out := out.insertMany (given (args.filterMap fun | .one x => some x | _ => none))
-      | .jsx _ _ attributes children => out := out.insertMany (given ((attributes.filter (·.1.isSome)).map Prod.snd ++ children))
+      | .jsx _ _ attributes children _ => out := out.insertMany (given ((attributes.filter (·.1.isSome)).map Prod.snd ++ children))
       | .function n => if let some g := E.inner n then
           let more ← called E g
           modify fun s => { s with calls := s.calls.insert n ((s.calls.getD n {}).insertMany more) }

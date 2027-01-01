@@ -76,6 +76,8 @@ inductive Look where
   | storeGlobal (name : String) (x : Place)
   | loadProperty (object : Place) (name : Property)
   | loadElement (object key : Place)
+  /-- It writes the name of the property, too. -/
+  | loadForUpdate (object key target : Place)
   | storeProperty (object : Place) (name : Property) (x : Place)
   | storeElement (object key x : Place)
   | deleteProperty (object : Place) (name : Property)
@@ -83,6 +85,8 @@ inductive Look where
   | array (elements : List Arg)
   /-- `keys` are the names that are computed, and `members` the values. -/
   | object (keys members : List Place)
+  /-- More members for an object that isn't complete, which is the value as well. -/
+  | extend (object : Place) (keys members : List Place)
   | pattern (kind : Kind) (isArray : Bool) (parts : List Part) (x : Place)
   | call (callee : Place) (args : List Arg)
   | callMethod (receiver method : Place) (args : List Arg)
@@ -91,15 +95,20 @@ inductive Look where
   /-- Functions are numbers. -/
   | function (fn : Nat)
   | objectMethod (fn : Nat)
-  /-- `tag` is there for a component. An attribute without a name is a spread. -/
-  | jsx (tag : Option Place) (tagName : String) (attributes : List (Option String × Place)) (children : List Place)
-  | jsxFragment (children : List Place)
+  /-- `tag` is there for a component. An attribute without a name is a spread. `parts` are objects that are only there for this, such as the array of its children. -/
+  | jsx (tag : Option Place) (tagName : String) (attributes : List (Option String × Place)) (children : List Place) (parts : List Place := [])
+  | jsxFragment (children : List Place) (parts : List Place := [])
   | await (x : Place)
   | getIterator (x : Place)
   /-- Gives the next element of `x`. -/
   | iteratorNext (iterator x : Place)
   /-- Gives a name. -/
   | nextPropertyOf (x : Place)
+  /-- An iterator over the names of the properties. -/
+  | getProperties (x : Place)
+  /-- Writes the next element of `collection`, or the next name without one. The value says whether there is one. -/
+  | advance (iterator : Place) (collection : Option Place) (target : Place)
+  | close (iterator : Place)
   | regExp
   | metaProperty
   | debugger

@@ -75,7 +75,11 @@ def plain (E : Env Op Ask) (n : Nat) (a : Action Op) (to : Option Place) : List 
   let changed := (all.filter fun x => x.effect matches .capture | .store | .mutateMaybe | .mutateIteratorMaybe | .mutate | .unknown).map (·, Level.memoized)
   let calls (callee : Place) := if ((E.types.signature? (E.types.get callee)).map Call.noAlias).getD false then (to .memoized, []) else (to .memoized ++ changed, all)
   match E.context.look { id := n, lvalue := default, action := a } with
-  | .jsx .. | .jsxFragment _ => (to .memoized, all)
+  | .jsx .. | .jsxFragment .. => (to .memoized, all)
+  | .advance it x y => ((y, .conditional) :: to .conditional, it :: x.toList)
+  | .getProperties x => (to .conditional, [x])
+  | .close _ => (to .never, [])
+  | .loadForUpdate x _ y => ((y, .conditional) :: to .conditional, [x])
   | .nextPropertyOf _ | .startMemoize .. | .finishMemoize .. | .debugger | .deleteElement .. | .deleteProperty .. | .loadGlobal _ | .metaProperty | .template _ | .primitive _ | .jsxText | .binary .. | .unary _ =>
     if E.config.preserveManualMemoization then (to .conditional, all) else (to .never, [])
   | .await x | .typeCast x | .getIterator x | .load x | .loadContext x | .loadProperty x _ | .loadElement x _ => (to .conditional, [x])
@@ -91,7 +95,7 @@ def plain (E : Env Op Ask) (n : Nat) (a : Action Op) (to : Option Place) : List 
       | .one _ y => (y, Level.conditional)
       | .rest y => (y, .memoized), [x])
   | .taggedTemplate f | .call f _ | .callMethod _ f _ => calls f
-  | .regExp | .objectMethod _ | .function _ | .array _ | .new .. | .object .. | .storeProperty .. => (changed ++ to .memoized, all)
+  | .regExp | .objectMethod _ | .function _ | .array _ | .new .. | .object .. | .extend .. | .storeProperty .. => (changed ++ to .memoized, all)
   | .unsupported => (to .never, [])
 
 mutual

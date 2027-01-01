@@ -149,6 +149,7 @@ def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Ty
           calls := calls ++ [e]
           time := time + 1
         | .immutableCapture .. | .freeze .. | .apply .. => pure ()
+    if let .try _ (some x) .. := b.last then if !s.nodes.contains x.id then s := s.make x
     for (t, x, y) in later.getD b.id [] do s := s.link t .alias false x y
     if let .return _ x := b.last then
       s := s.link time .alias false x f.returns
@@ -204,6 +205,9 @@ def inferMutationAliasingRanges {Op Ask : Type} (C : Context Op Ask) (types : Ty
         | .store k x y => .store k (write x) (read y)
         | .declare k x => .declare k (write x)
         | .op o xs k ys => .op o (xs.map read) k (ys.map write) } :: instrs
+    if let .try _ (some x) .. := b.last then
+      let own := r.getD x.id ⟨0, 0⟩
+      if own.first = 0 then r := r.insert x.id ⟨b.lastId, if own.stop = 0 then b.lastId + 1 else own.stop⟩
     let last := b.last.mapPlaces fun x => { x with effect := if b.last matches .return .. then (if isInner then .read else .freeze) else .read }
     blocks := { b with phis := phis.reverse, instrs := instrs.reverse, last } :: blocks
   -- what a call gives, and what it puts into what

@@ -77,6 +77,13 @@ partial def giveUp (p : Scope Ask → Bool) (ss : List (Stmt Op Ask)) : List (St
   | .terminal t l n loc => .terminal (Id.run (inside (fun _ => pure ()) (fun _ => pure ()) (fun b => pure (giveUp p b)) t)) l n loc
   | s => s
 
+/-- Without the scopes that were given up within others. Their instructions belong to the scope around them. -/
+partial def dissolve (within : Bool) (ss : List (Stmt Op Ask)) : List (Stmt Op Ask) := ss.flatMap fun
+  | .scope s body => [.scope s (dissolve true body)]
+  | .prunedScope s body => if within then dissolve true body else [.prunedScope s (dissolve false body)]
+  | .terminal t l n loc => [.terminal (Id.run (inside (fun _ => pure ()) (fun _ => pure ()) (fun b => pure (dissolve within b)) t)) l n loc]
+  | s => [s]
+
 /-- All scopes of a tree, also those that were given up. -/
 partial def scopesIn (ss : List (Stmt Op Ask)) : List (Scope Ask) := ss.flatMap fun
   | .scope s body | .prunedScope s body => s :: scopesIn body

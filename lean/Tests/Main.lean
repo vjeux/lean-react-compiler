@@ -1,6 +1,7 @@
 import Tests.Fixtures
 import Tests.Random
 import Tests.Passes
+import Tests.Blocks
 import Tests.Original.Main
 import Tests.Runs
 
@@ -47,6 +48,8 @@ def main (args : List String) : IO UInt32 := do
   | ["random", first, count] => Random.main (first.toNat?.getD 0) (count.toNat?.getD 0)
   | ["fixtures", dir] => Fixtures.main dir
   | ["flow", dir] => Passes.main dir
+  | ["blocks", dir] => Blocks.main dir
+  | ["blocks", dir, name] => Blocks.main dir (some name)
   | ["original", dir] => Original.main dir none 12
   | ["original", dir, name] => Original.main dir (some name) 1000
   | _ =>

@@ -27,7 +27,7 @@ def note (C : Context Op Ask) (isInside : Bool) (i : Tree.Instr Op Ask) (s : Sta
     let add (m : TreeSet Nat) := if m.contains x.id then to.foldl (fun m y => m.insert y.id) m else m
     { fresh := add s.fresh, lost := add s.lost }
   match C.lookAt i with
-  | some (.array _) | some (.object ..) | some (.jsx ..) | some (.jsxFragment _) | some (.new ..) => i.lvalue.toList.foldl (init := s) fun s x =>
+  | some (.array _) | some (.object ..) | some (.jsx ..) | some (.jsxFragment ..) | some (.new ..) => i.lvalue.toList.foldl (init := s) fun s x =>
     { fresh := s.fresh.insert x.id, lost := if isInside then s.lost else s.lost.insert x.id }
   | some (.store _ x y) => copies y [x]
   | some (.load x) => copies x i.lvalue.toList

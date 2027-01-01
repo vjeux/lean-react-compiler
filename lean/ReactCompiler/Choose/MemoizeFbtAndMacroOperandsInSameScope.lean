@@ -51,8 +51,8 @@ def memoizeFbtAndMacroOperandsInSameScope {Op Ask : Type} (config : Config) (C :
       let macro? : Option Macro := match look with
         | .declareContext .. | .declare .. | .pattern .. | .loadContext _ | .load _ | .update .. | .updateContext _ | .storeContext .. | .store .. => none
         | .call f _ | .callMethod _ f _ => tags[f.id]? <|> tags[i.lvalue.id]?
-        | .jsx (some tag) _ _ _ => tags[tag.id]? <|> tags[i.lvalue.id]?
-        | .jsx none name _ _ => Macro.named? config name <|> tags[i.lvalue.id]?
+        | .jsx (some tag) .. => tags[tag.id]? <|> tags[i.lvalue.id]?
+        | .jsx none name .. => Macro.named? config name <|> tags[i.lvalue.id]?
         | _ => tags[i.lvalue.id]?
       match macro?, s.of[i.lvalue.id]? with
       | some .shallow, _ | none, _ | _, none => (tags, s)

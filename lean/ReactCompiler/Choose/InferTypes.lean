@@ -249,12 +249,18 @@ partial def instr (names : TreeMap Nat String) (i : Graph.Instr Op) : M (TreeMap
   | .taggedTemplate tag => calls tag none false
   | .callMethod _ m _ => calls m none false
   | .new callee _ => calls callee none true
-  | .object keys _ =>
+  | .object keys _ | .extend _ keys _ =>
     for k in keys do is k .primitive
     unify config left (.object "BuiltInObject")
   | .array _ => unify config left (.object "BuiltInArray")
   | .loadProperty o n => unify config left (.property (typeOf o) (nameOf o) (some n))
   | .loadElement o _ => unify config left (.property (typeOf o) (nameOf o) none)
+  | .loadForUpdate o _ k =>
+    unify config left (.property (typeOf o) (nameOf o) none)
+    is k .primitive
+  | .advance _ collection x =>
+    if collection.isNone then is x .primitive
+    unify config left .primitive
   | .pattern _ _ parts x => for p in parts do
       match p with
       | .one (some n) y => is y (.property (typeOf x) (nameOf x) (some (.name n)))
@@ -267,10 +273,10 @@ partial def instr (names : TreeMap Nat String) (i : Graph.Instr Op) : M (TreeMap
   | .objectMethod g =>
     if let some g := C.function g then function g
     unify config left .method
-  | .jsx _ _ attributes _ =>
+  | .jsx _ _ attributes .. =>
     if config.refsByName then for (n, x) in attributes do if n = some "ref" then is x (.object "BuiltInUseRefId")
     unify config left (.object "BuiltInJsx")
-  | .jsxFragment _ => unify config left (.object "BuiltInJsx")
+  | .jsxFragment .. => unify config left (.object "BuiltInJsx")
   -- what is written into `a.current` says that `a` is a ref
   | .storeProperty o n _ => unify config (← fresh) (.property (typeOf o) (nameOf o) (some n))
   | _ => pure ()

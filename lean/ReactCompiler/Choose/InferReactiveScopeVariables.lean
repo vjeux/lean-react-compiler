@@ -39,7 +39,7 @@ def Together.join (t : Together) (xs : List Nat) : Together :=
 def Look.makes (types : Types) (lvalue : Place) : Look → Bool
   | .pattern _ _ parts _ => parts.any (· matches .rest _)
   | .taggedTemplate _ | .call .. | .callMethod .. => !types.isPrimitive lvalue
-  | .regExp | .storeProperty .. | .storeElement .. | .array _ | .jsx .. | .jsxFragment _ | .new .. | .object .. | .unsupported | .objectMethod _ | .function _ => true
+  | .regExp | .storeProperty .. | .storeElement .. | .array _ | .jsx .. | .jsxFragment .. | .new .. | .object .. | .extend .. | .unsupported | .objectMethod _ | .function _ => true
   | _ => false
 
 /-- The variables that go together (`findDisjointMutableValues`). `ranges` says until when each can change. -/
@@ -65,6 +65,7 @@ def together {Op Ask : Type} (C : Context Op Ask) (types : Types) (inners : Inne
         | .pattern _ _ parts y => (parts.foldl (fun m p => declare m p.place) declared, (parts.map Part.place).filter isLong ++ if changed y then [y] else [])
         -- what gets the method is in the same scope as the call
         | .callMethod _ m _ => (declared, (reads C inners i).filter changed ++ [m])
+        | .jsx _ _ _ _ parts | .jsxFragment _ parts => (declared, (reads C inners i).filter changed ++ parts)
         | _ => (declared, (reads C inners i).filter changed)
       let xs := own ++ xs
       (declared, if xs.isEmpty then t else t.join (xs.map Place.id))

@@ -488,6 +488,7 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       | .hole => return []
     return new to :: es.flatten
   | .object _ xs => return new to :: xs.map (.capture · to)
+  | .extend x _ xs => return changes x :: xs.map (.capture · x) ++ [.assign x to]
   | .await x => return [new to, .mutate .transitive true x, .capture x to]
   | .new f xs => return call f f false xs
   | .call f xs => return call f f true xs
@@ -499,7 +500,13 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .function f | .objectMethod f => return [.createFunction ((← inner f).context.filter (·.effect = .capture)) f to]
   | .getIterator x => return new to :: if types.isCollection x then [.capture x to] else [.alias x to, .mutate .transitive true x]
   | .iteratorNext it x => return [.mutate .plain true it, .createFrom x to]
-  | .jsx tag _ attributes children =>
+  | .getProperties _ => return [new to]
+  | .advance it x y => return [.mutate .plain true it, match x with
+      | some x => .createFrom x y
+      | none => new y .primitive, new to .primitive]
+  | .close it => return [.mutate .plain true it, new to .primitive]
+  | .loadForUpdate x _ y => return [new y .primitive, if types.isPrimitive to then new to .primitive else .createFrom x to]
+  | .jsx tag _ attributes children _ =>
     let all := tag.toList ++ attributes.map Prod.snd ++ children
     let shows (x : Place) : Bool := match types.get x with
       | .function _ r _ => isJsxType r || match r with
@@ -508,7 +515,7 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       | _ => false
     return .create to .frozen .jsxCaptured :: all.flatMap (fun x => [.freeze x .jsxCaptured, .capture x to]) ++ (tag.toList ++ children).map .render ++
       (attributes.filter fun (n, x) => n.isSome && shows x).map fun (_, x) => .render x
-  | .jsxFragment children => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
+  | .jsxFragment children _ => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
   | .declare _ x => return [new x .primitive, new to .primitive]
   | .pattern _ _ parts x =>
     return parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
@@ -552,7 +559,7 @@ def frozenRests (C : Context Op Ask) (types : Types) (f : Graph.Function Op Ask)
         else (fixed, parts.foldl (fun m p => match p with | .rest y => m.insert y.id y.id | _ => m) m)
       | .load x => (fixed, match m[x.id]? with | some r => m.insert i.lvalue.id r | none => m)
       | .store _ x y => (fixed, match m[y.id]? with | some r => (m.insert i.lvalue.id r).insert x.id r | none => m)
-      | .jsx .. | .jsxFragment _ | .loadProperty .. => (fixed, m)
+      | .jsx .. | .jsxFragment .. | .loadProperty .. => (fixed, m)
       | .call f _ | .callMethod _ f _ =>
         if (types.hook? f).isSome then (if types.isRefOrValue i.lvalue then fixed else fixed.insert i.lvalue.id, m) else (fixed, drop m i.action.reads)
       | _ => (fixed, drop m i.action.reads)
@@ -590,7 +597,12 @@ def block (b : Graph.Block Op Ask) (start : Values) : M Op Ask Values := do
     v := s.values
     modify fun t => { t with done := { t.done with of := t.done.of.insert i.lvalue.id s.out.toList } }
   match b.last with
-  | .try _ (some x) h _ => modify fun t => { t with handlers := t.handlers.insert h x }
+  | .try _ (some x) h _ =>
+    modify fun t => { t with handlers := t.handlers.insert h x }
+    -- React Compiler declares the variable before the statement
+    if !v.vars.contains x.id then
+      let s ← site s!"var:{x.id}"
+      v := { kinds := v.kinds.insert s ⟨.primitive, [.other]⟩, vars := v.vars.insert x.id [s] }
   | .maybeThrow _ (some h) =>
     if let some x := (← get).handlers[h.block]? then
       for i in b.instrs do
