@@ -49,10 +49,11 @@ def isComponentName (x : String) : Bool := x.toList.head?.any fun c => 'A' ≤ c
 
 def isHookName (x : String) : Bool := x.startsWith "use" && (x.toList[3]?).any fun c => 'A' ≤ c && c ≤ 'Z' || '0' ≤ c && c ≤ '9'
 
-/-- Whether an expression is a hook: `useX` or `React.useX`. -/
+/-- Whether an expression is a hook: `useX` or `React.useX`. A bundler writes `(0, react.useX)`. -/
 def isHook : Expr → Bool
   | .name x => isHookName x
   | .member (.name m) false (.name x) => isHookName x && isComponentName m
+  | .seq [.num _, .member (.name _) false (.name x)] => isHookName x
   | _ => false
 
 /-- What the functions within it do doesn't count, but for the methods of its objects, as in React Compiler. -/
@@ -153,15 +154,15 @@ partial def callsVisit (_ : Unit) : Visit (StateM (Std.HashSet String)) where
 def calledIn (script : Script) : Std.HashSet String := ((script.mapM (callsVisit ()).stmt).run {}).2
 
 section
-variable {m : Type → Type} [Monad m] (compile : Top → m Func)
+variable {m : Type → Type} [Monad m] (compile : Top → m Func) (around : List Stmt → m (List Stmt) → m (List Stmt))
 
 mutual
 
-/-- Each function at the top. Nothing within a function or a class is one. -/
+/-- Each function at the top. Nothing within a function or a class is one. `around` gets the statements of each block, and what is done with them. -/
 partial def visit (_ : Unit) : Visit m where
   expr e := expr e none none
   stmt s := stmt s
-  stmts ss := ss.mapM stmt
+  stmts ss := around ss (ss.mapM stmt)
   target e := match e with
     | .name _ => return e
     | e => (visit ()).inExpr e
@@ -170,7 +171,7 @@ partial def expr (e : Expr) (name callee : Option String) : m Expr := match e wi
   | .func f => .func <$> compile { func := f, isExpr := true, name := f.name.orElse fun _ => name, callee }
   | .class_ _ => return e
   | .call f opt args => do
-    let x := match f with | .name x | .member (.name _) false (.name x) => some x | _ => none
+    let x := match f with | .name x | .member (.name _) false (.name x) | .seq [_, .member (.name _) false (.name x)] => some x | _ => none
     return .call (← expr f none none) opt (← args.mapM fun
       | .expr e => .expr <$> expr e none x
       | .spread e => .spread <$> expr e none none
@@ -194,7 +195,7 @@ end
 end Entry
 
 /-- A module with each function at the top as `compile` gives it back. -/
-def eachTop {m : Type → Type} [Monad m] (compile : Top → m Func) (module_ : Script) : m Script := module_.mapM (Entry.stmt compile)
+def eachTop {m : Type → Type} [Monad m] (compile : Top → m Func) (module_ : Script) : m Script := module_.mapM (Entry.stmt compile fun _ ss => ss)
 
 /-- All of them. -/
 def topsOf (module_ : Script) : List Top := ((eachTop (fun t => do modify (t :: ·); return t.func) module_ : StateM (List Top) Script).run []).2.reverse

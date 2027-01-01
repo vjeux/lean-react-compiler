@@ -110,15 +110,25 @@ function List({items}) {
 }
 ```
 
-**With the whole page at hand nothing has to be taken for granted.** [lean-web-facts](https://github.com/vjeux/lean-web-facts#ask-whether-two-scripts-do-the-same) has a check, with a theorem, that says whether two scripts show the same on a page however often the visitor clicks. It knows nothing of React and doesn't ask who wrote the second script. Here are five small apps, each in one file with a React of 50 lines, and the same pages with their components compiled:
+**With the whole page at hand nothing has to be taken for granted.**
 
-| | React Compiler 1.0.0 | Here |
-|---|---|---|
-| a list whose current step moves with each click | the same | the same |
-| an app that changes an array after it was a prop, against the rules | **not the same** | **not the same** |
-| `First` from above | **not the same** | the same |
-| a component that tells *0* and *-0* apart | **not the same** | the same |
-| an assignment that throws and is caught | **not the same** | the same |
+```
+lake build react-compiler-page && lake exe react-compiler-page page.js -o out.js
+```
+
+This takes a page as a bundler makes it, one script with all that it needs, React included, and compiles the components and hooks in it. Then it asks whether the page still shows the same, and gives up blocks until the answer is yes. `theorem ReactCompiler.Whole.compile_same` is about every script: what comes out is the script itself, or shows the same in the engine of each of three browsers (V8, SpiderMonkey, JavaScriptCore), **whatever the visitor clicks and however often**. It has no hypothesis. Nobody has to keep the Rules of React, and nothing is taken for granted of React or of this compiler.
+
+The answer comes from a check in [lean-web-facts](https://github.com/vjeux/lean-web-facts#ask-whether-two-scripts-do-the-same), which has a theorem of its own. It knows nothing of React and doesn't ask who wrote the second script, so it can look at the output of other compilers, too. Here are five small apps, each in one file with a React of 50 lines, and the same pages with their components compiled. The last column is what `react-compiler-page` keeps of the blocks:
+
+| | React Compiler 1.0.0 | Here, as a module | Here, as a page |
+|---|---|---|---|
+| a list whose current step moves with each click | the same | the same | 6 of 6 blocks |
+| an app that changes an array after it was a prop, against the rules | **not the same** | **not the same** | 5 of 6, and the page shows the same |
+| `First` from above | **not the same** | the same | 5 of 5 |
+| a component that tells *0* and *-0* apart | **not the same** | the same | 3 of 3 |
+| an assignment that throws and is caught | **not the same** | the same | 2 of 2 |
+
+These take 3 to 13 seconds each. The block that the second one gives up is the one that remembers `items.map(…)`. They are in [tests/whole](tests/whole), and so is a page that asks a server for something: the check can't follow that, so the page comes out as it was. The same goes for timers, and for what somebody types.
 
 [tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them. **The same with the real React DOM 19.3.1 in the page:** 710 KB of script, and the same answers, also for an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). An app takes it 5 to 30 minutes. A page that gets something from outside, such as an answer of a server, isn't possible yet. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
 
@@ -155,6 +165,6 @@ To compile a module in which JSX is calls of `react/jsx-runtime` already:
 lake build react-compiler && lake exe react-compiler in.js -o out.js
 ```
 
-It says of each component and hook how many blocks it remembers, or why it remembers none, or why it's left alone.
+It says of each component and hook how many blocks it remembers, or why it remembers none, or why it's left alone. For a whole page there is `react-compiler-page`, [see above](#without-the-rules-of-react): `lake exe react-compiler-page test tests/whole/*.js`.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

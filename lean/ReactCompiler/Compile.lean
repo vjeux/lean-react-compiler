@@ -261,13 +261,13 @@ def forget (named : Nat → Bool) (look : Action Op → Look) (role : Action Op 
   let (versions, tree, guide) := withBlocks named look role t (fun _ => false) true
   { versions, tree, guide, blocks := [] }
 
-/-- As many of its blocks as the check accepts, from the first one to the last one. `fits` says whether a tree can be written as text. -/
-def remember (named : Nat → Bool) (look : Action Op → Look) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (fits : Tree.Function Op Ask → Bool := fun _ => true) :
-    Remembering :=
+/-- As many of its blocks as the check accepts, from the first one to the last one. `fits` says whether a tree can be written as text, and `allowed` which blocks may be remembered at all. -/
+def remember (named : Nat → Bool) (look : Action Op → Look) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (fits : Tree.Function Op Ask → Bool := fun _ => true)
+    (allowed : Nat → Bool := fun _ => true) : Remembering :=
   let try_ (bs : List Nat) : Option Remembering := [true, false].findSome? fun alsoGiven =>
     let (versions, tree, guide) := withBlocks named look role t bs.contains alsoGiven
     if fits tree && Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
-  ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) (forget named look role t)
+  (((Blocks.stmtsBlocks t.body).map (·.1.id)).filter allowed).foldl (fun r b => (try_ (b :: r.blocks)).getD r) (forget named look role t)
 
 /-! ## The calls of `useMemo` and `useCallback` -/
 

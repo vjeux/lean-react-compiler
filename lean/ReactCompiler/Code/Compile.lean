@@ -57,7 +57,7 @@ partial def without (p : Nat → Bool) (ss : List (Tree.Stmt Op Ask)) : List (Tr
 
 /-- After all passes, with as many blocks as the check accepts and a text can have, or with none. Of the regions that were given up only those are left that the check needs: each of them costs the
 text something, since nothing goes over its borders. A function with a mistake doesn't come through (spec 002 FR6). -/
-def Given.pass (g : Given) (tools : Option Memo.Tools) : Except Refusal Ready := do
+def Given.pass (g : Given) (tools : Option Memo.Tools) (allowed : Nat → Bool := fun _ => true) : Except Refusal Ready := do
   let main := g.lowered.main
   let treeOf (p : Passed) : Tree.Function Op Ask := (p.trees.lookup main).getD { body := [] }
   let some tools := tools | do
@@ -66,7 +66,7 @@ def Given.pass (g : Given) (tools : Option Memo.Tools) : Except Refusal Ready :=
     return { passed := p, remembering := forget g.named p.look p.role (treeOf p) }
   let (p, r) ← chosen {} (g.lowered.names.lookup ·) g.graphs fun p =>
     let fits (t : Tree.Function Op Ask) : Bool := (g.write (p.trees.map fun (n, u) => (n, if n == main then { t with body := without (fun _ => true) t.body } else u)) true (some tools)).isOk
-    remember g.named p.look p.role (treeOf p) fits
+    remember g.named p.look p.role (treeOf p) fits allowed
   unless p.mistakes.isEmpty do throw p.mistakes
   let fine (body : List (Tree.Stmt Op Ask)) : Bool := let t := { r.tree with body }; Blocks.check p.role (Blocks.propose p.role t) t
   let none_ := without (fun _ => true) r.tree.body
@@ -142,21 +142,24 @@ structure Written where
   text : Func
   compiled : Compiled
   verdict : Verdict
+  /-- The numbers of the blocks that it remembers. -/
+  blocks : List Nat := []
 
-/-- Compiles one function. With `tools` it can remember blocks, or there is a reason why not. `first` is a number that no function has. -/
-def compileFunction (outside : String → Global) (strict : Bool) (t : Top) (tools : Except String Memo.Tools := .error "") (first : Fn := 0) : Except Refusal Written := do
+/-- Compiles one function. With `tools` it can remember blocks, or there is a reason why not. `first` is a number that no function has. Only blocks with an `allowed` number are remembered. -/
+def compileFunction (outside : String → Global) (strict : Bool) (t : Top) (tools : Except String Memo.Tools := .error "") (first : Fn := 0) (allowed : Nat → Bool := fun _ => true) :
+    Except Refusal Written := do
   let g ← read outside strict first t
   let write (r : Ready) (tools : Option Memo.Tools) : Except String (Func × Compiled) :=
     let trees := r.trees g.lowered.main
     (g.write trees true tools >>= (g.accept r · tools)) <|> (g.write trees false tools >>= (g.accept r · tools))
-  let passed := g.pass tools.toOption
+  let passed := g.pass tools.toOption allowed
   if let .error why := passed then if why.isMistake then throw why
   let remembered : Except String Written := do
     let tools ← tools
     let r ← passed.mapError Refusal.reasons
     if r.remembering.blocks.isEmpty then throw "there is no block that it can remember"
     let (text, compiled) ← write r (some tools)
-    return { text, compiled, verdict := .remembers r.remembering.blocks.length }
+    return { text, compiled, verdict := .remembers r.remembering.blocks.length, blocks := r.remembering.blocks }
   match remembered with
   | .ok w => return w
   | .error why =>
