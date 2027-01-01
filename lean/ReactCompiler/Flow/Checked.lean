@@ -111,6 +111,12 @@ theorem Agrees.inl_inr {H H' : Form M} {role₁ : H.Place → Role} {role₂ : H
   | checked ha hb hr hr' plan h => exact .checked ha.inl hb.inr (Chart.Draws.inl_roles hr) (Chart.Draws.inr_roles hr') plan h
   | itself ha hb hr hr' => exact .itself ha.inl hb.inr (Chart.Draws.inl_roles hr) (Chart.Draws.inr_roles hr')
 
+theorem Agrees.inr_inl {H H' : Form M} {role₁ : H.Place → Role} {role₂ : H'.Place → Role} (h : Agrees N role role' a b) :
+    Agrees N (Sum.elim role₁ role) (Sum.elim role' role₂) (F := H.either F) (G := G.either H') (.inr a) (.inl b) := by
+  cases h with
+  | checked ha hb hr hr' plan h => exact .checked ha.inr hb.inl (Chart.Draws.inr_roles hr) (Chart.Draws.inl_roles hr') plan h
+  | itself ha hb hr hr' => exact .itself ha.inr hb.inl (Chart.Draws.inr_roles hr) (Chart.Draws.inl_roles hr')
+
 theorem Agrees.inl_inl {H H' : Form M} {role₁ : H.Place → Role} {role₂ : H'.Place → Role} (h : Agrees N role role' a b) :
     Agrees N (Sum.elim role role₁) (Sum.elim role' role₂) (F := F.either H) (G := G.either H') (.inl a) (.inl b) := by
   cases h with

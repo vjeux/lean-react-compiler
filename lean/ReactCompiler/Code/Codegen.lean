@@ -1,5 +1,6 @@
 import Facts.Syntax.Tree
 import ReactCompiler.Code.Lower
+import ReactCompiler.Code.Memo
 import ReactCompiler.Code.Tidy
 import ReactCompiler.Flow.Tree
 
@@ -195,6 +196,13 @@ structure State where
   head : Option Nat := none
   /-- The variables that can't be read before they are written. -/
   late : HashSet String := {}
+  /-- The variables that are declared so far. -/
+  declared : HashSet String := {}
+  /-- The name of the cache, when the function remembers something, and the next free place in it. -/
+  cache : Option (Memo.Tools × String) := none
+  slots : Nat := 1
+  /-- Names that should be like others: of the variables that have their values from the cache after a block, with their names within it. -/
+  like : HashMap String String := {}
 
 abbrev M := ReaderT Trees (StateT State (Except String))
 
@@ -218,11 +226,17 @@ def freshLike (x : String) : M String := do
   modify fun s => { s with taken := s.taken.insert y }
   return y
 
-def nameOf (x : Nat) : M String := do
+/-- The name of the variable with this value. A function gives its own name to one that has none. -/
+def nameOf (x : Nat) (f : Option String := none) : M String := do
   match (← get).names[x]? with
   | some y => return y
   | none =>
-    let y ← freshTemporary
+    let y ← match f.filter Facts.Syntax.isIdentifier with
+      | some f =>
+        let y ← freshLike f
+        modify fun s => { s with like := s.like.insert y f }
+        pure y
+      | none => freshTemporary
     modify fun s => { s with names := s.names.insert x y }
     return y
 
@@ -263,7 +277,11 @@ def Waiting.here (w : Waiting) (gets : Option String := some "") : Expr :=
 
 def push (st : Stmt) : M Unit := do
   if ← isWithin then refuse "a statement within an expression"
-  modify fun s => { s with out := s.out.push st }
+  let new := match st with
+    | .decl _ ds => Scopes.boundInAll ds
+    | .func f => f.name.toList
+    | _ => []
+  modify fun s => { s with out := s.out.push st, declared := new.foldl .insert s.declared }
 
 /-- Writes down what is done for its effect alone. -/
 def put (e : Expr) : M Unit := modify fun s => match s.effects with
@@ -271,7 +289,7 @@ def put (e : Expr) : M Unit := modify fun s => match s.effects with
   | some es => { s with effects := some (es.push e) }
 
 /-- Declares a variable before the statement. -/
-def hoist (x : String) : M Unit := modify fun s => { s with hoisted := s.hoisted.push x, loose := s.loose.insert x }
+def hoist (x : String) : M Unit := modify fun s => { s with hoisted := s.hoisted.push x, loose := s.loose.insert x, declared := s.declared.insert x }
 
 /-- Gives a value a variable: with a declaration, or within an expression. -/
 def declare (x : String) (w : Waiting) (kind : DeclKind := .const) : M Unit := do
@@ -285,7 +303,7 @@ def flush : M Unit := do
   let s ← get
   set { s with waiting := [], pending := [] }
   for w in s.waiting do
-    let x ← nameOf w.id
+    let x ← nameOf w.id (if w.expr matches .func _ then w.name else none)
     declare x w
     modify fun s => { s with known := s.known.insert w.id (.name x) }
   s.pending.forM put
@@ -348,7 +366,7 @@ def gives (x : Option Place) (e : Expr) (name : Option String := none) (idle : B
       | 0 => unused
       | 1 => modify fun s => { s with waiting := s.waiting ++ [{ w with before := s.pending }], pending := [] }
       | _ =>
-        let n ← nameOf x.decl
+        let n ← nameOf x.decl (if e matches .func _ then name else none)
         if (← get).waiting.isEmpty then flush; declare n w
         else
           if let some why := bound then refuse why
@@ -659,8 +677,8 @@ partial def function (fn : Fn) (shape : FunctionShape) (captured : List Nat) : M
     | none, none => refuse "a captured value that isn't there"
     if (match before.known[y]?, before.names[y]? with | some (.name n), _ | none, some n => before.loose.contains n | _, _ => false) then
       refuse "a function that captures a variable that is made within an expression"
-  let (g, after) ← ((body f shape known).run (← read)).run { before with names }
-  modify fun s => { s with taken := after.taken, late := after.late }
+  let (g, after) ← ((body f shape known).run (← read)).run { before with names, cache := none }
+  modify fun s => { s with taken := after.taken, late := after.late, like := after.like }
   -- A function keeps what it captures, also when nothing in it is done with that any more. Code that never runs says so.
   let has := Tidy.occurrences g
   let kept : List String := captured.filterMap fun y => match (before.known[y]? : Option Expr), before.names[y]? with
@@ -671,8 +689,9 @@ partial def function (fn : Fn) (shape : FunctionShape) (captured : List Nat) : M
   return .func { g with body := g.body ++ (if ends then [] else [.return_ none]) ++ [.expr (match kept with | [n] => .name n | ns => .seq (ns.map .name))] }
 
 partial def body (f : Tree.Function Op Ask) (shape : FunctionShape) (known : HashMap Nat Expr := {}) : M Func := do
-  modify fun s => { names := s.names, free := s.free, taken := s.taken, late := s.late, loose := s.loose, known, counts := countsOf f }
+  modify fun s => { names := s.names, free := s.free, taken := s.taken, late := s.late, loose := s.loose, known, counts := countsOf f, cache := s.cache, slots := s.slots, like := s.like }
   let params ← f.params.mapM fun p => return (p.rest, ← nameOf p.place.decl)
+  modify fun s => { s with declared := (params.map (·.2)).foldl .insert s.declared }
   -- The parameters before the first one with a default are the property `length`.
   let slots := (params.filter (!·.1)).zipIdx.map fun ((_, x), i) => Slot.slot (target x) (if i == shape.length then some .undefined else none)
   let ss ← statements f.body
@@ -702,10 +721,53 @@ partial def stmts (ss : List (Tree.Stmt Op Ask)) : M Unit := do
   | s :: rest =>
     match s with
     | .instr _ => pure ()
-    | .prunedScope _ body => stmts body
-    | .scope _ _ => refuse "a block that is remembered"
+    | .prunedScope s body =>
+      if (← get).cache.isNone then stmts body
+      else
+        flush
+        push (Memo.mark true s.id)
+        stmts body
+        flush
+        push (Memo.mark false s.id)
+    | .scope s body => scope s body
     | .terminal t label _ _ => terminal t (label.bind fun l => if l.implicit then none else some l.id)
     stmts rest
+
+/-- A block that is remembered (`Code/Memo.lean`). -/
+partial def scope (s : Scope Ask) (body : List (Tree.Stmt Op Ask)) : M Unit := do
+  let some (tools, cache) := (← get).cache | refuse "a block of a function without a cache"
+  flush
+  let nameOfValue (x : Nat) : M (Option String) := do
+    let t ← get
+    if t.counts.defs[x]? matches some (.op (.declareContext _) ..) then refuse "a block that reads or gives a variable with a place of its own"
+    match t.known[x]?, t.names[x]? with
+    | some (.name n), _ | none, some n => return some n
+    | some _, _ => return none
+    | none, none => refuse "a block that reads or gives a value that isn't there"
+  let dependencies ← s.dependencies.filterMapM fun d => if d.path.isEmpty then nameOfValue d.place.decl else refuse "a block that depends on a path"
+  let first := (← get).slots
+  let before := (← get).declared
+  let inside ← statements body
+  let after := (← get).declared
+  let mut gives : List (String × Option String) := []
+  let mut lets : List String := []
+  for x in (s.declarations.map (·.1.decl) ++ s.reassignments.map (·.decl)).eraseDups do
+    if let some n ← nameOfValue x then
+      -- Another name for a variable from outside is as good after the block.
+      if before.contains n && (← get).names[x]? != some n then continue
+      let outer ← match gives.lookup n with
+        | some outer => pure outer
+        | none =>
+          let outer ← if before.contains n then pure none else some <$> freshLike n
+          gives := gives ++ [(n, outer)]
+          unless after.contains n do lets := lets ++ [n]
+          pure outer
+      -- After the block it has another name, since a name in a block can't be seen from outside.
+      if let some y := outer then modify fun t => { t with names := t.names.insert x y, known := t.known.insert x (.name y), like := t.like.insert y n }
+  let b : Memo.Block := { first, dependencies := dependencies.eraseDups, gives, body := lets.map (fun x => .decl .let_ [.slot (target x) none]) ++ inside }
+  modify fun t => { t with slots := t.slots + b.size }
+  (b.print tools cache).forM push
+  if let some r := s.earlyReturn then terminal (.if r.ask r.test [.terminal (.return r.value) none 0 r.loc] none) none
 
 /-- The value of something that is evaluated now. -/
 partial def value : Tree.Value Op Ask → M Waiting
@@ -1067,11 +1129,11 @@ def globalsOf (fs : List (Tree.Function Op Ask)) : List String :=
     | _ => xs) fun xs _ => xs
 
 /-- The syntax tree of a function. `names` are those of the source: a variable keeps its own, but where that would hide another one that is used. `isShort` says whether patterns get their
-defaults back, and variables the names that they have in the source (`Code/Tidy.lean`). -/
-def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names : List (Nat × String)) (variables : Variables) (shape : FunctionShape) (name : Option String) (isShort : Bool := true) :
-    Except String Func := do
+defaults back, and variables the names that they have in the source (`Code/Tidy.lean`). With `tools` it can remember blocks. -/
+def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names : List (Nat × String)) (variables : Variables) (shape : FunctionShape) (name : Option String) (isShort : Bool := true)
+    (tools : Option Memo.Tools := none) : Except String Func := do
   let some f := functions.lookup main | throw "no function"
-  let globals : HashSet String := .ofList (globalsOf (functions.map (·.2)) ++ name.toList)
+  let globals : HashSet String := .ofList (globalsOf (functions.map (·.2)) ++ name.toList ++ tools.elim [] fun t => [t.cache, t.changed])
   -- A variable that the passes have dropped leaves its name to others.
   let there : HashSet Nat := functions.foldl (init := {}) fun s (_, f) => let c := Codegen.countsOf f; (c.uses.keys ++ c.writes.keys).foldl .insert s
   let names := names.filter fun (i, _) => there.contains i
@@ -1085,9 +1147,19 @@ def codegen (functions : List (Fn × Tree.Function Op Ask)) (main : Fn) (names :
     return (taken.insert y, names.insert i y)
   let all := names.toList.map (·.1) ++ functions.flatMap fun (_, f) => (f.context ++ f.params.map fun p : Graph.Param => p.place).map (·.decl) ++
     f.body.foldl (init := []) (Codegen.eachStmt (fun xs x v => xs ++ (x.toList ++ match v with | .action a => Codegen.argsOf a ++ Codegen.targetsOf a | _ => []).map (·.decl)) fun xs _ => xs)
-  let (g, s) ← ((Codegen.body f shape).run (.ofList functions)).run { names, taken, free := all.foldl max 0 + 1 }
+  let start : Codegen.M Func := do
+    if let some t := tools then
+      let cache ← Codegen.freshLike "$"
+      modify ({ · with cache := some (t, cache) })
+    Codegen.body f shape
+  let (g, s) ← (start.run (.ofList functions)).run { names, taken, free := all.foldl max 0 + 1 }
+  -- React counts who asks for a cache, so the function asks before anything else can happen.
+  let g := match s.cache with
+    | some (t, cache) => let (ds, ss) := g.body.span (· matches .directive _); { g with body := ds ++ t.ask cache s.slots :: ss }
+    | none => g
   let g := { ← Codegen.settle s.late g with name }
   if !isShort then return g
-  return Tidy.run (.ofList (given.filterMap fun (i, x) => (names[i]?).map fun y => (y, ((variables[x]?).map (·.original)).getD x))) g
+  let originals : HashMap String String := .ofList (given.filterMap fun (i, x) => (names[i]?).map fun y => (y, ((variables[x]?).map (·.original)).getD x))
+  return Tidy.run originals s.like g
 
 end ReactCompiler.Code

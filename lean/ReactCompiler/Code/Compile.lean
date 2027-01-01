@@ -1,61 +1,68 @@
 import Facts.Syntax.Print
 import Facts.Syntax.Read
 import ReactCompiler.Code.Again
-import ReactCompiler.Code.Known
-import ReactCompiler.Flow.BuildReactiveFunction
-import ReactCompiler.Flow.ConstantPropagation
-import ReactCompiler.Flow.DeadCodeElimination
-import ReactCompiler.Flow.EliminateRedundantPhi
-import ReactCompiler.Flow.EnterSSA
-import ReactCompiler.Flow.MergeConsecutiveBlocks
-import ReactCompiler.Flow.PruneMaybeThrows
-import ReactCompiler.Flow.PruneUnusedLabels
-import ReactCompiler.Flow.PruneUnusedLabelsHIR
+import ReactCompiler.Compile
 
 /-!
 # From a module to a module
 
-All passes that there are, one after the other. After each of them the check of `Flow` compares the function with the one before, and when it says no, the function goes on as it was. So a
+`lower` makes each function a graph, `ReactCompiler/Compile.lean` takes the graphs to trees with the blocks that they remember, and `codegen` writes the text. Then the text is read again, and its
+graph and tree are two more versions of the function. So what `Compiled.safe` says holds of the trees of the text. When a check says no, the function goes on without blocks, or stays as it was: a
 mistake in a pass costs something, and is never a wrong output.
 
-No blocks are chosen yet, so what comes out does the same as what went in, and remembers nothing. The two ends, `lower` and `codegen`, have no theorem yet (spec 002 FR3).
+What is left to trust is that a graph from `lower` does what its text does, also where a block is remembered (`Code/Memo.lean`, spec 002 FR3).
 -/
 
 namespace ReactCompiler.Code
 
 open Facts.Syntax
 
-/-- The function that an instruction makes. -/
-def Op.nested : Op → Option Fn
-  | .function f _ | .objectMethod f _ => some f
-  | _ => none
+/-! ## One function -/
 
-/-- A function with those within it. -/
-abbrev Functions := Family Fn Op Ask
+/-- A function of the source as graphs. -/
+structure Given where
+  outside : String → Global
+  strict : Bool
+  top : Top
+  lowered : Lowered
+  /-- The outermost one first, since the passes that rename variables go from the outside to the inside. -/
+  graphs : Graphs
 
-/-- The passes on graphs, in the order of `Pipeline.ts`, and whether one can leave out instructions. `named` says which variables have a name in the source. -/
-def graphPasses (named : Nat → Bool) : List (Bool × (Functions → Functions)) :=
-  let each (g : Graph.Function Op Ask → Graph.Function Op Ask) (fs : Functions) : Functions := fs.map fun (f, x) => (f, g x)
-  [(false, each (·.pruneMaybeThrows knows.calm)),
-    (false, each (·.mergeConsecutiveBlocks)),
-    (false, Family.enterSSA Op.nested),
-    (false, Family.eliminateRedundantPhi Op.nested),
-    (false, Family.constantPropagation knows Op.nested),
-    (true, each (·.deadCodeElimination knows.idle named)),
-    (false, each (·.pruneMaybeThrows knows.calm)),
-    (false, each (·.pruneUnusedLabelsHIR))]
+def Given.named (g : Given) (x : Nat) : Bool := (g.lowered.names.lookup x).isSome
 
-/-- What the graphs of a function become. -/
-def optimize (named : Nat → Bool) (fs : Functions) : Functions := (graphPasses named).foldl (init := fs) fun fs (drops, run) =>
-  let new := run fs
-  fs.map fun (f, old) => (f, Graph.checked knows drops old ((new.lookup f).getD old))
+def read (outside : String → Global) (strict : Bool) (first : Fn) (top : Top) : Except String Given := do
+  let l ← lower top.func top.isExpr outside (strict := strict) (first := first)
+  let kind := (Entry.kind outside top).getD .other
+  let (main, others) := l.functions.partition (·.1 == l.main)
+  return { outside, strict, top, lowered := l, graphs := main.map (fun (n, f) => (n, { f with kind })) ++ others }
 
-/-- The graphs as trees. -/
-def trees (named : Nat → Bool) (fs : Functions) : Except String (List (Fn × Tree.Function Op Ask)) := fs.mapM fun (f, g) => do
-  let t ← g.buildReactiveFunction named
-  unless Tree.agreesWith knows g t do throw "a graph that is no tree"
-  let t' := t.pruneUnusedLabels
-  return (f, if Tree.agrees knows t t' then t' else t)
+/-- What becomes a text: all versions of the functions so far, and the last ones. -/
+structure Ready where
+  passed : Passed
+  remembering : Remembering
+
+def Ready.trees (r : Ready) (main : Fn) : List (Fn × Tree.Function Op Ask) := r.passed.trees.map fun (n, t) => (n, if n == main then r.remembering.tree else t)
+
+/-- Whether the cache can have all that the blocks need and give. A variable that a function captures and that is written later is no value, and nobody can put it there. -/
+def fits (t : Tree.Function Op Ask) : Bool :=
+  let defs := (Codegen.countsOf t).defs
+  (Blocks.stmtsBlocks t.body).all fun (s, _) => (s.dependencies.map (·.place) ++ s.declarations.map (·.1) ++ s.reassignments).all fun x => !(defs[x.decl]? matches some (.op (.declareContext _) ..))
+
+/-- After all passes, with as many blocks as the check accepts, or with none. A function with a mistake doesn't come through (spec 002 FR6). -/
+def Given.pass (g : Given) (remembers : Bool) : Except Refusal Ready := do
+  let p ← passes {} (g.lowered.names.lookup ·) g.graphs
+  unless p.mistakes.isEmpty do throw p.mistakes
+  let some t := p.trees.lookup g.lowered.main | throw (Refusal.broken "there is no function")
+  return { passed := p, remembering := if remembers then remember g.named p.look p.role t fits else forget g.named p.look p.role t }
+
+/-- Only as trees. -/
+def Given.plain (g : Given) : Except String Ready := do
+  let trees ← g.graphs.mapM fun (n, f) => return (n, ← f.buildReactiveFunction g.named)
+  let some t := trees.lookup g.lowered.main | throw "there is no function"
+  let role : Action Op → Rules.Role := fun _ => .computes
+  return {
+    passed := { versions := trees.map fun (n, t) => (n, [.tree "buildReactiveFunction" t]), trees, look := fun _ => default, types := default, role }
+    remembering := { versions := [], tree := t, guide := Blocks.propose role t, blocks := [] } }
 
 /-- The function that a text is, with the text of a function that was printed. -/
 def readFunc (strict : Bool) (f : Func) : Except String Func := do
@@ -65,51 +72,111 @@ def readFunc (strict : Bool) (f : Func) : Except String Func := do
   | some (.expr (.func f)) => return f
   | _ => throw "another statement"
 
-/-- The function that the text of a new one is, when it says the same as the graphs that it was made from. -/
-def comesBack (outside : String → Global) (strict : Bool) (isExpr : Bool) (fs : Functions) (main : Fn) (shape : FunctionShape) (new : Func) : Except String Func := do
-  let new ← (readFunc strict new).mapError ("what comes out can't be read again: " ++ ·)
-  let l ← (lower new isExpr outside (strict := strict)).mapError ("what comes out can't be read again: " ++ ·)
-  unless l.shape == shape do throw "what comes out has another name, or takes its arguments otherwise"
-  let old := main :: functionsIn fs 100 main
-  let again := l.main :: functionsIn l.functions 100 l.main
+/-- The text of a new function, and the functions as the passes and the way to this text and back have left them, if it says what the trees say. Nothing is taken for granted of `new`. -/
+def Given.accept (g : Given) (r : Ready) (new : Func) (tools : Option Memo.Tools) : Except String (Func × Compiled) := do
+  let main := g.lowered.main
+  let trees := r.trees main
+  let text := Memo.strip new
+  let said ← (readFunc g.strict text).mapError ("what comes out can't be read again: " ++ ·)
+  let new ← if new == text then pure said else if said == text then pure new else throw "what comes out is read as something else"
+  -- The text as graphs and trees. Its variables have numbers that nobody else has.
+  let free := trees.foldl (fun n (_, t) => max n t.nextVariable) (Passes.next g.graphs)
+  let l ← (lower new g.top.isExpr g.outside (strict := g.strict) (place := free) (memo := tools)).mapError ("what comes out can't be read again: " ++ ·)
+  unless l.shape == g.lowered.shape do throw "what comes out has another name, or takes its arguments otherwise"
+  let treeOf (f : Graph.Function Op Ask) := f.buildReactiveFunction fun x => (l.names.lookup x).isSome
+  let old := functionsIn trees 100 main
+  let again := functionsIn (← l.functions.mapM fun (n, f) => return (n, ← treeOf f)) 100 l.main
   unless old.length == again.length do throw "what comes out has other functions"
   let map := .ofList (again.zip old)
-  for (f, g) in old.zip again do
-    match fs.lookup f, l.functions.lookup g with
-    | some f, some g => (Graph.agreesApart knows f (renumber map g)).mapError ("what comes out says something else, " ++ ·)
-    | _, _ => throw "what comes out has other functions"
-  return new
+  let read ← l.functions.filterMapM fun (n, f) => match map[n]? with
+    | some n => do let f := renumber map f; return some (n, f, ← treeOf f)
+    | none => return none
+  let role := rolesAgain r.passed.role free (old.filterMap (trees.lookup ·)) (old.filterMap fun n => (read.lookup n).map (·.2))
+  for (n, f, _) in read do
+    let some t := trees.lookup n | throw "there is no function"
+    unless Tree.agreesApart knows t f role do throw s!"what comes out says something else, {Tree.whyApart knows t f}"
+  let versions (n : Fn) : List (Version Op Ask) := match read.lookup n with
+    | some (f, t) => [.again f, .tree "the text" t]
+    | none => []
+  let some (_, tree) := read.lookup main | throw "there is no function"
+  let passed := { r.passed with role, versions := r.passed.versions.map fun (n, vs) => (n, if n == main then vs else vs ++ versions n) }
+  let compiled ← (Code.accept g.graphs passed main { r.remembering with versions := r.remembering.versions ++ versions main, tree, guide := Blocks.propose role tree }).mapError Refusal.reasons
+  return (said, compiled)
+
+/-- The trees as text. -/
+def Given.write (g : Given) (r : Ready) (isShort : Bool) (tools : Option Memo.Tools) : Except String Func :=
+  let l := g.lowered
+  codegen (r.trees l.main) l.main l.names l.variables l.shape g.top.func.name isShort tools
 
 /-- What came of a function. -/
 inductive Verdict where
-  /-- It does the same as before. -/
-  | exact
+  /-- It remembers this many blocks. -/
+  | remembers (blocks : Nat)
+  /-- It does the same as before. `why` says why it remembers nothing. -/
+  | exact (why : Option String := none)
   /-- It is as it was. -/
   | alone (why : String)
+  /-- It is as it was, since it has a mistake. -/
+  | wrong (said : Refusal)
 deriving Repr
 
-/-- The new function. -/
-def compileFunction (outside : String → Global) (strict : Bool) (t : Top) : Except String Func := do
-  let l ← lower t.func t.isExpr outside (strict := strict)
-  let named (x : Nat) := l.names.any (·.1 == x)
-  -- The function itself comes first, since the passes that rename variables go from the outside to the inside.
-  let fs := optimize named (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main))
-  let ts ← trees named fs
-  let write (isShort : Bool) : Except String Func := codegen ts l.main l.names l.variables l.shape t.func.name isShort >>= comesBack outside strict t.isExpr fs l.main l.shape
-  write true <|> write false
+/-- A new function. -/
+structure Written where
+  text : Func
+  compiled : Compiled
+  verdict : Verdict
 
-/-- A module in which the functions that `mode` wants are compiled, and what came of each. -/
-def compileModule (mode : Mode) (isModule : Bool) (script : Script) : Script × List (String × Verdict) :=
-  let outside := Entry.outside script
+/-- Compiles one function. With `tools` it can remember blocks. `first` is a number that no function has. -/
+def compileFunction (outside : String → Global) (strict : Bool) (t : Top) (tools : Option Memo.Tools := none) (first : Fn := 0) : Except Refusal Written := do
+  let g ← read outside strict first t
+  let write (r : Ready) (tools : Option Memo.Tools) : Except String (Func × Compiled) := (g.write r true tools >>= (g.accept r · tools)) <|> (g.write r false tools >>= (g.accept r · tools))
+  let passed := g.pass tools.isSome
+  if let .error why := passed then if why.isMistake then throw why
+  let remembered : Except Refusal Written := do
+    let some tools := tools | throw []
+    let r ← passed
+    if r.remembering.blocks.isEmpty then throw (Refusal.broken "there is no block that it can remember")
+    let (text, compiled) ← write r (some tools)
+    return { text, compiled, verdict := .remembers r.remembering.blocks.length }
+  match remembered with
+  | .ok w => return w
+  | .error why =>
+    let (text, compiled) ← ((g.pass false).mapError Refusal.reasons >>= (write · none)) <|> (g.plain >>= (write · none))
+    return { text, compiled, verdict := .exact (if why.isEmpty then none else some why.reasons) }
+
+/-! ## A module -/
+
+/-- All names in a module. -/
+def namesIn (script : Script) : Std.HashSet String := (((script.mapM (Scopes.namesVisit ()).stmt).run {}).2)
+
+/-- What came of a module. -/
+structure Outcome where
+  out : Script
+  /-- What came of each function, by its name. -/
+  said : List (String × Verdict) := []
+  /-- The functions that were compiled. No two have the same number. -/
+  compiled : List Compiled := []
+
+/-- A module in which the functions that `mode` wants are compiled. -/
+def compileModule (mode : Mode) (isModule : Bool) (script : Script) : Outcome :=
   let strict := isModule || Lower.hasUseStrict script
-  let compile (t : Top) : StateM (List (String × Verdict)) Func := do
+  let outside := Entry.outside script
+  let taken := namesIn script
+  let fresh (x : String) : String := ((x :: (List.range 100).map fun i => s!"{x}{i}").find? (!taken.contains ·)).getD x
+  let tools : Memo.Tools := { cache := fresh "_c", changed := fresh "_changed" }
+  let compile (t : Top) : StateM Outcome Func := do
     if !Entry.isWanted mode outside t then return t.func
     let name := t.name.getD "a function without a name"
-    match compileFunction outside strict t with
-    | .ok f => modify ((name, .exact) :: ·); return f
-    | .error why => modify ((name, .alone why) :: ·); return t.func
-  let (out, said) := (eachTop compile script).run []
-  (out, said.reverse)
+    let next := (← get).compiled.foldl (fun n c => c.functions.foldl (fun n (f, _) => max n (f + 1)) n) 0
+    match compileFunction outside strict t (if isModule then some tools else none) next with
+    | .ok w => modify fun o => { o with said := (name, w.verdict) :: o.said, compiled := w.compiled :: o.compiled }; return w.text
+    | .error why => modify fun o => { o with said := (name, if why.isMistake then .wrong why else .alone why.reasons) :: o.said }; return t.func
+  let (out, o) := (eachTop compile script).run { out := [] }
+  let out := if o.said.any fun (_, v) => v matches .remembers _ then
+      let (ds, ss) := out.span (· matches .directive _)
+      ds ++ tools.import_ :: ss ++ [tools.declaration]
+    else out
+  { out, said := o.said.reverse, compiled := o.compiled.reverse }
 
 /-- A text as a module, or as a script when it is none, and whether it's a module. -/
 def readText (src : Facts.Source) : Except String (Bool × Script) := match parseModule src with
@@ -121,9 +188,9 @@ def readText (src : Facts.Source) : Except String (Bool × Script) := match pars
 /-- A module or a script as text, and what it becomes. What was printed is read again, and has to be the module that was meant. -/
 def compileText (mode : Mode) (source : String) : Except String (String × List (String × Verdict)) := do
   let (isModule, script) ← readText (Facts.Source.ofString source)
-  let (out, said) := compileModule mode isModule script
-  let text := Facts.Syntax.print out
-  if (readText text).toOption == some (isModule, out) then return (Facts.Source.toText text, said)
-  return (source, said.map fun (x, _) => (x, .alone "the module that comes out can't be read again"))
+  let o := compileModule mode isModule script
+  let text := Facts.Syntax.print o.out
+  if (readText text).toOption == some (isModule, o.out) then return (Facts.Source.toText text, o.said)
+  return (source, o.said.map fun (x, _) => (x, .alone "the module that comes out can't be read again"))
 
 end ReactCompiler.Code

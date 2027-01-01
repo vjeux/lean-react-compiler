@@ -1,6 +1,7 @@
 import Facts.Syntax.Print
 import ReactCompiler.Flow.Live
 import ReactCompiler.Flow.Order
+import ReactCompiler.Code.Memo
 import ReactCompiler.Code.Scopes
 import ReactCompiler.Code.Instruction
 
@@ -71,6 +72,11 @@ structure State where
   done : List (Block Op Ask) := []
   targets : List Target := []
   handlers : List Graph.Handler := []
+  /-- The constants that are only another name for something from outside. -/
+  copies : HashMap String String := {}
+  /-- The variable with the cache, when the function remembers something, and the places that its blocks have, from the first one up to the second one. -/
+  cache : Option (Memo.Tools × String) := none
+  slots : List (Nat × Nat) := [(0, 1)]
 
 /-- What a name stands for that is declared outside of the function. -/
 abbrev Outside := String → Global
@@ -502,6 +508,7 @@ partial def call (f : Expr) (args : List Facts.Syntax.Item) : M Place := do
   let runtime := ["react/jsx-runtime", "react/jsx-dev-runtime"]
   let outside ← read
   let imported (x : String) (names : List String) : M Bool := do
+    let x := (← get).copies.getD x x
     if ← isLocal x then return false
     match outside x with
     | .importSpecifier _ m i => return runtime.contains m && names.contains i
@@ -759,7 +766,7 @@ partial def function (f : Func) (name : Utf16) (form : FunctionForm) : M Place :
   run (if form == .method then .objectMethod fn shape else .function fn shape) args
 
 /-- The graph of a function, with its number. -/
-partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := do
+partial def body (f : Func) (captured : List String) (strict : Bool) (memo : Option Memo.Tools := none) : M Fn := do
   let before ← get
   let fn := before.nextFn
   let entry := before.nextBlock
@@ -793,7 +800,21 @@ partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := d
   for x in (f.body.flatMap Scopes.varNames).eraseDups do
     unless (← get).variables[x]?.any (·.declared == .param) do declareVar x
   let directives := f.body.filterMap fun | .directive t => some (Source.toText t) | _ => none
-  block f.body (isBody := true)
+  -- A function that remembers something asks for its cache before anything else happens.
+  let (size, statements) ← match memo, f.body.filter fun s => !(s matches .directive _) with
+    | some t, s :: ss => match t.asked? s with
+      | some (cache, n) =>
+        if (← isLocal t.cache) || (← isLocal t.changed) then unsupported "a variable with the name of what the cache needs"
+        let isPlain : Slot → Bool := fun
+          | .slot (.target (.name _)) init => (init matches none | some (.unary .void (.num _)))
+          | _ => false
+        unless f.params.all isPlain do unsupported "a parameter with an expression before the cache"
+        modify fun s => { s with cache := some (t, cache) }
+        pure (n, ss)
+      | none => pure (1, f.body)
+    | _, _ => pure (1, f.body)
+  block statements (isBody := true)
+  if memo.isSome then unless (← get).slots.all (·.2 ≤ size) do unsupported "a cache that is too small"
   let undefined ← constant .undefined
   finish (.return .void undefined)
   let returns ← temporary
@@ -821,11 +842,59 @@ partial def block (ss : List Stmt) (isBody : Bool := false) : M Unit := do
   let declared := (Scopes.lexical ss).map (·.1)
   modify fun s => { s with later := declared.foldl .insert s.later }
   let functions := ss.filterMap fun | .func f => f.name.map (·, f) | _ => none
-  for s in ss do
-    prepare functions (usesOfStmt s)
-    stmt s
-    modify fun t => { t with later := ((Scopes.lexical [s]).map (·.1)).foldl .erase t.later }
+  list functions ss
   modify fun s => { s with later := before }
+
+/-- The statements of a block, one after the other. Those of a region and those of a block that is remembered belong together (`Code/Memo.lean`). -/
+partial def list (functions : List (String × Func)) : List Stmt → M Unit
+  | [] => return ()
+  | s :: ss => do
+    match Memo.mark? s, (← get).cache.bind fun (t, cache) => Memo.Block.read? t cache (s :: ss) with
+    | some (true, k), _ =>
+      let (inside, rest) := ss.span fun s => Memo.mark? s != some (false, k)
+      region (.prunedScope { id := k }) (list functions inside)
+      list functions (rest.drop 1)
+    | some (false, _), _ => unsupported "the end of a region without its beginning"
+    | none, some (b, rest) =>
+      remembered functions b
+      list functions rest
+    | none, none =>
+      prepare functions (usesOfStmt s)
+      stmt s
+      modify fun t => { t with later := ((Scopes.lexical [s]).map (·.1)).foldl .erase t.later }
+      list functions ss
+
+/-- Statements that are a part of the function by themselves. -/
+partial def region (last : Nat → Nat → Terminal Ask) (inside : M Unit) : M Unit := do
+  let next ← reserve .block
+  let first ← enter .block do inside; return .goto .break next.id
+  continueWith (last first next.id) next
+
+/-- A block that is remembered. What it gives has another name after it. -/
+partial def remembered (functions : List (String × Func)) (b : Memo.Block) : M Unit := do
+  unless (← get).slots.all fun (i, j) => j ≤ b.first || b.first + b.size ≤ i do unsupported "two blocks with the same place in the cache"
+  modify fun s => { s with slots := (b.first, b.first + b.size) :: s.slots }
+  let plain (x : String) : M Place := do
+    unless ← isLocal x do unsupported s!"a block that depends on something from outside: {x}"
+    if ← isShared x then unsupported s!"a block with a variable that has a place of its own: {x}"
+    placeOf x
+  prepare functions (usesOfStmt (.block b.body) ++ b.dependencies.map (·, false))
+  let dependencies ← b.dependencies.mapM fun x => return { place := ← plain x }
+  let next ← reserve .block
+  let first ← enter .block do block b.body; return .goto .break next.id
+  let mut declarations := []
+  let mut reassignments := []
+  for (x, outer) in b.gives do
+    let p ← plain x
+    match outer with
+    | none => reassignments := reassignments ++ [p]
+    | some y =>
+      unless (Scopes.lexical b.body).any (·.1 == x) do unsupported s!"a block that gives a variable from outside: {x}"
+      if (← get).ids.contains y then unsupported s!"a variable that a function uses before its block: {y}"
+      modify fun s => { s with ids := s.ids.insert y p.id, later := s.later.erase y }
+      declarations := declarations ++ [(p, 0)]
+  -- Regions that were given up have smaller numbers.
+  continueWith (.scope { id := 1000000 + b.first, dependencies, declarations, reassignments } first next.id) next
 
 /-- Makes what these uses need before its declaration: functions, which are there from the start of a block, and a place for each variable that a function captures. -/
 partial def prepare (functions : List (String × Func)) (uses : List (String × Bool)) : M Unit := do
@@ -868,6 +937,7 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
           else discard <| give (.declare as (← placeOf x))
       | p, none => assign as p (← constant .undefined)
       | p, some e =>
+        if let (.const, .target (.name x), .name y) := (kind, p, e) then unless ← isLocal y do modify fun s => { s with copies := s.copies.insert x y }
         let name ← match p with | .target (.name x) => original x | _ => pure ""
         assign as p (← expr e name)
   | .func f => match f.name with
@@ -1032,14 +1102,15 @@ def usedEarly (named : Nat → Bool) (f : Function Op Ask) : Option Nat :=
   let g := { f with blocks := f.blocks.map fun (b : Graph.Block Op Ask) => { b with instrs := b.instrs.flatMap needed } }
   ((g.live.getD g.entry {}).toList.filter (!given.contains ·)).head?
 
-/-- The graph of a function of the source and of those within it. `first` is the first number that isn't used yet. -/
-def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Bool := true) (first : Fn := 0) : Except String Lowered := do
+/-- The graph of a function of the source and of those within it. `first` is the first number of a function that isn't used yet, and `place` the one of a variable. With `memo` the function can
+have blocks that are remembered, as `codegen` writes them. -/
+def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Bool := true) (first : Fn := 0) (place : Nat := 1) (memo : Option Memo.Tools := none) : Except String Lowered := do
   let (f, variables) := resolve f isExpr
   let shared : HashSet String := variables.fold (init := {}) fun s x v => if v.isShared then s.insert x else s
   if f.async then throw "an async function"
   if f.generator then throw "a generator"
   let strict := strict || Lower.hasUseStrict f.body
-  let (main, s) ← ((Lower.body f [] strict).run outside).run { variables, shared, strict, nextFn := first }
+  let (main, s) ← ((Lower.body f [] strict memo).run outside).run { variables, shared, strict, nextFn := first, nextId := place }
   let functions := s.functions.reverse.map fun (n, g) => (n, g.cleanUp.markPredecessors)
   let named : HashSet Nat := .ofList (s.ids.toList.map (·.2))
   for (_, g) in functions do

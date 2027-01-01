@@ -480,6 +480,19 @@ def quiet (_ : Action Op) : Rules.Role := .computes
   | some d => d.tree == asTree before
   | none => false
 
+/-- The text that comes out, read again: all numbers are others. It prints `n`. -/
+def said (n : Nat) : Function where
+  entry := 7
+  blocks := [{ id := 7, instrs := [i 21 (.number n), i 22 .print [21], i 23 (.number 0)], last := .return .void (v 23) }]
+
+example : ¬Same (.equal M) (one before) (one (said 2)) := not_same [] 20 (e := .value 0) (w := [1]) (r := .ended (.value 0) [2]) (by decide +kernel) (by decide +kernel) (by decide)
+-- a text that says the same comes after the tree, and no other one
+#guard match finish knows quiet before [.tree "right" (asTree before), .again (said 1), .tree "the text" (asTree (said 1))] with
+  | some d => d.tree == asTree (said 1)
+  | none => false
+#guard (finish knows quiet before [.tree "right" (asTree before), .again (said 2), .tree "the text" (asTree (said 2))]).isNone
+#guard (finish knows quiet before [.tree "right" (asTree before), .again (said 1), .tree "the text" (asTree (said 2))]).isNone
+
 /-- The same function with a number that nobody uses. -/
 def more : Function := { before with blocks := [{ id := 0, instrs := [i 1 (.number 1), i 2 .print [1], i 4 (.number 2), i 3 (.number 0)], last := .return .void (v 3) }] }
 
