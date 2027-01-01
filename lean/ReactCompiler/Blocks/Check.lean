@@ -12,9 +12,9 @@ A **region** is a piece of the function in which objects are made and changed: a
 in none. What the check has to find out is that nobody changes an object after its region. Then a block that looks at objects of earlier regions sees what will always be there. Number 1 is
 for objects of which nothing is known, but that nobody will change: what somebody made on the way, and what was thrown.
 
-- For each variable the guide says of which regions it can reach objects (`reach`), and for each region which ones its objects can hold (`holds`). What is in neither of these, but reached,
-  is no object that this render made and can change: it was there before, it came from a hook, or it was given to React.
-- An instruction that may change what it reaches must reach objects of its own region only.
+- For each variable the guide says of which regions the objects in its value can be (`has`), and for each region of which ones all those are that one gets to from its objects (`holds`).
+  What is in neither of these, but reached, is no object that this render made and can change: it was there before, it came from a hook, or it was given to React.
+- An instruction that may change what it reaches must reach objects of its own region only. One that changes only its first operand can have others in it.
 - A block reads its dependencies, and variables that are written nowhere else (`home`). What it writes and somebody reads later is in the cache.
 -/
 
@@ -26,7 +26,7 @@ variable {Op Ask : Type}
 
 /-- What is known of the variables of a function, by their numbers. -/
 structure Guide where
-  reach : Nat → List Nat
+  has : Nat → List Nat
   holds : Nat → List Nat
   /-- The block that a variable belongs to, if no other code writes it. -/
   home : Nat → Option Nat
@@ -69,54 +69,57 @@ def within (xs ys : List Nat) : Bool := xs.all (ys.contains ·)
 section
 variable (G : Guide) (role : Action Op → Role) (here : Site)
 
-/-- The regions whose objects one reaches from some variables. -/
-def reaches (xs : List Place) : List Nat := xs.flatMap (G.reach ·.decl)
+/-- The regions of the objects in the values of some variables. -/
+def hasAll (xs : List Place) : List Nat := xs.flatMap (G.has ·.decl)
+
+/-- The regions of all objects that one reaches from some variables. -/
+def reaches (xs : List Place) : List Nat := hasAll G xs ++ (hasAll G xs).flatMap G.holds
 
 /-- The region whose objects an instruction can change, if it's in one: those of regions 0 and 1 are never changed after the instruction that made them. -/
 def Site.own : List Nat := if Nat.ble here.region 1 then [] else [here.region]
 
-/-- The regions that one reaches from the value of an instruction. -/
-def actionReach (a : Action Op) : List Nat := match a with
-  | .load x => G.reach x.decl
-  | .store _ _ y => G.reach y.decl
+/-- The regions of the objects in the value of an instruction. -/
+def actionHas (a : Action Op) : List Nat := match a with
+  | .load x => G.has x.decl
+  | .store _ _ y => G.has y.decl
   | .declare _ _ => []
   | .op _ args _ _ => match role a with
     | .computes => []
     | .reads => reaches G args
-    | .makes | .stores => here.region :: reaches G args
-    | .calls => [here.region]
+    | .finds | .stores => here.region :: reaches G args
+    | .makes | .calls => [here.region]
     | .closes | .shows | .hook | .lends => []
 
-/-- Here this variable can be written, with a value that reaches these regions. -/
-def writesOK (r : List Nat) (x : Nat) : Bool := within r (G.reach x) && (match G.home x with | none => true | some b => here.block && b == here.region)
+/-- Here this variable can be written, with a value that has objects of these regions. -/
+def writesOK (r : List Nat) (x : Nat) : Bool := within r (G.has x) && (match G.home x with | none => true | some b => here.block && b == here.region)
 
 def actionOK (a : Action Op) : Bool := match a with
   | .load _ => true
-  | .store _ x _ | .declare _ x => writesOK G here (actionReach G role here a) x.decl
+  | .store _ x _ | .declare _ x => writesOK G here (actionHas G role here a) x.decl
   | .op _ args _ targets =>
     let r := reaches G args
-    targets.all (writesOK G here (actionReach G role here a) ·.decl) &&
+    targets.all (writesOK G here (actionHas G role here a) ·.decl) &&
     -- what one reaches from something that one reaches
     r.all (fun b => within (G.holds b) r) &&
     (!here.block || r.all fun b => (b == here.region || b == 0 || b == 1 || !here.open_.contains b) && !G.lent.contains b) &&
     match role a with
     | .reads | .computes | .shows => true
     | .closes => r.isEmpty
-    | .makes => within (here.region :: r) (G.holds here.region)
-    | .stores => within (reaches G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
+    | .makes | .finds => within (here.region :: r) (G.holds here.region)
+    | .stores => within (hasAll G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
     | .calls => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
     | .lends => !here.block && within r G.lent
 
 mutual
-def valueReach : Value Op Ask → List Nat
-  | .action a => actionReach G role here a
-  | .logical _ l r => valueReach l ++ valueReach r
-  | .conditional _ _ y n => valueReach y ++ valueReach n
-  | .sequence _ v => valueReach v
-  | .optional _ _ o r => instrReach o ++ valueReach r
-def instrReach : Instr Op Ask → List Nat
-  | ⟨_, _, v, _⟩ => valueReach v
+def valueHas : Value Op Ask → List Nat
+  | .action a => actionHas G role here a
+  | .logical _ l r => valueHas l ++ valueHas r
+  | .conditional _ _ y n => valueHas y ++ valueHas n
+  | .sequence _ v => valueHas v
+  | .optional _ _ o r => instrHas o ++ valueHas r
+def instrHas : Instr Op Ask → List Nat
+  | ⟨_, _, v, _⟩ => valueHas v
 end
 
 def lvalueOK (r : List Nat) : Option Place → Bool
@@ -131,7 +134,7 @@ def valueOK : Value Op Ask → Bool
   | .sequence is v => instrsOK is && valueOK v
   | .optional _ _ o r => instrOK o && valueOK r
 def instrOK : Instr Op Ask → Bool
-  | ⟨_, x, v, _⟩ => valueOK v && lvalueOK G here (valueReach G role here v) x
+  | ⟨_, x, v, _⟩ => valueOK v && lvalueOK G here (valueHas G role here v) x
 def instrsOK : List (Instr Op Ask) → Bool
   | [] => true
   | i :: is => instrOK i && instrsOK is
@@ -163,7 +166,7 @@ def stmtsOK (here : Site) (later reads : List Nat) : List (Stmt Op Ask) → Bool
 /-- No block is in a loop, so what comes after makes no difference there. -/
 def terminalOK (here : Site) (later reads : List Nat) : Terminal Op Ask → Bool
   | .break _ _ | .continue _ _ | .return _ => true
-  | .throw x => within (G.reach x.decl) all
+  | .throw x => within (G.has x.decl) all
   | .switch _ _ cases => casesOK here later reads cases
   | .doWhile b _ t | .while _ t b => valueOK G role here t && stmtsOK here [] [] b
   | .for i _ t u b => valueOK G role here i && valueOK G role here t && (match u with | some u => valueOK G role here u | none => true) && stmtsOK here [] [] b

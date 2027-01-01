@@ -39,15 +39,15 @@ def actionWhy (here : Site) (a : Action Op) : List String :=
   let writes (r : List Nat) (x : Place) : List String := if writesOK G here r x.decl then [] else ["a block writes a variable that is written elsewhere, too"]
   match a with
   | .load _ => []
-  | .store _ x _ | .declare _ x => writes (actionReach G role here a) x
+  | .store _ x _ | .declare _ x => writes (actionHas G role here a) x
   | .op _ args _ targets =>
     let r := reaches G args
     let where_ (r : List Nat) : String := if r.any (· == 0) then "is made in no scope" else if r.any fun b => blocks.contains b then "is made in a block" else "is made in another scope that was given up"
-    targets.flatMap (writes (actionReach G role here a)) ++
+    targets.flatMap (writes (actionHas G role here a)) ++
       (if here.block then note (r.all fun b => b == here.region || b == 0 || b == 1 || !here.open_.contains b) "a block looks at an object that can change later" ++
         note (r.all fun b => !G.lent.contains b) "a block looks at what a hook lends" else []) ++
       match role a with
-      | .stores => let r := (reaches G (args.take 1)).filter (!here.own.contains ·); note r.isEmpty s!"a change of an object that {where_ r}"
+      | .stores => let r := (hasAll G (args.take 1)).filter (!here.own.contains ·); note r.isEmpty s!"a change of an object that {where_ r}"
       | .calls => let r := r.filter (!here.own.contains ·); note r.isEmpty s!"a call of {called p a} with an object that {where_ r}"
       | .hook | .lends => note (!here.block) "a block calls a hook"
       | _ => []
@@ -61,7 +61,7 @@ partial def valueWhy (here : Site) : Value Op Ask → List String
   | .optional _ _ o r => instrWhy here o ++ valueWhy here r
 partial def instrWhy (here : Site) (i : Instr Op Ask) : List String :=
   valueWhy here i.value ++ match i.lvalue with
-    | some x => note (writesOK G here (valueReach G (capturing p.role G) here i.value) x.decl) "a block writes a variable that is written elsewhere, too"
+    | some x => note (writesOK G here (valueHas G (capturing p.role G) here i.value) x.decl) "a block writes a variable that is written elsewhere, too"
     | none => []
 end
 

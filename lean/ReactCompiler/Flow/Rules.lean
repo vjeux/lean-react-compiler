@@ -702,6 +702,18 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
     · obtain ⟨v₂, hv₂, ho⟩ := hj.2.2
       rw [hv₂ w₁] at hs; cases hs
       exact ho
+  | makes =>
+    intro x' ms' n' q ws y' g' v w₂ w hr hg hs
+    rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
+    · cases hu with
+      | function _ hbusy _ =>
+        obtain ⟨p, vs, y, wP, hy, hrole, _⟩ := works ht w List.mem_cons_self hbusy
+        rw [← hy]
+        exact K .makes wP (by rw [hrole]; exact hr) rfl hs
+    · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
+      rw [w.now] at hnow; cases hnow
+      rw [hrole] at hr
+      exact (hr.elim nofun nofun)
   | given =>
     intro f q w b' o ms' n' op ws c' hT hrender hq hr hs t ho hreach
     obtain ⟨x, ns, ht, hb, hf⟩ := told_beside (sims := sims) hA hn hT

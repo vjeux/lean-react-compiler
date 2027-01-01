@@ -22,6 +22,8 @@ inductive Role where
   | computes
   /-- It makes something that has its operands in it: `[a]`, `{ a }`. -/
   | makes
+  /-- It gives something that one gets to from its operands, or something new that has them in it: `m.get(k)`, the iterator of `a`. -/
+  | finds
   /-- It makes a function. -/
   | closes
   /-- It makes an element: JSX. -/
@@ -183,6 +185,8 @@ inductive Rule where
   | reads
   /-- What one computes is no object. That's a fact about the language. -/
   | computes
+  /-- What one makes is new: `[a]`, `{ a }`, a function. So is that. -/
+  | makes
   /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
   | given
   /-- Nobody changes an element, or a function that a render has made. -/
@@ -214,6 +218,8 @@ def Rule.Says (A : Footing mem) (render : M.Fn → Bool) (R : React M) (g : M.Go
     Only mem.onValue (mem.Has (y.1.world mem)) v
   | .computes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .computes → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
     Only mem.onValue (fun _ => False) v
+  | .makes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .makes ∨ role n.fn p = .closes → x.1.now = .instr g' →
+    M.step g' = .ends (.value v) w → Only mem.onValue (mem.New (y.1.world mem) w) v
   | .given => ∀ {f p w b o ns n op vs c}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → Writes P ⟨.function f p w, b⟩ c → ∀ r, n.own r → Reach mem w vs r → Fixed P (c, o.after P ⟨.function f p w, b⟩) r
   | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →

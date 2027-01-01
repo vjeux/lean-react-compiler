@@ -167,15 +167,16 @@ def known (types : Types) (f : Place) (args : List Arg) : Option Rules.Role := d
   let effects := c.params.take n ++ if c.params.length < n then c.rest.toList else []
   guard (effects.all (· matches .read | .freeze | .capture | .mutateIteratorMaybe))
   match c.callee with
-  | .read | .freeze | .capture => if c.returns matches .primitive then some .reads else some .makes
+  | .read | .freeze | .capture => if c.returns matches .primitive then some .reads else some .finds
   | .store => some .stores
   | _ => none
 
 /-- What an instruction is for the rules of React. `types` say which functions are hooks, those whose names begin with *use*, and which ones are known. The rules are about what this says: with
 `a.push(b)` also that `a` is an array, and that nobody has given another meaning to `push`. -/
 def _root_.ReactCompiler.Choose.Look.role (types : Types) : Look → Rules.Role
-  | .array _ | .object .. | .regExp | .getIterator _ | .getProperties _ | .declareContext .. => .makes
-  | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .makes else .reads
+  | .array _ | .object .. | .regExp | .getProperties _ | .declareContext .. => .makes
+  | .getIterator _ => .finds
+  | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .finds else .reads
   | .function _ | .objectMethod _ => .closes
   | .jsx .. | .jsxFragment .. => .shows
   | .storeProperty .. | .storeElement .. | .deleteProperty .. | .deleteElement .. | .extend .. | .storeContext .. | .updateContext _ | .advance .. | .iteratorNext .. | .close _ => .stores
