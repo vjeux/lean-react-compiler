@@ -57,7 +57,7 @@ Compiled here and rendered with the same React:
 | `Same`, twice | `true`, `false` | `true`, `true` | `true`, `true` |
 | `Effect`, three times | the effect runs three times | once | once |
 
-[Spec 002](specs/002-passes/spec.md) has five more components for which the original shows something else than the source. Here four of them show what the source shows. The one that takes the values of a generator doesn't yet: the generator is remembered, and it's empty in the next render.
+[Spec 002](specs/002-passes/spec.md) has six more components for which the original shows something else than the source. Here all six show what the source shows.
 
 This is what comes out for `Zero`, with the lines broken:
 
