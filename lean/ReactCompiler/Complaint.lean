@@ -42,6 +42,12 @@ def Complaint.loc (c : Complaint) : Loc := (c.notes.findSome? (·.1)).getD {}
 /-- Why a function isn't compiled. -/
 abbrev Refusal := List Complaint
 
+/-- Whether it says that the function has a mistake, and not that the compiler can't do something. -/
+def Refusal.isMistake (r : Refusal) : Bool := r.any fun c => c.category != .todo && c.category != .invariant
+
+/-- All reasons in one line. -/
+def Refusal.reasons (r : Refusal) : String := "; ".intercalate (r.map (·.reason))
+
 /-- Something has happened that shouldn't. -/
 def Refusal.broken (why : String) : Refusal := [{ category := .invariant, reason := why }]
 

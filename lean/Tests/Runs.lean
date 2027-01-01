@@ -148,7 +148,7 @@ def compile (script : Script) : List (String × Except String Written) :=
   let isReact := hasTools script
   script.filterMap fun
     | .func f => f.name.map fun x =>
-      (x, compileFunction (if isReact then react else .global) (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name } (if isReact then some tools else none))
+      (x, (compileFunction (if isReact then react else .global) (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name } (if isReact then some tools else none)).mapError ReactCompiler.Refusal.reasons)
     | _ => none
 
 def compiled (script : Script) : List (String × Func) := (compile script).filterMap fun (x, f) => f.toOption.map fun w => (x, w.text)
