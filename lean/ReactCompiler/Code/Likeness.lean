@@ -82,12 +82,8 @@ end
 section
 variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} {σ τ : M.Store}
 
-def Arg.on (F : Filling M.toSorts) : Arg M → Arg M
-  | .one v => .one (F.val v)
-  | .list vs => .list (vs.map F.val)
-
 def Plan.on (F : Filling M.toSorts) : Plan M → Plan M
-  | .runs alg args => .runs alg (args.map (Arg.on F))
+  | .runs alg args => .runs alg (args.map F.val)
   | .gives v => .gives (F.val v)
   | .stops => .stops
 
@@ -106,27 +102,30 @@ theorem member_on (m : Member) : F.val (m.kind (M := M)) = m.kind ∧ F.val (m.n
 theorem list_on {α : Type} {f : α → Value M} (h : ∀ a, F.val (f a) = f a) (as : List α) : (as.map f).map F.val = as.map f := by
   rw [List.map_map]; exact List.map_congr_left fun a _ => h a
 
+/-- Several values as one argument. -/
+theorem rest_on (vs : List (Value M)) : F.val (.rest vs) = .rest (vs.map F.val) := by rw [Filling.val, F.vals_eq]
+
 theorem item_on (i : Item) : F.val (i.kind (M := M)) = i.kind := by cases i <;> rfl
 
 theorem binary_on (o : BinaryOperator) (a b : Value M) : o.plan (F.val a) (F.val b) = (o.plan a b).on F := by cases o <;> rfl
 
 theorem unary_on (o : UnaryOperator) (a : Value M) : o.plan (F.val a) = (o.plan a).on F := by cases o <;> rfl
 
-theorem members_on (ms : List Member) : (members (M := M) ms).map (Arg.on F) = members ms := by
-  simp only [members, List.map_cons, List.map_nil, Arg.on, list_on fun m => (member_on m).1, list_on fun m => (member_on m).2]
+theorem members_on (ms : List Member) : (members (M := M) ms).map F.val = members ms := by
+  simp only [members, List.map_cons, List.map_nil, rest_on, list_on fun m => (member_on m).1, list_on fun m => (member_on m).2]
 
-theorem props_on (ms : List Member) (key : Bool) (vs : List (Value M)) : props ms key (vs.map F.val) = (props ms key vs).map (Arg.on F) := by
+theorem props_on (ms : List Member) (key : Bool) (vs : List (Value M)) : props ms key (vs.map F.val) = (props ms key vs).map F.val := by
   cases key <;>
-    simp only [props, List.map_append, members_on, List.map_cons, List.map_nil, Arg.on, List.map_drop, List.length_map, List.map_dropLast]
+    simp only [props, List.map_append, members_on, List.map_cons, List.map_nil, rest_on, List.map_drop, List.length_map, List.map_dropLast]
 
 theorem jsx_on (f type : Value M) (ms : Option (List Member)) (key : Bool) (vs : List (Value M)) :
     jsxPlan (F.val f) (F.val type) ms key (vs.map F.val) = (jsxPlan f type ms key vs).on F := by
   cases ms with
-  | some ms => simp only [jsxPlan, Plan.on, List.map_cons, Arg.on, props_on]
+  | some ms => simp only [jsxPlan, Plan.on, List.map_cons, props_on]
   | none => cases key <;> rcases vs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> rfl
 
 theorem shape_on (fn : Fn) (s : FunctionShape) (isMethod : Bool) (vs : List (Value M)) : s.plan fn isMethod (vs.map F.val) = (s.plan fn isMethod vs).on F := by
-  simp only [FunctionShape.plan, Plan.on, List.map_cons, List.map_nil, Arg.on, Called.code, Filling.val, Filling.vals, F.vals_eq]
+  simp only [FunctionShape.plan, Plan.on, List.map_cons, List.map_nil, Called.code, Filling.val, Filling.vals, F.vals_eq]
   cases isMethod <;> rfl
 
 theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map F.val) = (op.plan vs).on F := by
@@ -142,18 +141,18 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map F.val) = (op.p
     | nil => rfl
     | cons f vs =>
       simp only [List.map_cons, Op.plan]
-      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, Arg.on, Filling.val, items]
+      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, rest_on, items] <;> rfl
   | methodCall is =>
     rcases vs with _ | ⟨o, _ | ⟨f, vs⟩⟩
     · rfl
     · rfl
     · simp only [List.map_cons, Op.plan]
-      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, Arg.on, items]
+      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, rest_on, items]
   | new is => cases vs with
     | nil => rfl
     | cons f vs =>
       simp only [List.map_cons, Op.plan]
-      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, Arg.on, items]
+      cases isPlain is <;> simp only [Plan.on, List.map_cons, List.map_nil, rest_on, items]
   | jsx tag ms key =>
     cases tag with
     | builtin name => cases vs with
@@ -163,11 +162,11 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map F.val) = (op.p
   | jsxFragment ms key => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | exact jsx_on f tag (some ms) key vs
   | extend ms => cases vs with
     | nil => rfl
-    | cons o vs => simp only [List.map_cons, Op.plan, Plan.on, List.cons_append, List.map_append, members_on, List.map_nil, Arg.on]
-  | object ms => simp only [Op.plan, Plan.on, List.map_append, members_on, List.map_cons, List.map_nil, Arg.on]
-  | array is => simp only [Op.plan, Plan.on, List.map_cons, List.map_nil, Arg.on, items]
-  | propertyLoad p | propertyDelete p => rcases vs with _ | ⟨a, _ | _⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, Arg.on, (key_on p).1]
-  | propertyStore p => rcases vs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, Arg.on, (key_on p).1]
+    | cons o vs => simp only [List.map_cons, Op.plan, Plan.on, List.cons_append, List.map_append, members_on, List.map_nil, rest_on]
+  | object ms => simp only [Op.plan, Plan.on, List.map_append, members_on, List.map_cons, List.map_nil, rest_on]
+  | array is => simp only [Op.plan, Plan.on, List.map_cons, List.map_nil, rest_on, items]
+  | propertyLoad p | propertyDelete p => rcases vs with _ | ⟨a, _ | _⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, (key_on p).1]
+  | propertyStore p => rcases vs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, (key_on p).1]
   | function fn s => exact shape_on fn s false vs
   | objectMethod fn s => exact shape_on fn s true vs
   | template qs =>
@@ -176,15 +175,15 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map F.val) = (op.p
     | false => rfl
     | true => cases qs.mapM Quasi.cooked with
       | none => rfl
-      | some texts => simp only [Plan.on, List.map_cons, List.map_nil, Arg.on, list_on (F := F) (M := M) (f := Code.text) fun _ => rfl]
+      | some texts => simp only [Plan.on, List.map_cons, List.map_nil, rest_on, list_on (F := F) (M := M) (f := Code.text) fun _ => rfl]
   | destructure p =>
     cases p with
-    | array is => rcases vs with _ | ⟨a, _ | _⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, Arg.on, items]
+    | array is => rcases vs with _ | ⟨a, _ | _⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, rest_on, items]
     | object names rest =>
       rcases vs with _ | ⟨a, _ | _⟩ <;> first
         | rfl
-        | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, Arg.on, list_on (F := F) (M := M) (f := Property.key) fun p => (key_on p).2, Filling.val]
-  | typeCast | computedLoad | computedStore | computedDelete | regExp | loadGlobal | storeGlobal | toText | toKey | getIterator | iteratorNext | iteratorClose | getProperties
+        | (simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, rest_on, list_on (F := F) (M := M) (f := Property.key) fun p => (key_on p).2]; rfl)
+  | typeCast | computedLoad | loadForUpdate | computedStore | computedDelete | regExp | loadGlobal | storeGlobal | toText | toKey | getIterator | iteratorNext | iteratorClose | getProperties
   | nextPropertyOf | update | declareContext | loadContext | storeContext | updateContext | startMemoize | finishMemoize | metaProperty | taggedTemplate | await | debugger
   | unsupported => rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | _⟩⟩⟩ <;> rfl
 
@@ -192,16 +191,25 @@ theorem listed_moves (h : Fills M F R) (hR : R σ τ) (vs : List (Value M)) : (l
   have hr : (M.alloc τ n%"List" []).1 = F.addr (M.alloc σ n%"List" []).1 := h.alloc_ref n%"List" [] hR
   exact ⟨by simp only [listed, hr, Filling.val], by simp only [listed, hr]; exact h.setElems _ vs (h.alloc n%"List" [] hR)⟩
 
-theorem made_moves (h : Fills M F R) : ∀ (as : List (Arg M)) {σ τ : M.Store}, R σ τ →
-    (made (as.map (Arg.on F)) τ).1 = (made as σ).1.map F.val ∧ R (made as σ).2 (made (as.map (Arg.on F)) τ).2
+theorem made_moves (h : Fills M F R) (hF : F.Pure) : ∀ (as : List (Value M)) {σ τ : M.Store}, R σ τ →
+    (made (as.map F.val) τ).1 = (made as σ).1.map F.val ∧ R (made as σ).2 (made (as.map F.val) τ).2
   | [], _, _, hR => ⟨rfl, hR⟩
-  | .one v :: as, _, _, hR => by
-    have := made_moves h as hR
-    exact ⟨by simp only [List.map_cons, Arg.on, made, this.1], this.2⟩
-  | .list vs :: as, _, _, hR => by
-    have hl := listed_moves h hR vs
-    have := made_moves h as hl.2
-    exact ⟨by simp only [List.map_cons, Arg.on, made, this.1, hl.1], this.2⟩
+  | v :: as, σ, τ, hR => by
+    have one {v : Value M} (hv : ∀ vs, v ≠ .rest vs) (hw : ∀ vs, F.val v ≠ .rest vs) :
+        (made ((v :: as).map F.val) τ).1 = (made (v :: as) σ).1.map F.val ∧ R (made (v :: as) σ).2 (made ((v :: as).map F.val) τ).2 := by
+      have := made_moves h hF as hR
+      have e (w : Value M) (hw : ∀ vs, w ≠ .rest vs) (bs : List (Value M)) (σ : M.Store) : made (w :: bs) σ = (w :: (made bs σ).1, (made bs σ).2) := by
+        cases w <;> first | rfl | exact absurd rfl (hw _)
+      rw [List.map_cons, e _ hw, e _ hv]
+      exact ⟨by rw [this.1]; rfl, this.2⟩
+    cases v with
+    | rest vs =>
+      have hl := listed_moves h hR vs
+      have := made_moves h hF as hl.2
+      simp only [List.map_cons, rest_on, made, this.1, hl.1]
+      exact ⟨trivial, this.2⟩
+    | sym r => exact one (fun _ h => by cases h) fun _ h => by rw [F.val_sym (hF r)] at h; cases h
+    | _ => exact one (fun _ h => by cases h) fun _ h => by cases h
 
 theorem activation_moves (P : Machine.Program) (alg : AlgId) (args : List (Value M)) (d : Nat) : activation P alg (args.map F.val) d = (activation P alg args d).map F.frame := by
   unfold activation
@@ -414,17 +422,11 @@ def _root_.ReactCompiler.Code.Elsewhere {M : Model} (F : Filling M.toSorts) (v w
 
 theorem halted_moves {c d : Config S.M S.H} (h : S.Moved F c d) : S.Moved F (halted c) (halted d) := ⟨rfl, h.context, h.agent, h.store, h.host⟩
 
-theorem start_moves (op : Op) (vs : List (Value S.M)) {c d : Config S.M S.H} (h : S.Moved F c d) : S.Moved F ((op.plan vs).start S.P c) ((op.plan (vs.map F.val)).start S.P d) := by
+theorem start_moves (op : Op) (vs : List (Value S.M)) {c d : Config S.M S.H} (h : S.Moved F c d) : S.Moved F ((op.plan vs).start c) ((op.plan (vs.map F.val)).start d) := by
   rw [plan_on]
   cases op.plan vs with
-  | gives v => exact ⟨by simp only [Plan.start, List.map_cons, h.frames]; rfl, h.context, h.agent, h.store, h.host⟩
   | stops => exact halted_moves h
-  | runs alg args =>
-    have hm := made_moves (S.fills F) args h.store
-    simp only [Plan.start, Plan.on, hm.1, activation_moves]
-    cases activation S.P alg (made args c.store).1 0 with
-    | none => exact halted_moves h
-    | some f => exact ⟨by simp only [List.map_cons, h.frames]; rfl, h.context, h.agent, hm.2, h.host⟩
+  | _ => exact ⟨by simp only [Plan.start, List.map_cons, h.frames]; rfl, h.context, h.agent, h.store, h.host⟩
 
 theorem back_moves (e : End (Value S.M)) {c d : Config S.M S.H} (h : S.Moved F c d) : S.Moved F (comeBack e c) (comeBack (e.map F.val) d) := by
   obtain ⟨fs, cx, ag, σ, s, k⟩ := c
@@ -488,6 +490,12 @@ theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : 
       have called := functionOf_moves hk hF hs (local? L 0)
       cases hp : spot a pc with
       | other => exact other (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
+      | begins =>
+        have hm := made_moves hk hF L.toList hs
+        simp only [go, List.map_cons, Filling.frame, hp, Filling.locals, hm.1, activation_moves] at hc ⊢
+        cases ha' : activation S.P pc (made L.toList σ).1 n with
+        | none => rw [ha'] at hc; exact absurd rfl hc
+        | some f => exact .next ⟨rfl, hx, ha, hm.2, hh⟩
       | ended =>
         simp only [go, List.map_cons, Filling.frame, hp, F.local?_locals, result_moves hk hF hs] at hc ⊢
         cases hr : result σ (local? L 0) with
@@ -559,9 +567,9 @@ def likeness : Likeness S.meaning where
   asks := Chain S.Moved
   leaves := Chain S.Moved
 
-theorem step_eq {c : Config S.M S.H} (h : S.GoesOn c) : S.meaning.step c = go S.P c := if_pos h
+theorem step_eq {c : Config S.M S.H} (h : S.GoesOn c) : S.meaning.step c = go S.P c := ite_eq_left h
 
-theorem step_stops {c : Config S.M S.H} (h : ¬S.GoesOn c) : S.meaning.step c = .stops := if_neg h
+theorem step_stops {c : Config S.M S.H} (h : ¬S.GoesOn c) : S.meaning.step c = .stops := ite_eq_right h
 
 theorem going_steps {m : List (Link S.M)} {c d : Config S.M S.H} (h : Chain S.Moved m c d) : S.likeness.Steps m c d (S.meaning.step c) (S.meaning.step d) := by
   by_cases hc : S.GoesOn c
@@ -627,7 +635,7 @@ theorem likeness_lawful : S.likeness.Lawful where
   parts {m v w} h := by
     have : Chain (fun F vs ws => ws = vs.map F.val) m (parts v) (parts w) := Chain.map (fun F hF v w e => by cases e; exact parts_moves hF _) h
     exact Chain.pairs.1 this
-  start op ha hw := Chain.map (f := fun p : List (Value S.M) × Config S.M S.H => (op.plan p.1).start S.P p.2)
+  start op ha hw := Chain.map (f := fun p : List (Value S.M) × Config S.M S.H => (op.plan p.1).start p.2)
     (fun _ _ p q ⟨e, h⟩ => by obtain ⟨vs, c⟩ := p; obtain ⟨ws, d⟩ := q; change ws = _ at e; subst e; exact start_moves op vs h) ((Chain.pairs.2 ha).and hw)
   step := going_steps
   back {m g h d e u w} _ he hw := by

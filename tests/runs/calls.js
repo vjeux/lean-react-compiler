@@ -16,6 +16,10 @@ function recursive(n) { function f(k) { return k < 2 ? 1 : k * f(k - 1); } retur
 function early() { const r = before(1); function before(x) { return x + after(); } function after() { return 10; } return r; }
 function throws(x) { if (x) throw new TypeError("no " + x); return 1; }
 function caught(f) { try { return f(); } catch (e) { return "caught " + e.message; } }
+// A method is a function of its own: it has its own variables, and can be the only one that writes one of the function around it.
+function methodWrites(k) { let x = 2; const o = { m(k) { if (k) x = 4; return k; } }; const r = o.m(!k); return [x, r, k]; }
+function methodLater() { const o = { m() { return second + 1; } }; const second = 1; return o.m(); }
+function methodOwn(x) { const o = { m(y) { var x = y * 2; let z = x; { let z = 5; x += z; } return x + z; }, ["n"](x) { return { o() { return x; } }; } }; return [o.m(3), o.n(1).o(), x]; }
 function caughtDeep(f) { let r = "none"; try { r = f(1); r = r + f(2); } catch { r = r + " and then not"; } return r; }
 
 const log = [];
@@ -31,6 +35,7 @@ attempt(() => make(Array, 3)); attempt(() => make(function (x) { this.x = x; }, 
 attempt(() => inner(10)); attempt(() => names()); attempt(() => rest()); attempt(() => rest(1)); attempt(() => rest(1, 2, 3));
 attempt(() => defaults()); attempt(() => defaults(5, undefined, { c: null, d: [7] })); attempt(() => defaults(1, 2, null)); attempt(() => defaults(1, 2, { d: 5 }));
 attempt(() => { const c = counter(), d = counter(); return [c.up(), c.up(), c.down(), d.up(), c.get(), d.get()]; });
+attempt(() => methodWrites(true)); attempt(() => methodWrites(false)); attempt(() => methodLater()); attempt(() => methodOwn(7));
 attempt(() => later()); attempt(() => recursive(5)); attempt(() => early()); attempt(() => throws(0)); attempt(() => throws(1));
 attempt(() => caught(() => 1)); attempt(() => caught(() => { throw new Error("x"); })); attempt(() => caught(1)); attempt(() => caughtDeep((n) => { if (n === 2) throw 1; return "one"; }));
 attempt(() => { const [f, , m, n] = names(); return [f === names()[0], Object.getOwnPropertyNames(f).join(), Object.getOwnPropertyNames(n).join(), new names.constructor("return 1")()]; });

@@ -45,14 +45,13 @@ variable {M : Model}
 /-- The name of the activation below the algorithm of an instruction. Its first local gets the result. -/
 def instruction : AlgId := n%"React.Instruction"
 
-/-- An argument of an algorithm: a value, or a List that is made for it. -/
-inductive Arg (M : Model) where
-  | one (v : Value M)
-  | list (vs : List (Value M))
+/-- The name of the activation above it before the algorithm begins. Its locals are the arguments, and it stands at the name of the algorithm. -/
+def beginning : AlgId := n%"React.Begin"
 
 /-- How an instruction begins. -/
 inductive Plan (M : Model) where
-  | runs (alg : AlgId) (args : List (Arg M))
+  /-- It runs an algorithm. An argument that is several values is a List that is made for it. -/
+  | runs (alg : AlgId) (args : List (Value M))
   /-- It has its value at once. -/
   | gives (v : Value M)
   /-- It has no meaning yet, or these are not its operands. -/
@@ -116,27 +115,27 @@ def BinaryOperator.arithmetic? : BinaryOperator → Option Utf16
   | .less | .greater | .lessEqual | .greaterEqual | .equal | .notEqual | .same | .notSame | .in | .instanceof => none
 
 def BinaryOperator.plan (o : BinaryOperator) (a b : Value M) : Plan M := match o.arithmetic? with
-  | some s => .runs n%"React.Apply" [.one a, .one (.text (M.strOfUnits s.units)), .one b]
+  | some s => .runs n%"React.Apply" [a, .text (M.strOfUnits s.units), b]
   | none => match o with
-    | .less => .runs n%"React.Less" [.one a, .one b, .one (.bool true)]
-    | .greater => .runs n%"React.Less" [.one b, .one a, .one (.bool false)]
-    | .lessEqual => .runs n%"React.NotLess" [.one b, .one a, .one (.bool false)]
-    | .greaterEqual => .runs n%"React.NotLess" [.one a, .one b, .one (.bool true)]
-    | .equal => .runs n%"React.Equal" [.one a, .one b, .one (.bool true)]
-    | .notEqual => .runs n%"React.Equal" [.one a, .one b, .one (.bool false)]
-    | .same => .runs n%"React.Same" [.one a, .one b, .one (.bool true)]
-    | .notSame => .runs n%"React.Same" [.one a, .one b, .one (.bool false)]
-    | .in => .runs n%"React.In" [.one a, .one b]
-    | .instanceof => .runs n%"React.InstanceOf" [.one a, .one b]
+    | .less => .runs n%"React.Less" [a, b, .bool true]
+    | .greater => .runs n%"React.Less" [b, a, .bool false]
+    | .lessEqual => .runs n%"React.NotLess" [b, a, .bool false]
+    | .greaterEqual => .runs n%"React.NotLess" [a, b, .bool true]
+    | .equal => .runs n%"React.Equal" [a, b, .bool true]
+    | .notEqual => .runs n%"React.Equal" [a, b, .bool false]
+    | .same => .runs n%"React.Same" [a, b, .bool true]
+    | .notSame => .runs n%"React.Same" [a, b, .bool false]
+    | .in => .runs n%"React.In" [a, b]
+    | .instanceof => .runs n%"React.InstanceOf" [a, b]
     | _ => .stops
 
 def UnaryOperator.plan (o : UnaryOperator) (a : Value M) : Plan M := match o with
-  | .plus => .runs n%"React.Plus" [.one a]
-  | .minus => .runs n%"React.Minus" [.one a]
-  | .not => .runs n%"React.Not" [.one a]
-  | .complement => .runs n%"React.Complement" [.one a]
-  | .typeof => .runs n%"React.Typeof" [.one a]
-  | .numeric => .runs n%"React.Numeric" [.one a]
+  | .plus => .runs n%"React.Plus" [a]
+  | .minus => .runs n%"React.Minus" [a]
+  | .not => .runs n%"React.Not" [a]
+  | .complement => .runs n%"React.Complement" [a]
+  | .typeof => .runs n%"React.Typeof" [a]
+  | .numeric => .runs n%"React.Numeric" [a]
   | .void => .gives .undefined
 
 /-- Whether the arguments of a call are its operands. -/
@@ -168,22 +167,22 @@ def FunctionForm.constructs : FunctionForm → Bool
   | .arrow | .method => false
 
 def FunctionShape.plan (fn : Fn) (s : FunctionShape) (isMethod : Bool) (captured : List (Value M)) : Plan M :=
-  .runs n%"React.Function" [.one (Called.code { fn, count := s.params, rest := s.rest, captured }), .one (if isMethod then .enum n%"empty" else text s.name), .one (.math (.int s.length)),
-    .one (.enum (match s.form, s.strict with | .arrow, _ => n%"lexical" | _, true => n%"strict" | _, false => n%"global")), .one (.bool s.strict), .one (.bool s.form.constructs)]
+  .runs n%"React.Function" [Called.code { fn, count := s.params, rest := s.rest, captured }, if isMethod then .enum n%"empty" else text s.name, .math (.int s.length),
+    .enum (match s.form, s.strict with | .arrow, _ => n%"lexical" | _, true => n%"strict" | _, false => n%"global"), .bool s.strict, .bool s.form.constructs]
 
 /-- The names and the kinds of some members. -/
-def members (ms : List Member) : List (Arg M) := [.list (ms.map Member.kind), .list (ms.map Member.name)]
+def members (ms : List Member) : List (Value M) := [.rest (ms.map Member.kind), .rest (ms.map Member.name)]
 
 /-- What the algorithm of `jsx` gets after the function and the type: the properties, and the key. -/
-def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Arg M) := match key with
-  | true => members ms ++ [.list vs.dropLast, .list (vs.drop (vs.length - 1))]
-  | false => members ms ++ [.list vs, .list []]
+def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Value M) := match key with
+  | true => members ms ++ [.rest vs.dropLast, .rest (vs.drop (vs.length - 1))]
+  | false => members ms ++ [.rest vs, .rest []]
 
 /-- The type, the properties or the object that has them, and the key. -/
 def jsxPlan (f type : Value M) : Option (List Member) → Bool → List (Value M) → Plan M
-  | some ms, key, vs => .runs n%"React.Jsx" (.one f :: .one type :: props ms key vs)
-  | none, false, [o] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list []]
-  | none, true, [o, k] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list [k]]
+  | some ms, key, vs => .runs n%"React.Jsx" (f :: type :: props ms key vs)
+  | none, false, [o] => .runs n%"React.JsxCall" [f, type, o, .rest []]
+  | none, true, [o, k] => .runs n%"React.JsxCall" [f, type, o, .rest [k]]
   | none, _, _ => .stops
 
 def Op.plan : Op → List (Value M) → Plan M
@@ -193,55 +192,56 @@ def Op.plan : Op → List (Value M) → Plan M
   | .unary o, [a] => o.plan a
   | .typeCast, [a] => .gives a
   | .call items, f :: vs => match isPlain items with
-    | true => .runs n%"React.Call" [.one f, .one .undefined, .list vs]
-    | false => .runs n%"React.CallSpread" [.one f, .one .undefined, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.Call" [f, .undefined, .rest vs]
+    | false => .runs n%"React.CallSpread" [f, .undefined, .rest vs, .rest (items.map Item.kind)]
   | .methodCall items, o :: f :: vs => match isPlain items with
-    | true => .runs n%"React.Call" [.one f, .one o, .list vs]
-    | false => .runs n%"React.CallSpread" [.one f, .one o, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.Call" [f, o, .rest vs]
+    | false => .runs n%"React.CallSpread" [f, o, .rest vs, .rest (items.map Item.kind)]
   | .new items, f :: vs => match isPlain items with
-    | true => .runs n%"React.New" [.one f, .list vs]
-    | false => .runs n%"React.NewSpread" [.one f, .list vs, .list (items.map Item.kind)]
+    | true => .runs n%"React.New" [f, .rest vs]
+    | false => .runs n%"React.NewSpread" [f, .rest vs, .rest (items.map Item.kind)]
   | .jsx (.builtin name) ms key, f :: vs => jsxPlan f (Code.text (.ofString name)) ms key vs
   | .jsx .value ms key, f :: tag :: vs => jsxPlan f tag ms key vs
   | .jsxFragment ms key, f :: tag :: vs => jsxPlan f tag (some ms) key vs
-  | .object ms, vs => .runs n%"React.Object" (members ms ++ [.list vs])
-  | .extend ms, o :: vs => .runs n%"React.Extend" (.one o :: members ms ++ [.list vs])
-  | .array items, vs => .runs n%"React.Array" [.list (items.map Item.kind), .list vs]
-  | .regExp pattern flags, [] => .runs n%"React.RegExp" [.one (Code.text pattern), .one (Code.text flags)]
-  | .propertyLoad p, [o] => .runs n%"React.Load" [.one o, .one p.value]
-  | .computedLoad, [o, key] => .runs n%"React.Load" [.one o, .one key]
-  | .propertyStore p, [o, v] => .runs n%"React.Store" [.one o, .one p.value, .one v]
-  | .computedStore, [o, key, v] => .runs n%"React.Store" [.one o, .one key, .one v]
-  | .propertyDelete p, [o] => .runs n%"React.Delete" [.one o, .one p.value]
-  | .computedDelete, [o, key] => .runs n%"React.Delete" [.one o, .one key]
-  | .loadGlobal g typeof, [] => .runs n%"React.LoadGlobal" [.one (Code.text (.ofString g.name)), .one (.bool typeof)]
-  | .storeGlobal name, [v] => .runs n%"React.StoreGlobal" [.one (Code.text (.ofString name)), .one v]
+  | .object ms, vs => .runs n%"React.Object" (members ms ++ [.rest vs])
+  | .extend ms, o :: vs => .runs n%"React.Extend" (o :: members ms ++ [.rest vs])
+  | .array items, vs => .runs n%"React.Array" [.rest (items.map Item.kind), .rest vs]
+  | .regExp pattern flags, [] => .runs n%"React.RegExp" [Code.text pattern, Code.text flags]
+  | .propertyLoad p, [o] => .runs n%"React.Load" [o, p.value]
+  | .computedLoad, [o, key] => .runs n%"React.Load" [o, key]
+  | .loadForUpdate, [o, key] => .runs n%"React.LoadForUpdate" [o, key]
+  | .propertyStore p, [o, v] => .runs n%"React.Store" [o, p.value, v]
+  | .computedStore, [o, key, v] => .runs n%"React.Store" [o, key, v]
+  | .propertyDelete p, [o] => .runs n%"React.Delete" [o, p.value]
+  | .computedDelete, [o, key] => .runs n%"React.Delete" [o, key]
+  | .loadGlobal g typeof, [] => .runs n%"React.LoadGlobal" [Code.text (.ofString g.name), .bool typeof]
+  | .storeGlobal name, [v] => .runs n%"React.StoreGlobal" [Code.text (.ofString name), v]
   | .function fn shape, vs => shape.plan fn false vs
   | .objectMethod fn shape, vs => shape.plan fn true vs
   | .template quasis, vs => match vs.length + 1 == quasis.length, quasis.mapM Quasi.cooked with
-    | true, some texts => .runs n%"React.Template" [.list (texts.map Code.text), .list vs]
+    | true, some texts => .runs n%"React.Template" [.rest (texts.map Code.text), .rest vs]
     | _, _ => .stops
-  | .toText, [a] => .runs n%"React.ToText" [.one a]
-  | .toKey, [a] => .runs n%"React.ToKey" [.one a]
-  | .getIterator, [a] => .runs n%"React.GetIterator" [.one a]
-  | .iteratorNext, [a] => .runs n%"React.IteratorNext" [.one a]
-  | .iteratorClose, [a] => .runs n%"React.IteratorClose" [.one a]
-  | .getProperties, [a] => .runs n%"React.GetProperties" [.one a]
-  | .nextPropertyOf, [a] => .runs n%"React.IteratorNext" [.one a]
-  | .update isPrefix increments, [a] => .runs n%"React.Update" [.one a, .one (.bool isPrefix), .one (.bool increments)]
-  | .declareContext hoisted, [] => .runs n%"React.DeclareContext" [.one (.bool hoisted)]
-  | .loadContext, [env] => .runs n%"React.LoadContext" [.one env]
-  | .storeContext declares, [env, v] => .runs n%"React.StoreContext" [.one env, .one v, .one (.bool declares)]
-  | .updateContext isPrefix increments, [env] => .runs n%"React.UpdateContext" [.one env, .one (.bool isPrefix), .one (.bool increments)]
-  | .destructure (.array items), [v] => .runs n%"React.ArrayPattern" [.one v, .list (items.map Item.kind)]
-  | .destructure (.object names rest), [v] => .runs n%"React.ObjectPattern" [.one v, .list (names.map Property.key), .one (.bool rest)]
+  | .toText, [a] => .runs n%"React.ToText" [a]
+  | .toKey, [a] => .runs n%"React.ToKey" [a]
+  | .getIterator, [a] => .runs n%"React.GetIterator" [a]
+  | .iteratorNext, [a] => .runs n%"React.IteratorNext" [a]
+  | .iteratorClose, [a] => .runs n%"React.IteratorClose" [a]
+  | .getProperties, [a] => .runs n%"React.GetProperties" [a]
+  | .nextPropertyOf, [a] => .runs n%"React.IteratorNext" [a]
+  | .update isPrefix increments, [a] => .runs n%"React.Update" [a, .bool isPrefix, .bool increments]
+  | .declareContext hoisted, [] => .runs n%"React.DeclareContext" [.bool hoisted]
+  | .loadContext, [env] => .runs n%"React.LoadContext" [env]
+  | .storeContext declares, [env, v] => .runs n%"React.StoreContext" [env, v, .bool declares]
+  | .updateContext isPrefix increments, [env] => .runs n%"React.UpdateContext" [env, .bool isPrefix, .bool increments]
+  | .destructure (.array items), [v] => .runs n%"React.ArrayPattern" [v, .rest (items.map Item.kind)]
+  | .destructure (.object names rest), [v] => .runs n%"React.ObjectPattern" [v, .rest (names.map Property.key), .bool rest]
   | .startMemoize _ _, _ => .gives .undefined
   | .finishMemoize _, [_] => .gives .undefined
   -- No meaning yet.
   | .metaProperty _ _, _ | .taggedTemplate _, _ | .await, _ | .debugger, _ | .unsupported _, _ => .stops
   -- Not the operands that the instruction has.
   | .primitive _, _ | .jsxText _, _ | .binary _, _ | .unary _, _ | .typeCast, _ | .call _, _ | .methodCall _, _ | .new _, _ | .jsx _ _ _, _ | .jsxFragment _ _, _ | .regExp _ _, _
-  | .propertyLoad _, _ | .computedLoad, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
+  | .propertyLoad _, _ | .computedLoad, _ | .loadForUpdate, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
   | .toKey, _ | .getIterator, _ | .iteratorNext, _ | .iteratorClose, _ | .getProperties, _ | .nextPropertyOf, _ | .update _ _, _ | .declareContext _, _ | .loadContext, _
   | .storeContext _, _ | .updateContext _ _, _ | .destructure _, _ | .finishMemoize _, _ | .extend _, _ => .stops
 
@@ -251,11 +251,11 @@ def Op.plan : Op → List (Value M) → Plan M
 def listed (vs : List (Value M)) (σ : M.Store) : Value M × M.Store :=
   (.list (M.alloc σ n%"List" []).1, M.setElems (M.alloc σ n%"List" []).2 (M.alloc σ n%"List" []).1 vs)
 
-/-- The arguments, with the Lists that they need. -/
-def made : List (Arg M) → M.Store → List (Value M) × M.Store
+/-- The arguments, with a List for each that is several values. -/
+def made : List (Value M) → M.Store → List (Value M) × M.Store
   | [], σ => ([], σ)
-  | .one v :: as, σ => (v :: (made as σ).1, (made as σ).2)
-  | .list vs :: as, σ => ((listed vs σ).1 :: (made as (listed vs σ).2).1, (made as (listed vs σ).2).2)
+  | .rest vs :: as, σ => ((listed vs σ).1 :: (made as (listed vs σ).2).1, (made as (listed vs σ).2).2)
+  | v :: as, σ => (v :: (made as σ).1, (made as σ).2)
 
 def isRequired : Notation.ParamMode → Bool
   | .required => true
@@ -273,11 +273,10 @@ variable {H : HostOps M}
 /-- A configuration that can't go on. -/
 def halted (c : Config M H) : Config M H := { c with frames := [] }
 
-def Plan.start (P : Machine.Program) (w : Config M H) : Plan M → Config M H
+/-- Nothing in the store changes yet. -/
+def Plan.start (w : Config M H) : Plan M → Config M H
   | .gives v => { w with frames := .alg instruction 0 #[v] 0 :: w.frames }
-  | .runs alg args => match activation P alg (made args w.store).1 0 with
-    | some f => { w with frames := f :: .alg instruction 0 #[.absent] 0 :: w.frames, store := (made args w.store).2 }
-    | none => halted w
+  | .runs alg args => { w with frames := .alg beginning alg ⟨args⟩ 0 :: .alg instruction 0 #[.absent] 0 :: w.frames }
   | .stops => halted w
 
 /-! ## How it goes on -/
@@ -312,6 +311,7 @@ def ofStep : StepResult M H → Comes M H
 
 /-- What is different at a place from what the machine does by itself. -/
 inductive Spot where
+  | begins
   | ended
   /-- Before the body of a function. -/
   | entering
@@ -322,10 +322,11 @@ inductive Spot where
   | other
 deriving DecidableEq
 
-def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg instruction, Nat.beq pc 0 with
-  | true, _ => .ended
-  | false, false => .other
-  | false, true => match Nat.beq alg n%"OrdinaryCallEvaluateBody", Nat.beq alg n%"React.Body", Nat.beq alg n%"%Function.prototype.toString%" with
+def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq alg instruction, Nat.beq pc 0 with
+  | true, _, _ => .begins
+  | false, true, _ => .ended
+  | false, false, false => .other
+  | false, false, true => match Nat.beq alg n%"OrdinaryCallEvaluateBody", Nat.beq alg n%"React.Body", Nat.beq alg n%"%Function.prototype.toString%" with
     | true, _, _ => .entering
     | false, true, _ => .body
     | false, false, true => .text
@@ -342,6 +343,9 @@ def goOn (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c wi
 /-- One step. -/
 def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
   | .alg alg pc L d :: below => match spot alg pc with
+    | .begins => match activation P pc (made L.toList c.store).1 d with
+      | some f => .next { c with frames := f :: below, store := (made L.toList c.store).2 }
+      | none => .stops
     | .ended => match result c.store (local? L 0) with
       | some e => .ends e { c with frames := below }
       | none => .stops
@@ -412,7 +416,7 @@ def running (M : Model) (P : Machine.Program) (H : HostOps M) : Meaning where
   answer := Ask.answer
   undefined := .undefined
   parts := parts
-  start op vs w := (op.plan vs).start P w
+  start op vs w := (op.plan vs).start w
   step := go P
   back _ e w := comeBack e w
 

@@ -59,7 +59,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 | FR6, FR7 | TODO spec 002 | proof |
 | FR8 | TODO `lean/ReactCompiler/Rules.lean`; TODO a program for each rule that breaks it | proof, conformance |
 | FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal, and `def ReactCompiler.Code.Op.plan` one for each instruction: those that have no meaning yet stop | proof |
-| FR10 | TODO `lake exe react-compiler-check fixtures` | conformance |
+| FR10 | `lake exe react-compiler-check fixtures <directory>` counts, for modules in which JSX is calls already, how many functions `lower` makes graphs of, the reasons for the others, and graphs that can't be right whatever the source is. It doesn't run them. On Dec 31 2026, of React Compiler's 1,871 inputs: 89 have syntax that wasn't translated (Flow's components, JSX tags with a namespace), and 4 can't be read (`using`, TypeScript's namespace exports). In the other 1,778, of 1,654 functions in inputs that React Compiler compiles 1,613 become graphs, and of 306 in inputs that it refuses 271. TODO exact, safe and alone, how many values are remembered, and the comparison with the real compiler | conformance |
 
 ## Decision log
 

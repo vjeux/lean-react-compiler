@@ -8,8 +8,8 @@ import ReactCompiler.Code.Instruction
 `lower` is React Compiler's `BuildHIR.ts`, for the typed syntax tree of lean-web-facts. It makes the same blocks in the same order, so that the passes after it see what they see there.
 
 Where the instructions of React Compiler come in another order than the source runs them, these here keep the order of the source: the object of `a.b = c` is evaluated before `c`, the
-properties of `{ ...a, b: f() }` are copied before `f` is called, and a nested pattern is taken apart before the next one is read. What can't be written as a graph, or isn't known, stops
-with its name.
+properties of `{ ...a, b: f() }` are copied before `f` is called, and a nested pattern is taken apart before the next one is read (spec 002 has all of these). What can't be written as a graph,
+or isn't known, stops with its name.
 
 Nothing here has to be trusted: the graph is checked against the source (spec 002 FR3).
 -/
@@ -189,6 +189,7 @@ partial def usesVisit (inside : Bool) : Visit (StateM (Array (String × Bool))) 
   expr e := match e with
     | .name x => do modify (·.push (x, inside)); return e
     | .func f => .func <$> (usesVisit true).func f
+    | .object ps => (usesVisit inside).objectWith (usesVisit true).func ps
     | e => (usesVisit inside).inExpr e
   stmt s := match s with
     | .func f => .func <$> (usesVisit true).func f
@@ -272,6 +273,7 @@ partial def expr (e : Expr) (name : String := "") : M Place := do
   | .name x =>
     if ← isLocal x then
       if (← isShared x) then run .loadContext [← placeOf x] else give (.load (← placeOf x))
+    else if x == "arguments" then unsupported "arguments"
     else run (.loadGlobal ((← read) x))
   | .null => constant .null
   | .bool b => constant (.boolean b)
@@ -302,7 +304,7 @@ partial def expr (e : Expr) (name : String := "") : M Place := do
     | .known p => run (.propertyDelete p) [o]
     | .computed k => run .computedDelete [o, k]
   | .unary .typeof (.name x) =>
-    let v ← if ← isLocal x then expr (.name x) else run (.loadGlobal ((← read) x) true)
+    let v ← if (← isLocal x) || x == "arguments" then expr (.name x) else run (.loadGlobal ((← read) x) true)
     run (.unary .typeof) [v]
   | .unary op e =>
     let v ← expr e
@@ -488,6 +490,7 @@ partial def call (f : Expr) (args : List Facts.Syntax.Item) : M Place := do
     | .importSpecifier _ m i => return runtime.contains m && names.contains i
     | _ => return false
   match f, args with
+  | .name "eval", _ => if ← isLocal "eval" then called (← callee f) args else unsupported "a call of eval, which can see the variables here"
   | .name x, .expr tag :: .expr (.object ps) :: more =>
     if (← imported x ["jsx", "jsxs"]) && more.length < 2 then
       let f ← expr f
@@ -576,32 +579,32 @@ partial def loadForUpdate (o : Place) (k : MemberKey) : M (MemberKey × Place) :
   match k with
   | .known p => return (k, ← load o (.known p))
   | .computed k =>
-    let k ← run .toKey [k]
-    return (.computed k, ← load o (.computed k))
+    let name ← temporary
+    let v ← give (.op .loadForUpdate [o, k] .const [name])
+    return (.computed name, v)
 
 partial def assignment (op : Option BinaryOp) (t : Facts.Syntax.Pattern) (e : Expr) : M Place := do
-  let value (old : M Place) (name : String) (write : Place → M Unit) : M Place := do
+  -- The value of an assignment is that of the instruction that writes.
+  let value (old : M Place) (name : String) (write : Place → M Place) : M Place := do
     match op with
-    | none => let v ← expr e name; write v; return v
+    | none => write (← expr e name)
     | some o => match binaryOperator o with
       | some o =>
         let old ← old
-        let new ← run (.binary o) [old, ← expr e]
-        write new
-        return new
+        write (← run (.binary o) [old, ← expr e])
       | none =>
         let ask : Ask := match o with | .and => .falsehood | .or => .truth | _ => .present
-        logical ask old do let v ← expr e name; write v; return v
+        logical ask old do write (← expr e name)
   match t with
-  | .target (.name x) => value (expr (.name x)) (← original x) fun v => assignName .reassign x v
+  | .target (.name x) => value (expr (.name x)) (← original x) (assignName .reassign x)
   | .target (.member o false k) =>
     let o ← expr o
     let k ← key k
-    if op.isNone then value (load o k) "" fun v => discard <| store o k v
+    if op.isNone then value (load o k) "" (store o k)
     else
       -- The old value is read once, whatever is done with it.
       let (k, old) ← loadForUpdate o k
-      value (pure old) "" fun v => discard <| store o k v
+      value (pure old) "" (store o k)
   | .target _ => unsupported "an assignment to something else"
   | p =>
     let v ← expr e
@@ -609,16 +612,16 @@ partial def assignment (op : Option BinaryOp) (t : Facts.Syntax.Pattern) (e : Ex
     return v
 
 /-- Writes a variable. With another kind than `reassign` this is its declaration. -/
-partial def assignName (kind : Kind) (x : String) (v : Place) : M Unit := do
+partial def assignName (kind : Kind) (x : String) (v : Place) : M Place := do
   if !(← isLocal x) then
-    if kind == .reassign then discard <| run (.storeGlobal x) [v] else unsupported s!"{x} isn't declared"
+    if kind == .reassign then run (.storeGlobal x) [v] else unsupported s!"{x} isn't declared"
   else
     if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
     let p ← placeOf x
     if ← isShared x then
       unless kind == .reassign || (← get).hoisted.contains x do push p (.op (.declareContext true) [] (← hoistedKind x))
-      discard <| give (.op (.storeContext (kind != .reassign)) [p, v] kind)
-    else discard <| give (.store kind p v)
+      give (.op (.storeContext (kind != .reassign)) [p, v] kind)
+    else give (.store kind p v)
 
 partial def hoistedKind (x : String) : M Kind := do
   let some v := (← get).variables[x]? | return .hoistedLet
@@ -630,12 +633,15 @@ partial def hoistedKind (x : String) : M Kind := do
 /-- Takes a value apart, or writes it. -/
 partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit := do
   match p with
-  | .target (.name x) => assignName kind x v
+  | .target (.name x) => discard <| assignName kind x v
   | .target (.member o false k) =>
     let o ← expr o
     discard <| store o (← key k) v
   | .target _ => unsupported "a pattern that writes something else"
   | .array ps rest =>
+    -- All parts are written after the last one is there. So nobody must be able to see one before.
+    unless (← ps.allM fun | .hole => return true | .slot p init => canWait p init) && (← rest.toList.allM (canWait · none)) do
+      unsupported "an array pattern with a part that somebody can see before the next one is there"
     let mut items : List Code.Item := []
     let mut targets := []
     let mut after := []
@@ -672,12 +678,8 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
         names := names ++ [ReactCompiler.Property.name x]
         targets := targets ++ [t]
         after := after ++ more.toList
-        let canWait ← match p, init with
-          | .target (.name _), none => pure true
-          | .target (.name _), some e => isQuiet e
-          | _, _ => pure false
-        if !canWait && i + 1 < ps.length then
-          if rest.isSome then unsupported "a pattern within another one with a rest"
+        if !(← canWait p init) && i + 1 < ps.length then
+          if rest.isSome then unsupported "an object pattern with a rest and a part that somebody can see before the next one is there"
           discard <| give (.op (.destructure (.object names false)) [v] kind targets)
           after.forM id
           read := read ++ names
@@ -691,6 +693,12 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
       discard <| give (.op (.destructure (.object names rest.isSome)) [v] kind targets)
     after.forM id
 
+/-- Whether nobody can tell when a part of a pattern is written: it goes into a variable that only this function has. -/
+partial def canWait (p : Facts.Syntax.Pattern) (init : Option Expr) : M Bool := do
+  match p with
+  | .target (.name x) => return (← isLocal x) && !(← isShared x) && (← init.toList.allM isQuiet)
+  | _ => return false
+
 /-- The variable for a part of a pattern, and what is left to do with it. -/
 partial def part (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) : M (Place × Option (M Unit)) := do
   match p, init with
@@ -698,7 +706,7 @@ partial def part (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) :
     if (← isLocal x) && !(← isShared x) then
       if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
       return (← placeOf x, none)
-    else let t ← temporary; return (t, some (assignName kind x t))
+    else let t ← temporary; return (t, some (discard <| assignName kind x t))
   | p, init =>
     let t ← temporary
     return (t, some (assignWithDefault kind p init t))
@@ -755,7 +763,7 @@ partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := d
   for x in (f.body.flatMap Scopes.varNames).eraseDups do
     unless (← get).variables[x]?.any (·.declared == .param) do declareVar x
   let directives := f.body.filterMap fun | .directive t => some (Source.toText t) | _ => none
-  block f.body
+  block f.body (isBody := true)
   let undefined ← constant .undefined
   finish (.return .void undefined)
   let returns ← temporary
@@ -775,8 +783,10 @@ partial def declareVar (x : String) : M Unit := do
 
 -- Statements
 
-/-- Some statements with what they declare. -/
-partial def block (ss : List Stmt) : M Unit := do
+/-- Some statements with what they declare. `isBody` says that they are the whole body of a function. -/
+partial def block (ss : List Stmt) (isBody : Bool := false) : M Unit := do
+  -- Outside of strict code the name is a variable of the whole function, too (Annex B.3.2).
+  if !isBody && !(← get).strict && ss.any (fun | .func _ => true | _ => false) then unsupported "a function declaration within a block of sloppy code"
   let before := (← get).later
   let declared := (Scopes.lexical ss).map (·.1)
   modify fun s => { s with later := declared.foldl .insert s.later }
@@ -809,7 +819,7 @@ partial def makeFunction (functions : List (String × Func)) (x : String) (f : F
     modify fun s => { s with made := s.made.insert x }
     prepare functions ((usesOfFunc f).map (·, true))
     let v ← function f (.ofString (← original x)) .declaration
-    assignName .function x v
+    discard <| assignName .function x v
     modify fun s => { s with later := s.later.erase x }
 
 partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
@@ -824,14 +834,18 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
       | .target (.name x), none =>
         if kind != .var then
           if ← isShared x then
-            if (← get).hoisted.contains x then assignName as x (← constant .undefined) else push (← placeOf x) (.op (.declareContext false) [] .hoistedLet)
+            if (← get).hoisted.contains x then discard <| assignName as x (← constant .undefined) else push (← placeOf x) (.op (.declareContext false) [] .hoistedLet)
           else discard <| give (.declare as (← placeOf x))
       | p, none => assign as p (← constant .undefined)
       | p, some e =>
         let name ← match p with | .target (.name x) => original x | _ => pure ""
         assign as p (← expr e name)
   | .func f => match f.name with
-    | some x => unless (← get).made.contains x do makeFunction [(x, f)] x f
+    | some x =>
+      unless (← get).made.contains x do
+        -- It is no part of a list of statements: `if (x) function f() {}`.
+        unless (← get).later.contains x do unsupported "a function declaration that is a statement by itself"
+        makeFunction [(x, f)] x f
     | none => unsupported "a function declaration without a name"
   | .block ss => block ss
   | .if_ c a b =>
