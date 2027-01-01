@@ -118,7 +118,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (
     cases h : r.vars y with
     | none => exact .none
     | some a => exact .some ⟨(hF.value_id a).symm, hr.only y hy a h⟩
-  have hapart : Apart (id : mem.Ref → mem.Ref) (mem.Has r.world) := fun _ _ _ _ h => h
+  have hapart : Places mem id r.world x.world := ⟨fun _ _ _ _ h => h, fun t ht => hr.has t (steps_has hF hn (r := t) ht)⟩
   -- once as a function of its own, to see that it comes to its end
   obtain ⟨d, s₁, hd, _, hmoved⟩ := again hF (P := P) (s := id) (V := V) (c := bodyStart r.f r.body r.vars r.world) (d := bodyStart r.f r.body v x.world)
     (.function (.stmts (hvars.mono fun y hy => by
@@ -157,7 +157,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (
     obtain ⟨w, hw, hvars'⟩ := AtRel.code h
     cases hw
     have hknown (t : mem.Ref) (ht : V t) : mem.cell u' t = mem.cell x.world t := later hd t ht.2.2
-    refine ⟨v', u', s, ⟨n, hd⟩, hext.same, hext.new, hext.all, hs, fun t ht => ?_, fun t ht => hf.cells t (.inr ht), ?_, hu⟩
+    refine ⟨v', u', s, ⟨n, hd⟩, hext.same, hext.new, hext.all, hs.apart, fun t ht => ?_, fun t ht => hf.cells t (.inr ht), ?_, hu⟩
     · by_cases hk : V t
       · exact hknown t hk
       · exact hext.still t ht fun a ha e => hk (by cases e; exact ha)

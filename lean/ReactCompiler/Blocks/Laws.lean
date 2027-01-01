@@ -95,6 +95,11 @@ structure Extends (s s' : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (u u' w w'
   /-- An object that it doesn't know stays as it is. -/
   still : ∀ r, mem.Has w r → (∀ t, V t → s t ≠ r) → mem.cell w' r = mem.cell w r
 
+/-- `s` says for each object of the first world which one of the second it is, and never the same for two. -/
+structure Places (mem : Memory M) (s : mem.Ref → mem.Ref) (u w : M.World) : Prop where
+  apart : Apart s (mem.Has u)
+  there : ∀ r, mem.Has u r → mem.Has w (s r)
+
 /-- What one step comes to for the same instruction in two worlds. Nothing is said where it waits for something from outside. -/
 inductive Footing.Steps (F : Footing mem) (s : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (g h : M.Going) :
     Progress M.Going M.Value M.World M.Choice M.Fn → Progress M.Going M.Value M.World M.Choice M.Fn → Prop where
@@ -148,10 +153,10 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   back_holds : ∀ {S : mem.Ref → Prop} {g e w}, Only mem.onWaiting S g → mem.Closed S w → Only mem.onValue S e.val → F.holds S (M.back g e w)
   -- the same instruction in two worlds
   sees_more : ∀ {V V' : mem.Ref → Prop} {g}, (∀ r, V r → V' r) → F.sees V g → F.sees V' g
-  start : ∀ {s V u w vs} (op : M.Op), F.Fits s V u w → Apart s (mem.Has u) → mem.Whole u → (∀ v ∈ vs, Only mem.onValue (mem.Has u) v) →
+  start : ∀ {s V u w vs} (op : M.Op), F.Fits s V u w → Places mem s u w → mem.Whole u → (∀ v ∈ vs, Only mem.onValue (mem.Has u) v) →
     F.going s V (M.start op vs u) (M.start op (vs.map (mem.onValue s)) w)
-  step : ∀ {s V g h}, F.going s V g h → F.sees V g → F.whole g → Apart s (mem.Has (mem.world g)) → F.Steps s V g h (M.step g) (M.step h)
-  back : ∀ {s V u w g h e}, F.waiting s g h → F.Fits s V u w → Apart s (mem.Has u) → mem.Whole u → Only mem.onWaiting (mem.Has u) g → Only mem.onValue (mem.Has u) e.val →
+  step : ∀ {s V g h}, F.going s V g h → F.sees V g → F.whole g → Places mem s (mem.world g) (mem.world h) → F.Steps s V g h (M.step g) (M.step h)
+  back : ∀ {s V u w g h e}, F.waiting s g h → F.Fits s V u w → Places mem s u w → mem.Whole u → Only mem.onWaiting (mem.Has u) g → Only mem.onValue (mem.Has u) e.val →
     F.going s V (M.back g e u) (M.back h (e.map (mem.onValue s)) w)
   waiting_later : ∀ {s s' g h} {S : mem.Ref → Prop}, F.waiting s g h → Only mem.onWaiting S g → (∀ r, S r → s' r = s r) → F.waiting s' g h
   going_self : ∀ V g, F.going id V g g
@@ -237,7 +242,7 @@ theorem back_whole {g : M.Going} {e : End M.Value} {w : M.World} (hg : Only mem.
 /-- Whoever changes an object sees it. -/
 theorem changed_seen {V : mem.Ref → Prop} {g : M.Going} (hs : F.sees V g) (hw : F.whole g) {w : M.World} (h : (M.step g).world? mem = some w) {r : mem.Ref}
     (hr : mem.Has (mem.world g) r) (hne : mem.cell w r ≠ mem.cell (mem.world g) r) : V r := Classical.byContradiction fun hv => by
-  have hst := hF.step (hF.going_self V g) hs hw fun _ _ _ _ h => h
+  have hst := hF.step (hF.going_self V g) hs hw ⟨fun _ _ _ _ h => h, fun _ h => h⟩
   have still : ∀ t, V t → id t ≠ r := fun t ht e => hv (e ▸ ht)
   have key : ∀ {p q}, F.Steps id V g g p q → q = p → p.world? mem = some w → False := fun hst hq h => by
     cases hst with
