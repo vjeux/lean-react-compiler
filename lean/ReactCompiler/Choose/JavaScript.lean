@@ -184,6 +184,8 @@ def _root_.ReactCompiler.Choose.Look.role (types : Types) : Look → Rules.Role
     | none => if types.isUse f then .hook else (known types f args).getD .calls
   | .new f args => (known types f args).getD .calls
   | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
+  -- whatever the operands are, the value is a primitive one
+  | .primitive _ | .jsxText | .binary .. | .unary _ | .template _ | .update .. => .computes
   | _ => .reads
 
 end ReactCompiler.Code
