@@ -114,6 +114,9 @@ structure Fine (F : Footing mem) (near : M.World → M.World → Prop) (g : M.Go
   /-- A block calls no function that has blocks of its own. -/
   calls : ∀ {f s body rest around vars w below o ℓ n c g' h vs u}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
     Steps P n (bodyStart f body vars w) c → c.now = .instr g' → M.step g' = .calls h vs u → stmtsBlocks (P h).body = []
+  /-- A block waits for nothing from outside. -/
+  asks : ∀ {f s body rest around vars w below o ℓ n c g' k}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
+    Steps P n (bodyStart f body vars w) c → c.now = .instr g' → M.step g' ≠ .needs k
   /-- After a block, what it has made stays as it is, and whoever was running before it is running again. -/
   made : ∀ {f s body rest around vars w below o ℓ c cs n vars' w' o'}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
     o.calls = c :: cs → Steps P n (bodyStart f body vars w) (bodyEnd f vars' w') →
