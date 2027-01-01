@@ -139,7 +139,7 @@ lake exe react-compiler-check original <output>
 
 One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
 
-**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 203 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on `props.a`, 101 of them will be left. What it refuses in the other 108, whatever the blocks are:
+**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 194 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on any path, as in the original, 101 of them will be left. Today it depends on `props.a` when it loads that before it does anything else (`loadBefore`): then the load comes before the block. Of the 434 blocks that have a path in the original that's so in 242. What it refuses in the other 108, whatever the blocks are:
 
 - a call of an unknown function with an object of another scope (57). Many of these objects were given to a hook or to JSX before, and nobody may change them then.
 - a change of an object of another scope (25).
@@ -226,7 +226,7 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 - In a block: a hook. React knows the calls of hooks by their order, so none can be left out.
 - A block in a loop, or in another block that is remembered.
 - A call outside of its region that gets a function which captures an object of this render: nothing is known of what the function does to it.
-- A block that depends on a path such as `props.a`. The path needs a variable that is loaded before the block.
+- A block that depends on a path such as `props.a`. The path needs a variable that is loaded before the block, which `ReactCompiler.Choose.loadBefore` does for the first loads of a block.
 - A block that writes a variable which is written elsewhere, too, when it also reads it or gives it. This is too strict where the block writes it in any case before it reads it.
 - An object that a hook `lends`, when a block made it or looks at it.
 
