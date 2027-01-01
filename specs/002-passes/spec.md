@@ -206,7 +206,7 @@ From the graphs of our own `lower`, 172 of the 1,850 functions have a mistake. T
 - `a.b = c`: `a` is evaluated before `c`, not after it.
 - `o[k] += c` and `o[k]++`: one instruction reads the property and gives the key (`loadForUpdate`), so that `k` becomes text once, and only after `o` was looked at.
 - `o.k++`: an instruction of its own makes a Number or a BigInt of the old value (`update`). React Compiler adds 1 with `+`, which makes `"31"` of `"3"`.
-- `{ ...a, b: f() }`: the properties of `a` are copied before `f` is called (`extend`). There, one instruction makes the whole object when all values are there. In `{ [k]: f() }` the key becomes one before `f` is called (`toKey`), and in a template each value becomes text before the next one is evaluated (`toText`).
+- `{ ...a, b: f() }`: the properties of `a` are copied before `f` is called (`extend`). There, one instruction makes the whole object when all values are there. In `{ [k]: f() }` the key becomes one before `f` is called (`toKey`), and in a template each value becomes text before the next one is evaluated (`toText`), if it isn't text already. `` `${a}` `` alone is `toText`, and `-5` is a constant. So a text that comes out has the same instructions again when it's read.
 - `{ a: { b }, c } = o`: `o.c` is read after `b`. The same goes for a part that is written to a variable which somebody else can see, for a default that does something or reads a variable that a later part writes, and for a variable that is written twice.
 - `a?.b.c`: only the part with the question mark can end the chain.
 

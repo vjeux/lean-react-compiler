@@ -72,6 +72,8 @@ structure State where
   done : List (Block Op Ask) := []
   targets : List Target := []
   handlers : List Graph.Handler := []
+  /-- The constants that are text, since a template is their value. -/
+  texts : HashSet String := {}
   /-- The variable with the cache, when the function remembers something, and the places that its blocks have, from the first one up to the second one. -/
   cache : Option (Memo.Tools × String) := none
   slots : List (Nat × Nat) := [(0, 1)]
@@ -233,6 +235,12 @@ partial def isQuiet : Expr → M Bool
     | _ => return false
   | _ => return false
 
+/-- Whether an expression has a String for its value, whatever its parts are. -/
+def isText : Expr → M Bool
+  | .str _ | .template .. => return true
+  | .name x => return (← get).texts.contains x
+  | _ => return false
+
 def binaryOperator : BinaryOp → Option BinaryOperator
   | .exp => some .power | .mul => some .multiply | .div => some .divide | .rem => some .remainder | .add => some .add | .sub => some .subtract
   | .shl => some .leftShift | .sar => some .rightShift | .shr => some .rightShiftZero | .lt => some .less | .gt => some .greater | .le => some .lessEqual | .ge => some .greaterEqual
@@ -302,9 +310,12 @@ partial def expr (e : Expr) (name : String := "") : M Place := do
       let v ← expr es[i]
       -- The value becomes text before the next one is evaluated.
       let isLast ← (es.drop (i + 1)).allM isQuiet
-      let v ← if isLast then pure v else run .toText [v]
+      let v ← if isLast || (← isText es[i]) then pure v else run .toText [v]
       vs := vs ++ [v]
-    run (.template (texts.map fun t => ⟨units t, some (units t)⟩)) vs
+    match texts, vs with
+    -- `${a}` alone is the text of `a`.
+    | [[], []], [v] => run .toText [v]
+    | _, _ => run (.template (texts.map fun t => ⟨units t, some (units t)⟩)) vs
   | .array is => do
     let (items, vs) ← items is
     run (.array items) vs
@@ -322,6 +333,8 @@ partial def expr (e : Expr) (name : String := "") : M Place := do
   | .unary .typeof (.name x) =>
     let v ← if (← isLocal x) || x == "arguments" then expr (.name x) else run (.loadGlobal ((← read) x) true)
     run (.unary .typeof) [v]
+  -- `-5` is a constant. So nobody takes one that isn't used for something that runs.
+  | .unary .minus (.num x) => constant (.number (number (-x)))
   | .unary op e =>
     let v ← expr e
     match op with
@@ -888,7 +901,7 @@ partial def remembered (functions : List (String × Func)) (b : Memo.Block) : M 
     | some y =>
       unless (Scopes.lexical b.body).any (·.1 == x) do unsupported s!"a block that gives a variable from outside: {x}"
       if (← get).ids.contains y then unsupported s!"a variable that a function uses before its block: {y}"
-      modify fun s => { s with ids := s.ids.insert y p.id, later := s.later.erase y }
+      modify fun s => { s with ids := s.ids.insert y p.id, later := s.later.erase y, texts := if s.texts.contains x then s.texts.insert y else s.texts }
       declarations := declarations ++ [(p, 0)]
   -- Regions that were given up have smaller numbers.
   continueWith (.scope { id := 1000000 + b.first, dependencies, declarations, reassignments } first next.id) next
@@ -936,6 +949,8 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
       | p, some e =>
         let name ← match p with | .target (.name x) => original x | _ => pure ""
         assign as p (← expr e name)
+        if let .target (.name x) := p then
+          if as == .const then if ← isText e then modify fun s => { s with texts := s.texts.insert x }
   | .func f => match f.name with
     | some x =>
       unless (← get).made.contains x do

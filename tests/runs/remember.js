@@ -137,6 +137,13 @@ function Looks({ text, name }) { const re = /a/g, one = re.test(text), two = re.
 render(Looks, [{ text: "abca", name: "x" }, { text: "abca", name: "y" }, { text: "aa", name: "y" }, { text: "aa", name: "z" }]);
 function Letters({ text, name }) { const it = text[Symbol.iterator](), a = it.next().value; return jsxs("p", { children: [a, name, it.next().value] }); }
 render(Letters, [{ text: "abca", name: "x" }, { text: "abca", name: "y" }, { text: "aa", name: "y" }]);
+// The list of names is remembered as text, and that is a part of another text, which isn't remembered.
+function Joined({ things, o, title }) { const all = `${things.map((t) => t.n).join("+")}-${o.n}`; return jsxs("p", { children: [title, all] }); }
+const named = [{ n: "a" }, { n: "b" }];
+render(Joined, [{ things: named, o: { n: 1 }, title: "x" }, { things: named, o: { n: 2 }, title: "x" }, { things: named, o: { n: 2 }, title: "y" }, { things: [], o: { n: 2 }, title: "y" }]);
+// Nobody uses this `-0`.
+function Unused({ flag, text }) { let n = 1; if (flag) { n = 2; } else { const m = -0; } return jsxs("p", { children: [text, n] }); }
+render(Unused, [{ flag: true, text: "a" }, { flag: false, text: "a" }, { flag: false, text: "b" }]);
 
 let saved = [];
 const save = (items) => saved.push(items.length);
