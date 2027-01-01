@@ -150,24 +150,32 @@ partial def standsForHook (outside : String → Global) : Expr → Bool
   | .chain e => standsForHook outside e
   | _ => false
 
-/-- All names that get such a value somewhere in a module, and aren't hooks by their own names. -/
+/-- All names that get such a value somewhere in a module, and aren't hooks by their own names: `state` in `const state = useState` and in `const { useState: state } = React`. -/
 partial def aliasesVisit (outside : String → Global) : Visit (StateM (HashSet String)) where
   expr e := do
-    if let .assign none (.target (.name x)) e := e then gets x e
+    if let .assign none p e := e then gets p (some e)
     (aliasesVisit outside).inExpr e
   stmt s := do
-    if let .decl _ ds := s then for d in ds do if let .slot (.target (.name x)) (some e) := d then gets x e
+    if let .decl _ ds := s then for d in ds do if let .slot p e := d then gets p e
     (aliasesVisit outside).inStmt s
   stmts ss := ss.mapM (aliasesVisit outside).stmt
   target e := (aliasesVisit outside).inTarget e
 where
-  gets (x : String) (e : Expr) : StateM (HashSet String) Unit := if !isHookName x && standsForHook outside e then modify (·.insert x) else pure ()
+  gets (p : Facts.Syntax.Pattern) (e : Option Expr) : StateM (HashSet String) Unit := do
+    let names := match p with
+      | .target (.name x) => if e.any (standsForHook outside) then [x] else []
+      | .object ps _ => ps.flatMap fun (q : Facts.Syntax.PatternProperty) => match q with | .mk (.name k) p _ => if isHookName k then Scopes.boundIn p else [] | _ => []
+      | _ => []
+    for x in names do unless isHookName x do modify (·.insert x)
 
 /-- The functions of a module that have hooks, and aren't hooks by their names, and the variables that stand for one. One that calls such a function is one of these, too. -/
 def hiddenHooks (module_ : Script) (tops : List Top) : HashSet String :=
   let all := Outside.of module_
   let hasHook (f : Func) : Bool := !(ownIn (fun | .call g _ _ => if standsForHook all.find g then [()] else [] | _ => []) f).isEmpty
-  let aliases := ((module_.mapM (aliasesVisit all.find).stmt).run {}).2
+  let imported : HashSet String := .ofList <| all.imports.toList.filterMap fun (x, g) => match g with
+    | .importSpecifier _ _ i => if isHookName i && !isHookName x then some x else none
+    | _ => none
+  let aliases := ((module_.mapM (aliasesVisit all.find).stmt).run imported).2
   -- what each of them calls, and who has hooks by itself
   let all := tops.filterMap fun t => t.name.bind fun x => if isHookName x then none else some (x, callsOf t.func, hasHook t.func)
   let rec go : Nat → HashSet String → HashSet String

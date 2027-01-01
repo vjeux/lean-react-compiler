@@ -89,7 +89,9 @@ Of the 740 components in React Compiler's own test inputs, 508 need no React tod
 
 ### DEC-4 — One way for all libraries
 
-Each library has a small app in `tests/libraries/list.js`, and a list of what somebody does in it. On Jan 1 2027 all 23 did the same with React DOM 19.3.1 and without React, in Chromium 157. The sizes are those of the whole app, minified.
+Each library has a small app in `tests/libraries/list.js`, and a list of what somebody does in it. On Jan 1 2027 all 23 did the same with React DOM 19.3.1 and without React, in Chromium 157 and 159, Firefox 162 and WebKit 27.2. The sizes are those of the whole app, minified.
+
+In WebKit the apps of `framer-motion`, `react-spring`, `@headlessui/react` and `antd`, which all animate something, were different at first. They were so with React twice, too, and without React twice: this browser gives a new window no frame for the first 150 ms, and the first run of a page was looked at before that. Now each look waits for some frames.
 
 | Library | What its app has of React beside plain hooks and `createElement` | with React | without |
 |---|---|---|---|
@@ -136,7 +138,7 @@ The second one is done. What it costs, for the app of `tea.jsx`, in the same bro
 
 The first one can come on top, for values of which the compiler knows where they go. The check doesn't mind which of the two it gets.
 
-The check says that the pages with React and without show the same for any number of clicks. It took 6:35 minutes for `tea.jsx` and 5:19 for `hooks.jsx`, which has context, `memo`, a reducer, refs and effects. In Chromium 157 and 159, Firefox 162 and WebKit 2413 both show the same after each of 40 clicks. That was tried with the version before classes and portals came. Coordinator's decision, Jan 1 2027.
+The check says that the pages with React and without show the same for any number of clicks. It took 6:35 minutes for `tea.jsx` and 5:19 for `hooks.jsx`, which has context, `memo`, a reducer, refs and effects. In Chromium 157 and 159, Firefox 162 and WebKit 27.2 both show the same after each of 40 clicks. Coordinator's decision, Jan 1 2027.
 
 ### DEC-2 — Libraries use React as apps do
 

@@ -17,11 +17,13 @@ const prelude = `
   var press = (selector, key) => $(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   addEventListener("error", (event) => LOG("error " + event.message));
   console.error = (x) => LOG("console " + (x?.message || x));
-  // Waits this long, and then until the page has been the same for as long.
+  // Waits this long, and then until the page has been the same for as long. There are some frames in each such time: WebKit gives a new window none for a while.
   var quiet = async (ms) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
     for (let last, now; last !== now || last === undefined;) {
       last = now;
       await new Promise((done) => setTimeout(done, ms));
+      for (let i = 0; i < 3; i++) await frame();
       now = document.documentElement.outerHTML + logs.length;
     }
   };`;

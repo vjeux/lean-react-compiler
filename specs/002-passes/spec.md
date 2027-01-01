@@ -259,6 +259,13 @@ function _changed(a, b) { return a !== b ? a === a || b === b : a === 0 && 1 / a
   function Second({y}) { return <i>second {y} </i>; }
   function Both({x, y}) { const a = First({x}); const b = Second({y}); return <p>{a}{b}</p>; }
   ```
+- The same goes for a hook with another name, as libraries have it for older versions of React: `const sync = React.useSyncExternalStore || shim`. Each variable of a module that gets a hook as its value somewhere counts as one (`def ReactCompiler.Code.Entry.hiddenHooks`, `lean/Tests/Hooks.lean`). With the original this shows a new value of the store each time it changes, and the first one for ever when it's compiled. So it's with `const sync = useSyncExternalStore` and `const { useSyncExternalStore: sync } = React`, and with other hooks. `import { useSyncExternalStore as sync }` is fine there.
+  ```jsx
+  import * as React from "react";
+  const sync = React.useSyncExternalStore;
+  function Now({store}) { return <p>{sync(store.subscribe, store.get)}</p>; }
+  ```
+  What can't be seen in the module stays: `hooks.state(0)` with an object that somebody else has made, or a hook as a property of a component. That is against the [Rules of React](https://react.dev/reference/rules/react-calls-components-and-hooks#dont-dynamically-use-hooks), and the check of a whole page finds it.
 
 Nobody has to trust any of this. What was written is parsed, and `lower` makes a graph of it, in which such an `if` is a block again. This graph and its tree are two more versions of the function: the check of `Flow` compares the graph with the tree that the text was written from (`Flow/Apart.lean`), and the check of the blocks looks at the blocks that were read. So a mistake in `codegen` costs a function and is never a wrong output, both ends rest on `lower`, and what `ReactCompiler.Code.Compiled.safe` says holds of the trees of the text. `lean/Tests/Text.lean` has texts that are wrong in one place, and each is refused.
 
