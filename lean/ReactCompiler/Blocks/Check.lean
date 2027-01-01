@@ -89,7 +89,7 @@ def actionReach (a : Action Op) : List Nat := match a with
 /-- Here this variable can be written, with a value that reaches these regions. -/
 def writesOK (r : List Nat) (x : Nat) : Bool := within r (G.reach x) && (match G.home x with | none => true | some b => here.block && b == here.region)
 
-def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
+def actionOK (a : Action Op) : Bool := match a with
   | .load _ => true
   | .store _ x _ | .declare _ x => writesOK G here (actionReach G role here a) x.decl
   | .op _ args _ targets =>
@@ -122,11 +122,9 @@ def lvalueOK (r : List Nat) : Option Place → Bool
   | some x => writesOK G here r x.decl
   | none => true
 
-variable (blocks : List Nat)
-
 mutual
 def valueOK : Value Op Ask → Bool
-  | .action a => actionOK G role here blocks a
+  | .action a => actionOK G role here a
   | .logical _ l r => valueOK l && valueOK r
   | .conditional _ t y n => valueOK t && (valueOK y && valueOK n)
   | .sequence is v => instrsOK is && valueOK v
@@ -154,7 +152,7 @@ def scopeOK (reads : List Nat) (s : Scope Ask) (body : List (Stmt Op Ask)) : Boo
 mutual
 /-- `later` are the regions that are not over after this code, and `reads` the variables that are read after it. -/
 def stmtOK (here : Site) (later reads : List Nat) : Stmt Op Ask → Bool
-  | .instr i => instrOK G role here blocks i
+  | .instr i => instrOK G role here i
   | .terminal t _ _ _ => terminalOK here later reads t
   | .scope s body => !here.block && (!later.contains s.id && within (stmtsRegions body) [s.id]) && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
   | .prunedScope s body => if here.block then stmtsOK here later reads body else Nat.blt 1 s.id && !blocks.contains s.id && all.contains s.id && stmtsOK { region := s.id } (here.region :: later) reads body
@@ -166,10 +164,10 @@ def terminalOK (here : Site) (later reads : List Nat) : Terminal Op Ask → Bool
   | .break _ _ | .continue _ _ | .return _ => true
   | .throw x => within (G.reach x.decl) all
   | .switch _ _ cases => casesOK here later reads cases
-  | .doWhile b _ t | .while _ t b => valueOK G role here blocks t && stmtsOK here [] [] b
-  | .for i _ t u b => valueOK G role here blocks i && valueOK G role here blocks t && (match u with | some u => valueOK G role here blocks u | none => true) && stmtsOK here [] [] b
-  | .forOf i _ t b => valueOK G role here blocks i && valueOK G role here blocks t && stmtsOK here [] [] b
-  | .forIn _ i b => valueOK G role here blocks i && stmtsOK here [] [] b
+  | .doWhile b _ t | .while _ t b => valueOK G role here t && stmtsOK here [] [] b
+  | .for i _ t u b => valueOK G role here i && valueOK G role here t && (match u with | some u => valueOK G role here u | none => true) && stmtsOK here [] [] b
+  | .forOf i _ t b => valueOK G role here i && valueOK G role here t && stmtsOK here [] [] b
+  | .forIn _ i b => valueOK G role here i && stmtsOK here [] [] b
   | .if _ _ y n => stmtsOK here later reads y && match n with | some n => stmtsOK here later reads n | none => true
   | .label b => stmtsOK here later reads b
   | .try b x h => stmtsOK here (here.region :: stmtsRegions h ++ later) (stmtsReads h ++ reads) b && lvalueOK G here all x && stmtsOK here later reads h

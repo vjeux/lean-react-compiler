@@ -167,7 +167,7 @@ theorem block_instr {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.
     obtain ⟨args, k, targets, around', v', hp', hread⟩ := runs_place h.runs
     have hact : (roleAt role f p).isHook = false ∧ ∀ {t i}, Reach mem w₀ vs t → κ t = some i → (i = here.region ∨ i = 0 ∨ i = 1 ∨ i ∉ here.open_) ∧ i ∉ (G f).lent := by
       subst hp'
-      obtain ⟨hhook, hreach⟩ := block_action hopens.block (show actionOK (G f) (role f) here (blockIds (P f)) (.op op args k targets) = true from h.top.seen.1.1.1)
+      obtain ⟨hhook, hreach⟩ := block_action hopens.block (show actionOK (G f) (role f) here (.op op args k targets) = true from h.top.seen.1.1.1)
       obtain ⟨_, hrs, _⟩ := operands h.top hread hG
       exact ⟨hhook, fun ht hi => hreach _ (hrs _ ht _ hi)⟩
     have hholds := h.holds

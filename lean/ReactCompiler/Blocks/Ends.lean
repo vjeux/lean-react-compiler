@@ -29,7 +29,7 @@ theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note me
     (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) :
     Fits (G f) (role f (.op op args k targets)) here.region (reaches (G f) args) (reaches (G f) (args.take 1)) ∧
       (∀ t, Reach mem w₀ vs t → Allowed κ (reaches (G f) args) t) ∧ ∀ u, vs.head? = some u → ∀ t, Occurs mem.onValue u t → Allowed κ (reaches (G f) (args.take 1)) t := by
-  have hok : actionOK (G f) (role f) here (blockIds (P f)) (.op op args k targets) = true := top.seen.1.1.1
+  have hok : actionOK (G f) (role f) here (.op op args k targets) = true := top.seen.1.1.1
   have hfit := fits_of_ok hok
   refine ⟨hfit, fun t ht => reach_allowed top.heap hfit.closed hG (fun u hu => ?_) ht, fun u hu t ht => ?_⟩
   · obtain ⟨x, hx, hv⟩ := read_mem hread u hu

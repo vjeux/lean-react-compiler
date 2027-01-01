@@ -46,11 +46,11 @@ def Takes (r : List Nat) : List Site → List (Frame M.Op M.Ask) → Prop
 
 def FrameOK (here : Site) (later reads : List Nat) (sites : List Site) (around : List (Frame M.Op M.Ask)) : Frame M.Op M.Ask → Prop
   | .stmts rest | .assign _ rest => stmtsOK G role blocks all here later reads rest = true
-  | .before _ rest v => instrsOK G role here blocks rest = true ∧ valueOK G role here blocks v = true ∧ Takes G (valueReach G role here v) sites around
-  | .logical _ r | .optional _ _ r => valueOK G role here blocks r = true ∧ Takes G (valueReach G role here r) sites around
-  | .conditional _ y n => (valueOK G role here blocks y = true ∧ Takes G (valueReach G role here y) sites around) ∧
-      valueOK G role here blocks n = true ∧ Takes G (valueReach G role here n) sites around
-  | .init l | .test l | .body l | .update l => valueOK G role here blocks l.test = true ∧ (∀ u, l.update = some u → valueOK G role here blocks u = true) ∧
+  | .before _ rest v => instrsOK G role here rest = true ∧ valueOK G role here v = true ∧ Takes G (valueReach G role here v) sites around
+  | .logical _ r | .optional _ _ r => valueOK G role here r = true ∧ Takes G (valueReach G role here r) sites around
+  | .conditional _ y n => (valueOK G role here y = true ∧ Takes G (valueReach G role here y) sites around) ∧
+      valueOK G role here n = true ∧ Takes G (valueReach G role here n) sites around
+  | .init l | .test l | .body l | .update l => valueOK G role here l.test = true ∧ (∀ u, l.update = some u → valueOK G role here u = true) ∧
       stmtsOK G role blocks all here later reads l.body = true ∧ stmtsBlocks l.body = []
   | .try x h => stmtsOK G role blocks all here later reads h = true ∧ lvalueOK G here all x = true
   | .label _ | .switch => True
@@ -65,7 +65,7 @@ def AroundOK : List Site → List (Frame M.Op M.Ask) → Prop
 
 def NowOK (here : Site) (sites : List Site) (around : List (Frame M.Op M.Ask)) : Tree.Now M → Prop
   | .stmts ss => ∃ later reads, (∀ b ∈ laterRegions sites around, b ∈ later) ∧ (∀ x ∈ framesReads around, x ∈ reads) ∧ stmtsOK G role blocks all here later reads ss = true
-  | .value v => valueOK G role here blocks v = true ∧ Takes G (valueReach G role here v) sites around
+  | .value v => valueOK G role here v = true ∧ Takes G (valueReach G role here v) sites around
   | .given short a => short = true → a = some M.undefined
 
 /-- The check has seen the code that is left at a place: `here` is the site of what runs now, and `sites` are those of what is around it. -/
@@ -114,8 +114,8 @@ theorem Takes.less {r r' : List Nat} (hr : ∀ b ∈ r', b ∈ r) : ∀ {sites :
 
 /-! Fewer regions are open. -/
 
-theorem actionOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.open_) (a : Action M.Op) (h : actionOK G role here blocks a = true) :
-    actionOK G role { here with open_ := o } blocks a = true := by
+theorem actionOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.open_) (a : Action M.Op) (h : actionOK G role here a = true) :
+    actionOK G role { here with open_ := o } a = true := by
   cases a with
   | load | store | declare => exact h
   | op op args k targets =>
@@ -142,7 +142,7 @@ theorem lvalueOK_open {here : Site} {o r : List Nat} (x : Option Place) : lvalue
 
 mutual
 theorem valueOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.open_) :
-    ∀ v : Value M.Op M.Ask, valueOK G role here blocks v = true → valueOK G role { here with open_ := o } blocks v = true
+    ∀ v : Value M.Op M.Ask, valueOK G role here v = true → valueOK G role { here with open_ := o } v = true
   | .action a, h => actionOK_open ho a h
   | .logical _ l r, h => by
     simp only [valueOK, Bool.and_eq_true] at h ⊢; exact ⟨valueOK_open ho l h.1, valueOK_open ho r h.2⟩
@@ -153,13 +153,13 @@ theorem valueOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.
   | .optional _ _ i r, h => by
     simp only [valueOK, Bool.and_eq_true] at h ⊢; exact ⟨instrOK_open ho i h.1, valueOK_open ho r h.2⟩
 theorem instrOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.open_) :
-    ∀ i : Instr M.Op M.Ask, instrOK G role here blocks i = true → instrOK G role { here with open_ := o } blocks i = true
+    ∀ i : Instr M.Op M.Ask, instrOK G role here i = true → instrOK G role { here with open_ := o } i = true
   | ⟨_, x, v, _⟩, h => by
     simp only [instrOK, Bool.and_eq_true] at h ⊢
     rw [valueReach_open, lvalueOK_open]
     exact ⟨valueOK_open ho v h.1, h.2⟩
 theorem instrsOK_open {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.open_) :
-    ∀ is : List (Instr M.Op M.Ask), instrsOK G role here blocks is = true → instrsOK G role { here with open_ := o } blocks is = true
+    ∀ is : List (Instr M.Op M.Ask), instrsOK G role here is = true → instrsOK G role { here with open_ := o } is = true
   | [], _ => rfl
   | i :: is, h => by
     simp only [instrsOK, Bool.and_eq_true] at h ⊢; exact ⟨instrOK_open ho i h.1, instrsOK_open ho is h.2⟩

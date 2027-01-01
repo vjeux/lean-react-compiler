@@ -195,6 +195,7 @@ theorem footing_lawful : S.footing.Lawful where
   cell_comp s t x := Holds.on_on (X := Cell S.M) s t x
   rest_id x := Holds.on_id (X := Rest S.M S.H) x
   waiting_id g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_id g.frames)
+  waiting_comp s t g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_on s t g.frames)
   value_only v := only_occurs (X := Value S.M) v
   cell_only x := only_occurs (X := Cell S.M) x
   undefined _ := rfl

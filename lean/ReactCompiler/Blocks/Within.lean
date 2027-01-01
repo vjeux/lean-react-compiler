@@ -38,8 +38,8 @@ structure Within (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (
 end
 
 /-- In a block an instruction calls no hook, and what it gets to is of the block or of regions that were over before it. -/
-theorem block_action {G : Guide} {role : Action M.Op → Role} {here : Site} {blocks : List Nat} {op : M.Op} {args targets : List Place} {k : Kind} (hb : here.block = true)
-    (h : actionOK G role here blocks (.op op args k targets) = true) :
+theorem block_action {G : Guide} {role : Action M.Op → Role} {here : Site} {op : M.Op} {args targets : List Place} {k : Kind} (hb : here.block = true)
+    (h : actionOK G role here (.op op args k targets) = true) :
     (role (.op op args k targets)).isHook = false ∧ ∀ b ∈ reaches G args, (b = here.region ∨ b = 0 ∨ b = 1 ∨ b ∉ here.open_) ∧ b ∉ G.lent := by
   simp only [actionOK, Bool.and_eq_true] at h
   obtain ⟨⟨_, hr⟩, hrole⟩ := h
@@ -100,7 +100,7 @@ theorem within_step (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) {x₀ 
     rw [hlast] at h
     obtain ⟨args, k, targets, around', v', hp, hread⟩ := runs_place hr
     cases hp
-    obtain ⟨hhook, hreach⟩ := block_action ho.block (show actionOK (G f) (role f) here (blockIds (P f)) (.op op args k targets) = true from top.seen.1.1.1)
+    obtain ⟨hhook, hreach⟩ := block_action ho.block (show actionOK (G f) (role f) here (.op op args k targets) = true from top.seen.1.1.1)
     have hfn : n.fn = f := top.fn
     have hrole : roleAt role f (.inside (.value (.action (.op op args k targets))) (pre ++ frames s rest around) v) = role f (.op op args k targets) := rfl
     have hdone := done_now (role := roleAt role) (x := x') hnow (by rw [hfn]; exact hhook)

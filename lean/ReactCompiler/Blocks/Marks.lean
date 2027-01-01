@@ -129,8 +129,8 @@ theorem own_mem {here : Site} {b : Nat} (h : b ∈ here.own) : b = here.region �
     exact ⟨rfl, by omega, by omega⟩
 
 /-- What the check has found out of the instruction. -/
-theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {blocks : List Nat} {op : M.Op} {args targets : List Place} {k : Kind}
-    (h : actionOK G role here blocks (.op op args k targets) = true) :
+theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {op : M.Op} {args targets : List Place} {k : Kind}
+    (h : actionOK G role here (.op op args k targets) = true) :
     Fits G (role (.op op args k targets)) here.region (reaches G args) (reaches G (args.take 1)) := by
   simp only [actionOK, Bool.and_eq_true] at h
   obtain ⟨⟨⟨_, hclosed⟩, _⟩, hrole⟩ := h
