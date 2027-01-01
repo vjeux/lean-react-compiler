@@ -100,40 +100,52 @@ inductive Path (o : Past mem) : M.Going → M.Going → Prop where
 
 variable {F : Form M}
 
-/-- A function goes on by itself: without an instruction, or with one that comes to a value by itself. -/
-inductive Moves (a : F.Body) (o : Past mem) : Nat → F.Place → M.World → F.Place → M.World → Prop where
-  | here {p u} : Moves a o 0 p u p u
-  | goes {n p p' p'' u u''} (ht : F.turn a p = .goes p') (hr : Moves a o n p' u p'' u'') : Moves a o (n + 1) p u p'' u''
-  | runs {n p p'' op vs g v u u' u''} (ht : F.turn a p = .runs op vs) (hp : Path o (M.start op vs u) g) (hs : M.step g = .ends (.value v) u') (hk : o.Keeps (mem.world g) u')
-      (hr : Moves a o n (F.after a p (.value v)) u' p'' u'') : Moves a o (n + 1) p u p'' u''
+/-- A function goes on by itself: without an instruction, or with one that comes to a value by itself, of which `left` holds. -/
+inductive Moves (left : F.Place → M.Op → List M.Value → Prop) (a : F.Body) (o : Past mem) : Nat → F.Place → M.World → F.Place → M.World → Prop where
+  | here {p u} : Moves left a o 0 p u p u
+  | goes {n p p' p'' u u''} (ht : F.turn a p = .goes p') (hr : Moves left a o n p' u p'' u'') : Moves left a o (n + 1) p u p'' u''
+  | runs {n p p'' op vs g v u u' u''} (ht : F.turn a p = .runs op vs) (hj : left p op vs) (hp : Path o (M.start op vs u) g) (hs : M.step g = .ends (.value v) u')
+      (hk : o.Keeps (mem.world g) u') (hr : Moves left a o n (F.after a p (.value v)) u' p'' u'') : Moves left a o (n + 1) p u p'' u''
 
 /-- Nothing is known of what comes next, or after an instruction has gone on by itself. -/
 def Halts (a : F.Body) (o : Past mem) (p : F.Place) (u : M.World) : Prop :=
   F.turn a p = .stops ∨ ∃ op vs g, F.turn a p = .runs op vs ∧ Path o (M.start op vs u) g ∧ M.step g = .stops
 
-theorem Moves.trans {a : F.Body} {o : Past mem} {n k : Nat} {p p' p'' : F.Place} {u u' u'' : M.World} (h : Moves a o n p u p' u') (h' : Moves a o k p' u' p'' u'') :
-    Moves a o (n + k) p u p'' u'' := by
+theorem Moves.trans {left : F.Place → M.Op → List M.Value → Prop} {a : F.Body} {o : Past mem} {n k : Nat} {p p' p'' : F.Place} {u u' u'' : M.World}
+    (h : Moves left a o n p u p' u') (h' : Moves left a o k p' u' p'' u'') : Moves left a o (n + k) p u p'' u'' := by
   induction h with
   | here => rw [Nat.zero_add]; exact h'
   | goes ht _ ih => rw [Nat.add_right_comm]; exact .goes ht (ih h')
-  | runs ht hp hs hk _ ih => rw [Nat.add_right_comm]; exact .runs ht hp hs hk (ih h')
+  | runs ht hj hp hs hk _ ih => rw [Nat.add_right_comm]; exact .runs ht hj hp hs hk (ih h')
 
 end
 
+/-- What has to hold of the instructions of two functions, besides that they do the same. -/
+structure Pairing (F G : Form M) where
+  /-- The old one runs it by itself. -/
+  left : F.Place → M.Op → List M.Value → Prop
+  /-- The new one runs it by itself. -/
+  right : G.Place → M.Op → List M.Value → Prop
+  /-- Both run it. -/
+  both : F.Place → M.Op → List M.Value → G.Place → M.Op → List M.Value → Prop
+
+/-- Nothing has to hold. -/
+def Pairing.any {F G : Form M} : Pairing F G := ⟨fun _ _ _ => True, fun _ _ _ => True, fun _ _ _ _ _ _ => True⟩
+
 /-- How the old function `a` at `p` answers what the new one `b` at `q` does next. First it goes on by itself, as far as it has to. -/
-inductive Answers {L : Likeness M} {mem : Memory M} (K : Recalls L mem) {F G : Form M} (a : F.Body) (b : G.Body) (At : L.Match → Nat → F.Place → G.Place → Prop)
+inductive Answers {L : Likeness M} {mem : Memory M} (K : Recalls L mem) {F G : Form M} (J : Pairing F G) (a : F.Body) (b : G.Body) (At : L.Match → Nat → F.Place → G.Place → Prop)
     (Waits : L.Match → Bool → F.Place → G.Place → Prop) (m : L.Match) (r : Nat) (p : F.Place) (u : M.World) (q : G.Place) (w : M.World) (o o' : Past mem) : Prop where
   /-- Nothing is known of the old one, and so nothing is claimed. -/
-  | stops {n p' u'} (hm : Moves a o n p u p' u') (hs : Halts a o p' u')
+  | stops {n p' u'} (hm : Moves J.left a o n p u p' u') (hs : Halts a o p' u')
   /-- The old one has to do something, too, or the number gets smaller. -/
-  | goes {n m' r' p' u' q'} (ht : G.turn b q = .goes q') (hm : Moves a o n p u p' u') (hn : 0 < n ∨ r' < r) (hl : L.later m m') (hw : K.World m' u' w o o') (hr : At m' r' p' q')
+  | goes {n m' r' p' u' q'} (ht : G.turn b q = .goes q') (hm : Moves J.left a o n p u p' u') (hn : 0 < n ∨ r' < r) (hl : L.later m m') (hw : K.World m' u' w o o') (hr : At m' r' p' q')
   /-- The new one runs an instruction by itself. -/
-  | alone {n m' r' p' u' op ws k h v w'} (ht : G.turn b q = .runs op ws) (hh : Nexts k (M.start op ws w) h) (hs : M.step h = .ends (.value v) w') (hm : Moves a o n p u p' u')
-      (hn : 0 < n ∨ r' < r) (hl : L.later m m') (hw : K.World m' u' w' o o') (hr : At m' r' p' (G.after b q (.value v)))
+  | alone {n m' r' p' u' op ws k h v w'} (ht : G.turn b q = .runs op ws) (hj : J.right q op ws) (hh : Nexts k (M.start op ws w) h) (hs : M.step h = .ends (.value v) w')
+      (hm : Moves J.left a o n p u p' u') (hn : 0 < n ∨ r' < r) (hl : L.later m m') (hw : K.World m' u' w' o o') (hr : At m' r' p' (G.after b q (.value v)))
   /-- Both run an instruction. They go along with each other, after some steps by themselves. -/
-  | runs {n m' p' u' op vs op' ws g k h calm} (ht : G.turn b q = .runs op' ws) (hm : Moves a o n p u p' u') (ht' : F.turn a p' = .runs op vs) (hp : Path o (M.start op vs u') g)
-      (hh : Nexts k (M.start op' ws w) h) (hl : L.later m m') (hg : K.Going m' g h o o') (hc : calm = true → ByItself g) (hr : Waits m' calm p' q)
-  | ends {n m' p' u' d e} (ht : G.turn b q = .ends e) (hm : Moves a o n p u p' u') (ht' : F.turn a p' = .ends d) (hl : L.later m m') (hw : K.World m' u' w o o')
+  | runs {n m' p' u' op vs op' ws g k h calm} (ht : G.turn b q = .runs op' ws) (hm : Moves J.left a o n p u p' u') (ht' : F.turn a p' = .runs op vs) (hj : J.both p' op vs q op' ws)
+      (hp : Path o (M.start op vs u') g) (hh : Nexts k (M.start op' ws w) h) (hl : L.later m m') (hg : K.Going m' g h o o') (hc : calm = true → ByItself g) (hr : Waits m' calm p' q)
+  | ends {n m' p' u' d e} (ht : G.turn b q = .ends e) (hm : Moves J.left a o n p u p' u') (ht' : F.turn a p' = .ends d) (hl : L.later m m') (hw : K.World m' u' w o o')
       (he : End.Alike (L.value m') d e)
 
 theorem ByItself.path {mem : Memory M} {o : Past mem} {g g' : M.Going} (h : ByItself g) (hp : Path o g g') : ByItself g' := by
@@ -149,29 +161,30 @@ section
 variable {L : Likeness M} {mem : Memory M} {K : Recalls L mem} {m : L.Match}
 
 /-- The old function does something first. -/
-theorem Answers.before {P' Q' : Form M} {a : P'.Body} {b : Q'.Body} {At Waits} {n r r' : Nat} {m' : L.Match} {p p' : P'.Place} {u u' w : M.World} {q : Q'.Place} {o o' : Past mem}
-    (hL : L.Lawful) (hm : Moves a o (n + 1) p u p' u') (hl : L.later m m') (h : Answers K a b At Waits m' r p' u' q w o o') : Answers K a b At Waits m r' p u q w o o' := by
+theorem Answers.before {P' Q' : Form M} {J : Pairing P' Q'} {a : P'.Body} {b : Q'.Body} {At Waits} {n r r' : Nat} {m' : L.Match} {p p' : P'.Place} {u u' w : M.World} {q : Q'.Place}
+    {o o' : Past mem} (hL : L.Lawful) (hm : Moves J.left a o (n + 1) p u p' u') (hl : L.later m m') (h : Answers K J a b At Waits m' r p' u' q w o o') :
+    Answers K J a b At Waits m r' p u q w o o' := by
   cases h with
   | stops hm' hs => exact .stops (hm.trans hm') hs
   | goes ht hm' _ hl' hw hr => exact .goes ht (hm.trans hm') (.inl (by omega)) (hL.trans hl hl') hw hr
-  | alone ht hh hs hm' _ hl' hw hr => exact .alone ht hh hs (hm.trans hm') (.inl (by omega)) (hL.trans hl hl') hw hr
-  | runs ht hm' ht' hp hh hl' hg hc hr => exact .runs ht (hm.trans hm') ht' hp hh (hL.trans hl hl') hg hc hr
+  | alone ht hj hh hs hm' _ hl' hw hr => exact .alone ht hj hh hs (hm.trans hm') (.inl (by omega)) (hL.trans hl hl') hw hr
+  | runs ht hm' ht' hj hp hh hl' hg hc hr => exact .runs ht (hm.trans hm') ht' hj hp hh (hL.trans hl hl') hg hc hr
   | ends ht hm' ht' hl' hw he => exact .ends ht (hm.trans hm') ht' (hL.trans hl hl') hw he
 
-theorem Answers.mono {P' Q' : Form M} {a : P'.Body} {b : Q'.Body} {At Waits} {r r' : Nat} {p : P'.Place} {u w : M.World} {q : Q'.Place} {o o' : Past mem} (hr : r ≤ r')
-    (h : Answers K a b At Waits m r p u q w o o') : Answers K a b At Waits m r' p u q w o o' := by
+theorem Answers.mono {P' Q' : Form M} {J : Pairing P' Q'} {a : P'.Body} {b : Q'.Body} {At Waits} {r r' : Nat} {p : P'.Place} {u w : M.World} {q : Q'.Place} {o o' : Past mem} (hr : r ≤ r')
+    (h : Answers K J a b At Waits m r p u q w o o') : Answers K J a b At Waits m r' p u q w o o' := by
   cases h with
   | stops hm hs => exact .stops hm hs
   | goes ht hm hn hl hw hr => exact .goes ht hm (by omega) hl hw hr
-  | alone ht hh hs hm hn hl hw hr => exact .alone ht hh hs hm (by omega) hl hw hr
-  | runs ht hm ht' hp hh hl hg hc hr => exact .runs ht hm ht' hp hh hl hg hc hr
+  | alone ht hj hh hs hm hn hl hw hr => exact .alone ht hj hh hs hm (by omega) hl hw hr
+  | runs ht hm ht' hj hp hh hl hg hc hr => exact .runs ht hm ht' hj hp hh hl hg hc hr
   | ends ht hm ht' hl hw he => exact .ends ht hm ht' hl hw he
 
 end
 
-/-- The new function `b` does what the old one `a` does. `At` says which places belong together, and `Waits` the same when both wait for an instruction, one that never throws if it says so.
-The number says how long `b` can go on while `a` stays where it is. -/
-structure Simulates {L : Likeness M} {mem : Memory M} (K : Recalls L mem) {F G : Form M} (a : F.Body) (b : G.Body) where
+/-- The new function `b` does what the old one `a` does, and `J` holds of their instructions. `At` says which places belong together, and `Waits` the same when both wait for an instruction,
+one that never throws if it says so. The number says how long `b` can go on while `a` stays where it is. -/
+structure Simulates {L : Likeness M} {mem : Memory M} (K : Recalls L mem) {F G : Form M} (J : Pairing F G) (a : F.Body) (b : G.Body) where
   At : L.Match → Nat → F.Place → G.Place → Prop
   Waits : L.Match → Bool → F.Place → G.Place → Prop
   enter : ∀ {m vs ws}, Pairs (L.value m) vs ws → ∃ r, At m r (F.enter a vs) (G.enter b ws)
@@ -180,13 +193,13 @@ structure Simulates {L : Likeness M} {mem : Memory M} (K : Recalls L mem) {F G :
   /-- It stays so when objects are replaced. -/
   swaps : ∀ {m n s t r p q}, At m r p q → Swaps L mem m n s t → At n r (F.map (mem.onValue s) p) (G.map (mem.onValue t) q)
   swapsWaiting : ∀ {m n s t calm p q}, Waits m calm p q → Swaps L mem m n s t → Waits n calm (F.map (mem.onValue s) p) (G.map (mem.onValue t) q)
-  turn : ∀ {m r p q u w o o'}, At m r p q → K.World m u w o o' → Answers K a b At Waits m r p u q w o o'
+  turn : ∀ {m r p q u w o o'}, At m r p q → K.World m u w o o' → Answers K J a b At Waits m r p u q w o o'
 
 /-! ## Whole programs -/
 
 namespace Simulates
 
-variable {L : Likeness M} {mem : Memory M} {K : Recalls L mem} {F G : Form M} {P : Program F} {Q : Program G} (sims : ∀ f, Simulates K (P f) (Q f))
+variable {L : Likeness M} {mem : Memory M} {K : Recalls L mem} {F G : Form M} {J : M.Fn → Pairing F G} {P : Program F} {Q : Program G} (sims : ∀ f, Simulates K (J f) (P f) (Q f))
 
 /-- What waits below belongs together. `calm` says that what is above never throws. -/
 inductive Below (m : L.Match) : Bool → List (Layer F) → List (Layer G) → Prop where
@@ -269,8 +282,8 @@ theorem Path.star {o : Past mem} {g g' : M.Going} (h : Path o g g') (b : List (L
     exact .next (reusing_next (c := ⟨.instr g, b⟩) (c' := ⟨.instr g', b⟩) (by simp only [step, hs]) hk (after_instr (by simp [hs])).symm) ih
 
 /-- The old function goes on by itself. -/
-theorem Moves.star (hk : ∀ {o : Past mem} {op vs u}, o.Keeps u (mem.world (M.start op vs u))) {f : M.Fn} {o : Past mem} {n : Nat} {p p' : F.Place} {u u' : M.World}
-    (h : Moves (P f) o n p u p' u') (b : List (Layer F)) :
+theorem Moves.star (hk : ∀ {o : Past mem} {op vs u}, o.Keeps u (mem.world (M.start op vs u))) {left : F.Place → M.Op → List M.Value → Prop} {f : M.Fn} {o : Past mem} {n : Nat}
+    {p p' : F.Place} {u u' : M.World} (h : Moves left (P f) o n p u p' u') (b : List (Layer F)) :
     (reusing mem P).Star (⟨.function f p u, b⟩, o) (⟨.function f p' u', b⟩, o) ∧ (0 < n → (reusing mem P).Plus (⟨.function f p u, b⟩, o) (⟨.function f p' u', b⟩, o)) := by
   induction h with
   | here => exact ⟨.here, nofun⟩
@@ -278,7 +291,7 @@ theorem Moves.star (hk : ∀ {o : Past mem} {op vs u}, o.Keeps u (mem.world (M.s
     have : (reusing mem P).next (⟨.function f p u, b⟩, o) (⟨.function f p' u, b⟩, o) :=
       reusing_next (by simp only [step, ht]) (.refl _ _) (after_function (by simp [ht])).symm
     exact ⟨.next this ih.1, fun _ => ⟨_, this, ih.1⟩⟩
-  | @runs n p p'' op vs g v u u' u'' ht hp hs hk' _ ih =>
+  | @runs n p p'' op vs g v u u' u'' ht _ hp hs hk' _ ih =>
     have first : (reusing mem P).next (⟨.function f p u, b⟩, o) (⟨.instr (M.start op vs u), .function f p :: b⟩, o) :=
       reusing_next (by simp only [step, ht]) hk (after_function (by simp [ht])).symm
     have last : (reusing mem P).next (⟨.instr g, .function f p :: b⟩, o) (⟨.function f (F.after (P f) p (.value v)) u', b⟩, o) :=
@@ -322,7 +335,7 @@ end
 
 namespace Simulates
 
-variable {L : Likeness M} {mem : Memory M} {K : Recalls L mem} {F G : Form M} {P : Program F} {Q : Program G} {sims : ∀ f, Simulates K (P f) (Q f)}
+variable {L : Likeness M} {mem : Memory M} {K : Recalls L mem} {F G : Form M} {J : M.Fn → Pairing F G} {P : Program F} {Q : Program G} {sims : ∀ f, Simulates K (J f) (P f) (Q f)}
 
 /-- What is replaced in the second run is replaced in the first one. -/
 theorem Together.reuses {r : Nat × Nat} {b d : Conf G × Past mem} (hr : Past.Reuses b d) :
@@ -437,7 +450,7 @@ theorem Together.next (hL : L.Lawful) {r : Nat × Nat} {a : Conf F × Past mem} 
       cases n with
       | zero => cases hm; exact .inr (.inl ⟨_, .left _ _ (by omega), ht'⟩)
       | succ n => exact .inl ⟨_, _, (hm.star start b).2 (by omega), ht'⟩
-    | @alone n m' r' p' u' op ws k h v w' ht hh he hm hn hl hw' hr' =>
+    | @alone n m' r' p' u' op ws k h v w' ht _ hh he hm hn hl hw' hr' =>
       simp only [step, ht] at hs
       cases hs
       rw [after_function (by simp [ht])]
@@ -447,7 +460,7 @@ theorem Together.next (hL : L.Lawful) {r : Nat × Nat} {a : Conf F × Past mem} 
       cases n with
       | zero => cases hm; exact .inr (.inl ⟨_, .left _ _ (by omega), ht'⟩)
       | succ n => exact .inl ⟨_, _, (hm.star start b).2 (by omega), ht'⟩
-    | @runs n m' p' u' op vs op' ws g k h calm ht hm ht' hp hh hl hg hc hr' =>
+    | @runs n m' p' u' op vs op' ws g k h calm ht hm ht' _ hp hh hl hg hc hr' =>
       simp only [step, ht] at hs
       cases hs
       rw [after_function (by simp [ht])]
@@ -554,7 +567,7 @@ theorem Together.stops {r : Nat × Nat} {a : Conf F × Past mem} {d : Conf G} {o
     | ends ht => simp only [step, ht] at hs; cases hb <;> cases hs
 
 /-- spec 002 FR1, spec 001 FR2: what the new program does when objects are reused, the old one does when objects are reused. -/
-theorem covers (hL : L.Lawful) (sims : ∀ f, Simulates K (P f) (Q f)) (g : M.Going) : Covers L g (reusing mem P) (reusing mem Q) := by
+theorem covers (hL : L.Lawful) (sims : ∀ f, Simulates K (J f) (P f) (Q f)) (g : M.Going) : Covers L g (reusing mem P) (reusing mem Q) := by
   let At (r : Nat × Nat) (a : Conf F × Past mem) (b : Conf G × Past mem) : Prop := ∃ a₁, Past.Reuses a a₁ ∧ Together sims r a₁ b
   have before {r a b d} (h : At r a b) (hr : Past.Reuses b d) : At r a d := by
     obtain ⟨a₁, h₁, h⟩ := h
@@ -809,8 +822,8 @@ theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Progr
     | stops => exact ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
 
 /-- spec 002 FR1: the two programs are the same. -/
-theorem Simulates.same {L : Likeness M} (hL : L.Lawful) {F G : Form M} (hF : F.Maps) {P : Program F} {Q : Program G} {world : M.Going → M.World}
-    (sims : ∀ f, Simulates (.none hL world) (P f) (Q f)) : Same L P Q := by
+theorem Simulates.same {L : Likeness M} (hL : L.Lawful) {F G : Form M} (hF : F.Maps) {J : M.Fn → Pairing F G} {P : Program F} {Q : Program G} {world : M.Going → M.World}
+    (sims : ∀ f, Simulates (.none hL world) (J f) (P f) (Q f)) : Same L P Q := by
   refine .of_covers hL fun g => ?_
   obtain ⟨m, hg⟩ := (Recalls.none hL world).first g
   refine .of_ranks (A := plain P) (B := plain Q) (Prod.lex ⟨_, Nat.lt_wfRel.wf⟩ ⟨_, Nat.lt_wfRel.wf⟩).wf (fun r a b => ∃ o o', Together sims r (a, o) (b, o'))

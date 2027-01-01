@@ -31,7 +31,7 @@ variable {P Q : Type} {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {F G : F
 theorem same_turn (h : d.Draws b) {q : G.Place} {q' : Chart.At M Q} (hq : h.At q q') {t : Turn M (Chart.At M Q)} (ht : d.turn q' = t) : Turn.Alike h.At (G.turn b q) t := ht ▸ h.turn hq
 
 theorem moves (h : c.Draws a) {o : Past mem} {n : Nat} {p : F.Place} {p' p'' : (Chart.form M P).Place} {u u' : M.World} (hp : h.At p p')
-    (hm : Moves (F := Chart.form M P) c o n p' u p'' u') : ∃ r, Moves a o n p u r u' ∧ h.At r p'' := by
+    (hm : Moves (F := Chart.form M P) (fun _ _ _ => True) c o n p' u p'' u') : ∃ r, Moves (fun _ _ _ => True) a o n p u r u' ∧ h.At r p'' := by
   induction hm generalizing p with
   | here => exact ⟨p, .here, hp⟩
   | goes ht _ ih =>
@@ -41,13 +41,13 @@ theorem moves (h : c.Draws a) {o : Past mem} {n : Nat} {p : F.Place} {p' p'' : (
     | goes hq' =>
       obtain ⟨r, hr, hr'⟩ := ih hq'
       exact ⟨r, .goes ht' hr, hr'⟩
-  | runs ht hg hs hk _ ih =>
+  | runs ht _ hg hs hk _ ih =>
     have := h.same_turn hp ht
     generalize ht' : F.turn a p = t at this
     cases this with
     | runs =>
       obtain ⟨r, hr, hr'⟩ := ih (h.after hp ht _)
-      exact ⟨r, .runs ht' hg hs hk hr, hr'⟩
+      exact ⟨r, .runs ht' trivial hg hs hk hr, hr'⟩
 
 theorem halts (h : c.Draws a) {o : Past mem} {p : F.Place} {p' : Chart.At M P} {u : M.World} (hp : h.At p p') (hs : Halts (F := Chart.form M P) c o p' u) : Halts a o p u := by
   rcases hs with ht | ⟨op, vs, g, ht, hg, hs⟩
@@ -61,7 +61,7 @@ theorem halts (h : c.Draws a) {o : Past mem} {p : F.Place} {p' : Chart.At M P} {
     exact .inr ⟨op, vs, g, ht', hg, hs⟩
 
 /-- When two charts go along with each other, so do the functions that they show. -/
-def simulates {L : Likeness M} {K : Recalls L mem} (ha : c.Draws a) (hb : d.Draws b) (h : Simulates K (F := Chart.form M P) (G := Chart.form M Q) c d) : Simulates K a b where
+def simulates {L : Likeness M} {K : Recalls L mem} (ha : c.Draws a) (hb : d.Draws b) (h : Simulates K (F := Chart.form M P) (G := Chart.form M Q) .any c d) : Simulates K .any a b where
   At m r p q := ∃ p' q', ha.At p p' ∧ hb.At q q' ∧ h.At m r p' q'
   Waits m calm p q := ∃ p' q', ha.At p p' ∧ hb.At q q' ∧ (∃ op vs, c.turn p' = .runs op vs) ∧ (∃ op vs, d.turn q' = .runs op vs) ∧ h.Waits m calm p' q'
   enter hp := have ⟨r, hr⟩ := h.enter hp; ⟨r, _, _, ha.enter _, hb.enter _, hr⟩
@@ -91,14 +91,14 @@ def simulates {L : Likeness M} {K : Recalls L mem} (ha : c.Draws a) (hb : d.Draw
       | goes hq' =>
         obtain ⟨p₁, hm, hp₁⟩ := ha.moves hp hm
         exact .goes ht' hm hn hl hw' ⟨_, _, hp₁, hq', hr'⟩
-    | alone ht hh hs hm hn hl hw' hr' =>
+    | alone ht _ hh hs hm hn hl hw' hr' =>
       have := hb.same_turn hq ht
       generalize ht' : G.turn b q = t at this
       cases this with
       | runs =>
         obtain ⟨p₁, hm, hp₁⟩ := ha.moves hp hm
-        exact .alone ht' hh hs hm hn hl hw' ⟨_, _, hp₁, hb.after hq ht _, hr'⟩
-    | runs ht hm ht' hg hh hl hgo hc hr' =>
+        exact .alone ht' trivial hh hs hm hn hl hw' ⟨_, _, hp₁, hb.after hq ht _, hr'⟩
+    | runs ht hm ht' _ hg hh hl hgo hc hr' =>
       have := hb.same_turn hq ht
       generalize ht₂ : G.turn b q = t at this
       cases this with
@@ -107,7 +107,7 @@ def simulates {L : Likeness M} {K : Recalls L mem} (ha : c.Draws a) (hb : d.Draw
         have := ha.same_turn hp₁ ht'
         generalize ht₁ : F.turn a p₁ = t at this
         cases this with
-        | runs => exact .runs ht₂ hm ht₁ hg hh hl hgo hc ⟨_, _, hp₁, hq, ⟨_, _, ht'⟩, ⟨_, _, ht⟩, hr'⟩
+        | runs => exact .runs ht₂ hm ht₁ trivial hg hh hl hgo hc ⟨_, _, hp₁, hq, ⟨_, _, ht'⟩, ⟨_, _, ht⟩, hr'⟩
     | ends ht hm ht' hl hw' he =>
       have := hb.same_turn hq ht
       generalize ht₂ : G.turn b q = t at this

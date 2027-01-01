@@ -108,7 +108,7 @@ inductive Waits (c : Chart M.Op M.Ask P) (m : L.Match) : Bool → At M P → At 
 theorem Alike.enter (hL : L.Lawful) {m : L.Match} {vars vars' : Vars M} (h : Follow m vars vars') (e : Edge P) : Alike m (e.enter vars) (e.enter vars') := .inside (h.move hL _)
 
 /-- A chart goes along with itself. -/
-def itself (hL : L.Lawful) (c : Chart M.Op M.Ask P) : Simulates K (F := form M P) (G := form M P) c c where
+def itself (hL : L.Lawful) (c : Chart M.Op M.Ask P) : Simulates K (F := form M P) (G := form M P) .any c c where
   At m _ p q := Alike m p q
   Waits := Waits c
   enter hp := ⟨0, .enter hL (Follow.setAll (fun _ _ h => by cases h) hp) _⟩
@@ -150,10 +150,11 @@ def itself (hL : L.Lawful) (c : Chart M.Op M.Ask P) : Simulates K (F := form M P
     cases h with
     | ends he => exact .ends rfl .here rfl (hL.refl m) hw he
     | @inside p vars vars' h =>
-      have halt (ht : c.turn (.inside p vars) = .stops) : Answers K (F := form M P) (G := form M P) c c (fun m _ p q => Alike m p q) (Waits c) m r (.inside p vars) u (.inside p vars') w o o' :=
+      have halt (ht : c.turn (.inside p vars) = .stops) :
+          Answers K (F := form M P) (G := form M P) .any c c (fun m _ p q => Alike m p q) (Waits c) m r (.inside p vars) u (.inside p vars') w o o' :=
         .stops .here (.inl ht)
       have go {e : Edge P} (ht : c.turn (.inside p vars) = .goes (e.enter vars)) (ht' : c.turn (.inside p vars') = .goes (e.enter vars')) :
-          Answers K (F := form M P) (G := form M P) c c (fun m _ p q => Alike m p q) (Waits c) m r (.inside p vars) u (.inside p vars') w o o' :=
+          Answers K (F := form M P) (G := form M P) .any c c (fun m _ p q => Alike m p q) (Waits c) m r (.inside p vars) u (.inside p vars') w o o' :=
         .goes (r' := 0) ht' (.goes ht .here) (.inl (by omega)) (hL.refl m) hw (.enter hL h e)
       cases hp : c.act p with
       | stops => exact halt (by simp only [turn, hp])
@@ -192,14 +193,15 @@ def itself (hL : L.Lawful) (c : Chart M.Op M.Ask P) : Simulates K (F := form M P
         | none => exact halt (by simp only [turn, hp, hv])
         | some vs =>
           obtain ⟨ws, hws, hl⟩ := h.read hv
-          exact .runs (calm := false) (by simp only [form, turn, hp, hws]) .here (by simp only [form, turn, hp, hv]) .here .here (hL.refl m) (K.start op hw hl) nofun (.inside hp h)
+          exact .runs (calm := false) (by simp only [form, turn, hp, hws]) .here (by simp only [form, turn, hp, hv]) trivial .here .here (hL.refl m) (K.start op hw hl) nofun (.inside hp h)
 
 end Chart
 
 /-- A graph goes along with itself. -/
-def Graph.Function.itself (hL : L.Lawful) (f : Graph.Function M.Op M.Ask) : Simulates K (F := Graph.form M) (G := Graph.form M) f f := f.draws.simulates f.draws (f.chart.itself hL)
+def Graph.Function.itself (hL : L.Lawful) (f : Graph.Function M.Op M.Ask) : Simulates K (F := Graph.form M) (G := Graph.form M) .any f f :=
+  f.draws.simulates f.draws (f.chart.itself hL)
 
 /-- A tree goes along with itself. -/
-def Tree.Function.itself (hL : L.Lawful) (f : Tree.Function M.Op M.Ask) : Simulates K (F := Tree.form M) (G := Tree.form M) f f := f.draws.simulates f.draws (f.chart.itself hL)
+def Tree.Function.itself (hL : L.Lawful) (f : Tree.Function M.Op M.Ask) : Simulates K (F := Tree.form M) (G := Tree.form M) .any f f := f.draws.simulates f.draws (f.chart.itself hL)
 
 end ReactCompiler
