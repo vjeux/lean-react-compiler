@@ -248,7 +248,7 @@ theorem done_is {role : Nat → Place → Role} {fuel : Nat} {n n' : SNote} {m :
           refine and_congr_right fun _ => ?_
           simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, reached_iff hrs]
         · cases hn
-      | reads | makes | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
+      | reads | computes | makes | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
 
 /-- What is remembered goes on in the same way. -/
 theorem notes_is {role : Nat → Place → Role} {fuel : Nat} {x x' : SState} {ns ns' : List SNote} {ms : List (Note mem (Tree.form lang))} (h : Pairs (SNote.Is P) ns ms)
@@ -374,10 +374,17 @@ def keeps (x : SState) (ns : List SNote) (l : List (World × List Nat)) : Rule �
         | _ => true
       | none => true
     | _, _ => true
+  | .computes => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (p, _, _) => !decide (role n.fn p = .computes) || match Going.step g with
+        | .ends (.value v) _ => (Holds.refs v).isEmpty
+        | _ => true
+      | none => true
+    | _, _ => true
   | .given => match x.1.now, ns with
     | .function f p w, n :: _ => !renders f || match turn p with
-      | .runs _ vs => !(decide (role f p = .shows) || decide (role f p = .hook)) ||
-        match reached w vs, dirty P fuel x with
+      | .runs _ vs => !(decide (role f p = .shows) || decide (role f p = .hook)) || (writes P x.1).all fun c =>
+        match reached w vs, dirty P fuel (c, x.2.after x.1) with
           | some rs, some d => n.own.all fun r => !rs.contains r || !d.contains r
           | _, _ => false
       | _ => true
@@ -393,7 +400,7 @@ def keeps (x : SState) (ns : List SNote) (l : List (World × List Nat)) : Rule �
     | _, _ => true
   | .ended => match x.1.now, ns with
     | .function f p _, n :: _ => !renders f || match turn p with
-      | .ends _ => match dirty P fuel x with
+      | .ends _ => (writes P x.1).all fun c => match dirty P fuel (c, x.2.after x.1) with
         | some d => n.own.all (!d.contains ·)
         | none => false
       | _ => true
@@ -444,6 +451,13 @@ theorem pairs_mem {α β : Type} {R : α → β → Prop} {xs : List α} {ys : L
     · exact ⟨_, List.mem_cons_self, h⟩
     · obtain ⟨x, hx, h⟩ := ih hy; exact ⟨x, List.mem_cons_of_mem _ hx, h⟩
 
+theorem next_real {x : SState} {c : Conf (Tree.form lang)} {o : Past mem} (hx : SState.real x = (c, o)) (c' : Conf (Tree.form lang)) :
+    SState.real (c', x.2.after c) = (c', o.after P c) := by
+  obtain ⟨d, q⟩ := x
+  cases hx
+  show (c', _) = (c', _)
+  rw [real_after P]
+
 /-- A rule that holds at each state of the runs of `g`. -/
 theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → Bool} {who : Num} {fuel : Nat} {g : Going} {r : Rule}
     (h : ∀ {X ms}, Told (mem := mem) P role g X ms → ∃ x ns l, SState.real x = X ∧ Pairs (SNote.Is P) ns ms ∧ keeps P role renders who fuel x ns l r = true)
@@ -493,8 +507,19 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       rw [his.fn] at hrole
       simp only [keeps, hg, hwk, hrole, hs, decide_true, Bool.not_true, Bool.false_or] at hk
       exact (only_iff (X := Value)).2 fun t ht => has_iff.2 (all_lt.1 hk t ht)
+  | computes =>
+    intro X ms m p vs y g' v w hw hrole hg hs
+    obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends (.value v) w := hs
+      rw [his.fn] at hrole
+      simp only [keeps, hg, hwk, hrole, hs, decide_true, Bool.not_true, Bool.false_or, List.isEmpty_iff] at hk
+      exact (only_iff (X := Value)).2 fun t ht => by rw [hk] at ht; cases ht
   | given =>
-    intro f p w b o ms m op vs hT hr ht hrole t ho hreach
+    intro f p w b o ms m op vs c hT hr ht hrole hs t ho hreach
     obtain ⟨x, ns, _, hx, hp, hk⟩ := h hT
     cases hp with
     | cons his =>
@@ -502,16 +527,16 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       have hr : renders f = true := hr
       have ht : turn p = .runs op vs := ht
       simp only [keeps, hc, hr, ht, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
-      have hk := hk.resolve_left fun h => hrole.elim h.1 h.2
+      have hk := List.all_eq_true.1 (hk.resolve_left fun h => hrole.elim h.1 h.2) c (nexts_writes P hs)
       split at hk
       · next rs d hrs hd =>
         have hk := List.all_eq_true.1 hk t ((his.own t).1 ho)
         rcases Bool.or_eq_true_iff.1 hk with hk | hk
         · exact absurd ((reached_iff hrs t).2 hreach) (mem_of hk)
-        · exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of hk⟩
+        · exact clean_fixed ⟨fuel, _, d, next_real hx c, hd, mem_of hk⟩
       · cases hk
   | elements =>
-    intro X ms m p vs y g' e w c hw hrole hg hs hc t ht
+    intro X ms m p vs y g' e w c hw hrole hg hs hc _ t ht
     obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told
     cases hp with
     | cons his =>
@@ -527,7 +552,7 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
         show (c, _) = (c, _); rw [real_after P]; rfl
       · cases hk
   | ended =>
-    intro f p w b o ms m e hT hr ht t ho
+    intro f p w b o ms m e c hT hr ht hs t ho
     obtain ⟨x, ns, _, hx, hp, hk⟩ := h hT
     cases hp with
     | cons his =>
@@ -535,8 +560,9 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       have hr : renders f = true := hr
       have ht : turn p = .ends e := ht
       simp only [keeps, hc, hr, ht, Bool.not_true, Bool.false_or] at hk
+      have hk := List.all_eq_true.1 hk c (nexts_writes P hs)
       split at hk
-      · next d hd => exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of (List.all_eq_true.1 hk t ((his.own t).1 ho))⟩
+      · next d hd => exact clean_fixed ⟨fuel, _, d, next_real hx c, hd, mem_of (List.all_eq_true.1 hk t ((his.own t).1 ho))⟩
       · cases hk
   | alone =>
     intro X ms m p vs y g' f us w hw hg hs hr

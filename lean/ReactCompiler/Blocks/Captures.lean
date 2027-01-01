@@ -58,8 +58,14 @@ theorem Kept.makes {A : Footing mem} {render : M.Fn → Bool} {R : React M} {g :
     rcases h n.fn p with e | ⟨_, e⟩
     · rwa [e] at hr
     · rw [e] at hr; cases hr
+  | computes =>
+    intro x ns n p vs y g' v w' w hr
+    refine K .computes (works w) ?_
+    rcases h n.fn p with e | ⟨_, e⟩
+    · rwa [e] at hr
+    · rw [e] at hr; cases hr
   | given =>
-    intro f p w b o ns n op vs hT hf ht hr
+    intro f p w b o ns n op vs c hT hf ht hr
     refine K .given ((told_makes h).1 hT) hf ht ?_
     rcases h f p with e | ⟨_, e⟩
     · rwa [e] at hr

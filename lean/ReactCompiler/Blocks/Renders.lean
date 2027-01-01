@@ -248,7 +248,7 @@ theorem stands_same {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tre
     | @runs _ _ op vs _ _ hp =>
       show mem.cell (mem.world (M.start op vs w)) t = _
       rw [hF.world_start]; rfl
-    | @returns _ _ e _ _ _ hp hb' => exact K .ended hT hf hp t (h.own hi) _ .here c hs
+    | returns _ hb' => rw [goesBack_world hF hb']; rfl
   | works h hin hb =>
     exact ((marked_settled hF h.top h.runs (work_went hF K hT hw hf h hin hs) (check_holds hcheck hf).2.2.2.1 hi (ho.place h.runs) hl).1).trans (work_settled hF K hcheck hf h hi ho hl).symm
 
@@ -283,7 +283,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       simp only at hstep ⊢
       rw [hafter] at hstep hnotes ⊢
       rw [hnotes]
-      have hwork := work_begins hF h hp (fun hr t ho hreach => K .given (n := n) hT hf hp hr t ho hreach) hstep rfl
+      have hwork := work_begins hF h hp (fun hr t ho hreach c hc => K .given (n := n) hT hf hp hr hc t ho hreach) hstep rfl
       refine .inl ⟨κ, here, sites, _, p, .works hwork ⟨⟨[], ns, rfl, rfl⟩, ⟨[], o.calls, rfl, rfl, fun _ h => by cases h⟩, fun _ _ h => by cases h⟩ hb, ⟨.same (by simp only [Note.last, h.now]), fun _ _ _ h => h⟩, fun t i hi ho _ => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       show mem.cell (mem.world (M.start op vs w)) t = _
       rw [hF.world_start]; rfl
@@ -292,9 +292,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       · cases b with
         | nil => cases hb'
         | cons l b => cases l <;> cases hb' <;> (simp only [List.length_cons] at hb; show b.length < k; omega)
-      · have hfix := K .ended hT hf hp t (h.own hi)
-        have hcell : mem.cell (c.world mem) t = mem.cell w t := hfix _ .here c hs
-        exact ⟨hcell, Fixed.later hfix hstep⟩
+      · exact ⟨by rw [goesBack_world hF hb']; rfl, K .ended hT hf hp hs t (h.own hi)⟩
   | @works op vs w₀ y above b _ _ h hi hb =>
     have hsettled := fun {t : mem.Ref} {i : Nat} (hi : κ t = some i) (ho : RegionOver here sites p i) (hl : i ∉ (G f).lent) => work_settled hF K hcheck hf h hi ho hl
     rcases work_goes hF K hT hw hf h hi hlay hs hk with ⟨above', h', hi'⟩ | ⟨rfl, g', e, w', hnow, hg', rfl, hE⟩
@@ -321,6 +319,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         cases hw with
         | instr _ hu _ => exact hF.ends_whole hu hg'
       have hafter : After P y (⟨.function f (after p e) w', b⟩, o.after P ⟨.instr g', [] ++ .function f p :: b⟩) := h.after.trans hstep
+      have hbegan := h.began.imp fun _ h => And.intro h.1 (h.2.trans hstep)
       obtain ⟨here', sites', htop, hsites, hr⟩ := marked_top hF h.top h.runs hE hG (fun b hb e => by
         have := (check_holds hcheck hf).2.1.2 b hb
         omega) h.now hyw (x' := (⟨.function f (after p e) w', b⟩, o.after P ⟨.instr g', [] ++ .function f p :: b⟩)) rfl
@@ -328,13 +327,14 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         (fun hr v he => by
           have := K .reads (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg')
           rw [hyw] at this; exact this)
-        (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs t (by rw [hyw]; exact ht)) hafter
+        (fun hr v he => K .computes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
+        (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs hk t (by rw [hyw]; exact ht)) hafter hbegan
       simp only
       rw [hnotes]
       refine .inl ⟨_, here', sites', _, after p e, .top htop hb, ⟨.ended h.top h.runs h.now hyw rfl hE.has fun hh => (K .rest (hworks hh) rfl hg').trans (by rw [hyw]),
         fun _ _ => hsites⟩, fun t i hi ho hl => ?_⟩
       obtain ⟨h₁, h₂⟩ := marked_settled hF h.top h.runs hE.toWent hG hi (ho.place h.runs) hl
-      exact ⟨h₁.trans (hsettled hi ho hl).symm, h₂.imp (fun h => ⟨h, ho.less fun c hc => by rw [left_runs hruns]; exact hr c (left_place c hc)⟩) fun h => Fixed.later h hafter⟩
+      exact ⟨h₁.trans (hsettled hi ho hl).symm, h₂.imp (fun h => ⟨h, ho.less fun c hc => by rw [left_runs hruns]; exact hr c (left_place c hc)⟩) fun h => hbegan.elim fun c hc => Fixed.later (h c hc.1) hc.2⟩
 
 end
 
