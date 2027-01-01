@@ -1,7 +1,7 @@
 # The passes of React Compiler with their proofs (specs/).
 # lean-web-facts is the only dependency, and brings lean-web. lake-manifest.json pins both.
 name = "lean-react-compiler"
-defaultTargets = ["ReactCompiler"]
+defaultTargets = ["ReactCompiler", "react-compiler", "react-compiler-check"]
 
 [leanOptions]
 autoImplicit = false
