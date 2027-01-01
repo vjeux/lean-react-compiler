@@ -47,6 +47,10 @@ structure Meaning where
   /-- Questions about values that need no instruction: is it true, is it *null* or *undefined*, are the two the same. -/
   Ask : Type
   answer : Ask → List Value → Bool
+  /-- What a variable has that is declared and not written yet, and what `a?.b` gives when there is no `a`. -/
+  undefined : Value
+  /-- An instruction that writes several variables ends with one value that stands for all of them. These are the single ones. -/
+  parts : Value → List Value
   start : Op → List Value → World → Going
   step : Going → Progress Going Value World Choice Fn
   /-- How an instruction goes on when the function that it called has ended. -/
@@ -205,6 +209,8 @@ structure Lawful : Prop where
   /-- What is like something that is like a third one is like that, too. -/
   comp : ∀ {m n s t u}, L.Sees m s t → L.Sees n t u → ∃ o, L.Sees o s u
   answer : ∀ {m vs ws} (a : M.Ask), Pairs (L.value m) vs ws → M.answer a vs = M.answer a ws
+  undefined : ∀ m, L.value m M.undefined M.undefined
+  parts : ∀ {m v w}, L.value m v w → Pairs (L.value m) (M.parts v) (M.parts w)
   start : ∀ {m vs ws u w} (op : M.Op), Pairs (L.value m) vs ws → L.world m u w → L.going m (M.start op vs u) (M.start op ws w)
   step : ∀ {m g h}, L.going m g h → L.Steps m g h (M.step g) (M.step h)
   back : ∀ {m g h d e u w}, L.waiting m g h → End.Alike (L.value m) d e → L.world m u w → L.going m (M.back g d u) (M.back h e w)
@@ -247,6 +253,8 @@ theorem Likeness.equal_lawful (M : Meaning) : (Likeness.equal M).Lawful where
     | waits h => cases h; exact h'
     | ended he hw => cases he.eq; cases hw; exact h'
   answer _ h := by rw [Pairs.eq h]
+  undefined _ := rfl
+  parts h := by rw [show _ = _ from h]; exact Pairs.refl (fun _ => rfl) _
   start _ h hw := by rw [Pairs.eq h, show _ = _ from hw]; rfl
   step {m g h} hg := by
     cases hg
