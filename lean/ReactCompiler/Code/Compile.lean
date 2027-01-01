@@ -43,17 +43,34 @@ structure Ready where
 
 def Ready.trees (r : Ready) (main : Fn) : List (Fn × Tree.Function Op Ask) := r.passed.trees.map fun (n, t) => (n, if n == main then r.remembering.tree else t)
 
-/-- Whether the cache can have all that the blocks need and give. A variable that a function captures and that is written later is no value, and nobody can put it there. -/
-def fits (t : Tree.Function Op Ask) : Bool :=
-  let defs := (Codegen.countsOf t).defs
-  (Blocks.stmtsBlocks t.body).all fun (s, _) => (s.dependencies.map (·.place) ++ s.declarations.map (·.1) ++ s.reassignments).all fun x => !(defs[x.decl]? matches some (.op (.declareContext _) ..))
+/-- The trees as text. -/
+def Given.write (g : Given) (trees : List (Fn × Tree.Function Op Ask)) (isShort : Bool) (tools : Option Memo.Tools) : Except String Func :=
+  let l := g.lowered
+  codegen trees l.main l.names l.variables l.shape g.top.func.name isShort tools
 
-/-- After all passes, with as many blocks as the check accepts, or with none. A function with a mistake doesn't come through (spec 002 FR6). -/
-def Given.pass (g : Given) (remembers : Bool) : Except Refusal Ready := do
+/-- Without the regions that were given up and for which `p` holds. What is in them stays. -/
+partial def without (p : Nat → Bool) (ss : List (Tree.Stmt Op Ask)) : List (Tree.Stmt Op Ask) := ss.flatMap fun
+  | .prunedScope s body => if p s.id then without p body else [.prunedScope s (without p body)]
+  | .scope s body => [.scope s (without p body)]
+  | .terminal t l n loc => [.terminal (Id.run (Choose.inside (fun _ => pure ()) (fun _ => pure ()) (fun b => pure (without p b)) t)) l n loc]
+  | s => [s]
+
+/-- After all passes, with as many blocks as the check accepts and a text can have, or with none. Of the regions that were given up only those are left that the check needs: each of them costs the
+text something, since nothing goes over its borders. A function with a mistake doesn't come through (spec 002 FR6). -/
+def Given.pass (g : Given) (tools : Option Memo.Tools) : Except Refusal Ready := do
   let p ← passes {} (g.lowered.names.lookup ·) g.graphs
   unless p.mistakes.isEmpty do throw p.mistakes
-  let some t := p.trees.lookup g.lowered.main | throw (Refusal.broken "there is no function")
-  return { passed := p, remembering := if remembers then remember g.named p.look p.role t fits else forget g.named p.look p.role t }
+  let main := g.lowered.main
+  let some t := p.trees.lookup main | throw (Refusal.broken "there is no function")
+  let some tools := tools | return { passed := p, remembering := forget g.named p.look p.role t }
+  let fits (t : Tree.Function Op Ask) : Bool := (g.write (p.trees.map fun (n, u) => (n, if n == main then { t with body := without (fun _ => true) t.body } else u)) true (some tools)).isOk
+  let r := remember g.named p.look p.role t fits
+  let fine (body : List (Tree.Stmt Op Ask)) : Bool := let t := { r.tree with body }; Blocks.check p.role (Blocks.propose p.role t) t
+  let none_ := without (fun _ => true) r.tree.body
+  let body := if fine none_ then none_ else ((Choose.scopesIn r.tree.body).map (·.id)).foldl (init := r.tree.body) fun body k =>
+    let fewer := without (· == k) body
+    if fine fewer then fewer else body
+  return { passed := p, remembering := { r with tree := { r.tree with body } } }
 
 /-- Only as trees. -/
 def Given.plain (g : Given) : Except String Ready := do
@@ -104,10 +121,6 @@ def Given.accept (g : Given) (r : Ready) (new : Func) (tools : Option Memo.Tools
   let compiled ← (Code.accept g.graphs passed main { r.remembering with versions := r.remembering.versions ++ versions main ++ [.tree "what React has got" marked], tree := marked, guide }).mapError Refusal.reasons
   return (said, compiled)
 
-/-- The trees as text. -/
-def Given.write (g : Given) (r : Ready) (isShort : Bool) (tools : Option Memo.Tools) : Except String Func :=
-  let l := g.lowered
-  codegen (r.trees l.main) l.main l.names l.variables l.shape g.top.func.name isShort tools
 
 /-- What came of a function. -/
 inductive Verdict where
@@ -127,28 +140,41 @@ structure Written where
   compiled : Compiled
   verdict : Verdict
 
-/-- Compiles one function. With `tools` it can remember blocks. `first` is a number that no function has. -/
-def compileFunction (outside : String → Global) (strict : Bool) (t : Top) (tools : Option Memo.Tools := none) (first : Fn := 0) : Except Refusal Written := do
+/-- Compiles one function. With `tools` it can remember blocks, or there is a reason why not. `first` is a number that no function has. -/
+def compileFunction (outside : String → Global) (strict : Bool) (t : Top) (tools : Except String Memo.Tools := .error "") (first : Fn := 0) : Except Refusal Written := do
   let g ← read outside strict first t
-  let write (r : Ready) (tools : Option Memo.Tools) : Except String (Func × Compiled) := (g.write r true tools >>= (g.accept r · tools)) <|> (g.write r false tools >>= (g.accept r · tools))
-  let passed := g.pass tools.isSome
+  let write (r : Ready) (tools : Option Memo.Tools) : Except String (Func × Compiled) :=
+    let trees := r.trees g.lowered.main
+    (g.write trees true tools >>= (g.accept r · tools)) <|> (g.write trees false tools >>= (g.accept r · tools))
+  let passed := g.pass tools.toOption
   if let .error why := passed then if why.isMistake then throw why
-  let remembered : Except Refusal Written := do
-    let some tools := tools | throw []
-    let r ← passed
-    if r.remembering.blocks.isEmpty then throw (Refusal.broken "there is no block that it can remember")
+  let remembered : Except String Written := do
+    let tools ← tools
+    let r ← passed.mapError Refusal.reasons
+    if r.remembering.blocks.isEmpty then throw "there is no block that it can remember"
     let (text, compiled) ← write r (some tools)
     return { text, compiled, verdict := .remembers r.remembering.blocks.length }
   match remembered with
   | .ok w => return w
   | .error why =>
-    let (text, compiled) ← ((g.pass false).mapError Refusal.reasons >>= (write · none)) <|> (g.plain >>= (write · none))
-    return { text, compiled, verdict := .exact (if why.isEmpty then none else some why.reasons) }
+    let (text, compiled) ← ((g.pass none).mapError Refusal.reasons >>= (write · none)) <|> (g.plain >>= (write · none))
+    return { text, compiled, verdict := .exact (if why.isEmpty then none else some why) }
 
 /-! ## A module -/
 
 /-- All names in a module. -/
 def namesIn (script : Script) : Std.HashSet String := (((script.mapM (Scopes.namesVisit ()).stmt).run {}).2)
+
+/-- Which functions of a module can remember something: `tools`, or why not. React gives the caches, and what its hooks keep, in the order in which a render asks for them. So a function that
+asks for a cache has to be called by React or as a hook, and whoever calls one that has hooks and doesn't say so has to call it in every render. -/
+def whoRemembers (script : Script) (tools : Memo.Tools) : Top → Except String Memo.Tools :=
+  let called := Entry.calledIn script
+  let hidden := Entry.hiddenHooks (topsOf script)
+  fun t =>
+    if t.name.any fun x => called.contains x && !Entry.isHookName x then .error "it's called like a function, and isn't a hook by its name"
+    else match (Entry.callsOf t.func).find? hidden.contains with
+      | some x => .error s!"it calls a function that has hooks, and that isn't a hook by its name: {x}"
+      | none => .ok tools
 
 /-- What came of a module. -/
 structure Outcome where
@@ -165,11 +191,12 @@ def compileModule (mode : Mode) (isModule : Bool) (script : Script) : Outcome :=
   let taken := namesIn script
   let fresh (x : String) : String := ((x :: (List.range 100).map fun i => s!"{x}{i}").find? (!taken.contains ·)).getD x
   let tools : Memo.Tools := { cache := fresh "_c", changed := fresh "_changed" }
+  let remembers := whoRemembers script tools
   let compile (t : Top) : StateM Outcome Func := do
     if !Entry.isWanted mode outside t then return t.func
     let name := t.name.getD "a function without a name"
     let next := (← get).compiled.foldl (fun n c => c.functions.foldl (fun n (f, _) => max n (f + 1)) n) 0
-    match compileFunction outside strict t (if isModule then some tools else none) next with
+    match compileFunction outside strict t (if isModule then remembers t else .error "") next with
     | .ok w => modify fun o => { o with said := (name, w.verdict) :: o.said, compiled := w.compiled :: o.compiled }; return w.text
     | .error why => modify fun o => { o with said := (name, if why.isMistake then .wrong why else .alone why.reasons) :: o.said }; return t.func
   let (out, o) := (eachTop compile script).run { out := [] }

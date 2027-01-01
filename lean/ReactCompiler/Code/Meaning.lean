@@ -188,17 +188,14 @@ def FunctionShape.plan (fn : Fn) (s : FunctionShape) (isMethod : Bool) (captured
 /-- The names and the kinds of some members. -/
 def members (ms : List Member) : List (Value M) := [.rest (ms.map Member.kind), .rest (ms.map Member.name)]
 
-/-- What the algorithm of `jsx` gets after the function and the type: the properties, and the key. -/
-def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Value M) := match key with
-  | true => members ms ++ [.rest vs.dropLast, .rest (vs.drop (vs.length - 1))]
-  | false => members ms ++ [.rest vs, .rest []]
+/-- What the algorithm of `jsx` gets after the function and the type: the properties, and the others. -/
+def props (ms : List Member) (more : Nat) (vs : List (Value M)) : List (Value M) := members ms ++ [.rest (vs.take (vs.length - more)), .rest (vs.drop (vs.length - more))]
 
-/-- The type, the properties or the object that has them, and the key. -/
-def jsxPlan (f type : Value M) : Option (List Member) → Bool → List (Value M) → Plan M
-  | some ms, key, vs => .runs n%"React.Jsx" (f :: type :: props ms key vs)
-  | none, false, [o] => .runs n%"React.JsxCall" [f, type, o, .rest []]
-  | none, true, [o, k] => .runs n%"React.JsxCall" [f, type, o, .rest [k]]
-  | none, _, _ => .stops
+/-- The name of the function, the type, the properties or the object that has them, and the others. -/
+def jsxPlan (name : String) (type : Value M) (more : Nat) : Option (List Member) → List (Value M) → Plan M
+  | some ms, vs => .runs n%"React.Jsx" (text (.ofString name) :: type :: props ms more vs)
+  | none, o :: vs => .runs n%"React.JsxCall" [text (.ofString name), type, o, .rest vs]
+  | none, [] => .stops
 
 def Op.plan : Op → List (Value M) → Plan M
   | .primitive p, [] => .gives p.value
@@ -215,9 +212,9 @@ def Op.plan : Op → List (Value M) → Plan M
   | .new items, f :: vs => match isPlain items with
     | true => .runs n%"React.New" [f, .rest vs]
     | false => .runs n%"React.NewSpread" [f, .rest vs, .rest (items.map Item.kind)]
-  | .jsx (.builtin name) ms key, f :: vs => jsxPlan f (Code.text (.ofString name)) ms key vs
-  | .jsx .value ms key, f :: tag :: vs => jsxPlan f tag ms key vs
-  | .jsxFragment ms key, f :: tag :: vs => jsxPlan f tag (some ms) key vs
+  | .jsx via (.builtin name) ms more, vs => jsxPlan via.name (Code.text (.ofString name)) more ms vs
+  | .jsx via .value ms more, tag :: vs => jsxPlan via.name tag more ms vs
+  | .jsxFragment via fragment ms more, vs => .runs n%"React.JsxFragment" (Code.text (.ofString via.name) :: Code.text (.ofString fragment.name) :: props ms more vs)
   | .object ms, vs => .runs n%"React.Object" (members ms ++ [.rest vs])
   | .extend ms, o :: vs => .runs n%"React.Extend" (o :: members ms ++ [.rest vs])
   | .array items, vs => .runs n%"React.Array" [.rest (items.map Item.kind), .rest vs]
@@ -255,7 +252,7 @@ def Op.plan : Op → List (Value M) → Plan M
   -- No meaning yet.
   | .metaProperty _ _, _ | .taggedTemplate _, _ | .await, _ | .debugger, _ | .unsupported _, _ => .stops
   -- Not the operands that the instruction has.
-  | .primitive _, _ | .jsxText _, _ | .binary _, _ | .unary _, _ | .typeCast, _ | .call _, _ | .methodCall _, _ | .new _, _ | .jsx _ _ _, _ | .jsxFragment _ _, _ | .regExp _ _, _
+  | .primitive _, _ | .jsxText _, _ | .binary _, _ | .unary _, _ | .typeCast, _ | .call _, _ | .methodCall _, _ | .new _, _ | .jsx _ _ _ _, _ | .regExp _ _, _
   | .propertyLoad _, _ | .computedLoad, _ | .loadForUpdate, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
   | .toKey, _ | .getIterator, _ | .iteratorNext, _ | .iteratorClose, _ | .getProperties, _ | .nextPropertyOf, _ | .update _ _, _ | .declareContext _, _ | .loadContext, _
   | .storeContext _, _ | .updateContext _ _, _ | .destructure _, _ | .finishMemoize _, _ | .extend _, _ => .stops

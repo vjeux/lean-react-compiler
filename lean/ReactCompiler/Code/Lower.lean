@@ -72,8 +72,6 @@ structure State where
   done : List (Block Op Ask) := []
   targets : List Target := []
   handlers : List Graph.Handler := []
-  /-- The constants that are only another name for something from outside. -/
-  copies : HashMap String String := {}
   /-- The variable with the cache, when the function remembers something, and the places that its blocks have, from the first one up to the second one. -/
   cache : Option (Memo.Tools × String) := none
   slots : List (Nat × Nat) := [(0, 1)]
@@ -507,31 +505,30 @@ partial def called (c : Option Place × Place) (args : List Facts.Syntax.Item) :
 partial def call (f : Expr) (args : List Facts.Syntax.Item) : M Place := do
   let runtime := ["react/jsx-runtime", "react/jsx-dev-runtime"]
   let outside ← read
-  let imported (x : String) (names : List String) : M Bool := do
-    let x := (← get).copies.getD x x
-    if ← isLocal x then return false
+  let imported (x : String) (names : List String) : M (Option Global) := do
+    if ← isLocal x then return none
     match outside x with
-    | .importSpecifier _ m i => return runtime.contains m && names.contains i
-    | _ => return false
+    | .importSpecifier l m i => return if runtime.contains m && names.contains i then some (.importSpecifier l m i) else none
+    | _ => return none
   match f, args with
   | .name "eval", _ => if ← isLocal "eval" then called (← callee f) args else unsupported "a call of eval, which can see the variables here"
   | .name x, .expr tag :: .expr (.object ps) :: more =>
-    if (← imported x ["jsx", "jsxs"]) && more.length < 2 then
-      let f ← expr f
+    if let some via ← imported x ["jsx", "jsxs", "jsxDEV"] then
+      let fragment ← match tag with | .name y => imported y ["Fragment"] | _ => pure none
       let (kind, vs) ← match tag with
         | .str s => match nameOfUnits s with
           | some name => pure (Tag.builtin name, [])
           | none => pure (Tag.value, [← expr tag])
-        | _ => pure (Tag.value, [← expr tag])
+        | _ => if fragment.isSome then pure (Tag.value, []) else pure (Tag.value, [← expr tag])
       let p ← members {} ps
-      let key ← more.mapM fun | .expr e => return e | _ => unsupported "jsx with a spread argument"
-      let p ← if p.object.isSome || (p.copies && !(← key.allM isQuiet)) then p.flush else pure p
-      let key ← key.mapM (expr ·)
-      match p.object with
-      | some o => run (.jsx kind none !key.isEmpty) (f :: vs ++ [o] ++ key)
-      | none =>
-        let isFragment ← match tag with | .name y => imported y ["Fragment"] | _ => pure false
-        run (if isFragment then .jsxFragment p.members !key.isEmpty else .jsx kind (some p.members) !key.isEmpty) (f :: vs ++ p.values ++ key)
+      let more ← more.mapM fun | .expr e => return e | _ => unsupported "jsx with a spread argument"
+      let p ← if p.object.isSome || (p.copies && !(← more.allM isQuiet)) then p.flush else pure p
+      let more ← more.mapM (expr ·)
+      match p.object, fragment with
+      | some _, some _ => unsupported "a fragment with a spread"
+      | some o, none => run (.jsx via kind none more.length) (vs ++ [o] ++ more)
+      | none, some g => run (.jsxFragment via g p.members more.length) (p.values ++ more)
+      | none, none => run (.jsx via kind (some p.members) more.length) (vs ++ p.values ++ more)
     else called (← callee f) args
   | _, _ => called (← callee f) args
 
@@ -704,7 +701,7 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
         targets := targets ++ [t]
         after := after ++ more.toList
         let later := (ps.drop (i + 1)).flatMap (fun | .mk _ p _ => Scopes.boundIn p) ++ rest.elim [] Scopes.boundIn
-        if !(← canWait p init later) && i + 1 < ps.length then
+        if !(← canWait p init later) && (i + 1 < ps.length || rest.isSome) then
           if rest.isSome then unsupported "an object pattern with a rest and a part that somebody can see before the next one is there"
           discard <| give (.op (.destructure (.object names false)) [v] kind targets)
           after.forM id
@@ -937,7 +934,6 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
           else discard <| give (.declare as (← placeOf x))
       | p, none => assign as p (← constant .undefined)
       | p, some e =>
-        if let (.const, .target (.name x), .name y) := (kind, p, e) then unless ← isLocal y do modify fun s => { s with copies := s.copies.insert x y }
         let name ← match p with | .target (.name x) => original x | _ => pure ""
         assign as p (← expr e name)
   | .func f => match f.name with

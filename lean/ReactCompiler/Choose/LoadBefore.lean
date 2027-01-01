@@ -5,7 +5,8 @@ import ReactCompiler.Choose.Trees
 # What a block loads at its beginning is loaded before it
 
 React Compiler compares `props.a` when a block needs no more of `props`, and the props are another object in every render. Here the block begins after its first loads: they run in every render, and
-the block depends on what they gave. The function does the same in the same order, so the check of `Flow` has nothing against it. A load that comes after something else stays in the block.
+the block depends on what they gave. The function does the same in the same order, so the check of `Flow` has nothing against it. A load that comes after something else stays in the block. So
+does a method that the block calls, since there is no text for reading it before the block: `o.m(a)` is one expression.
 -/
 
 namespace ReactCompiler.Choose
@@ -30,9 +31,28 @@ def isPath : Value Op Ask → Bool
   | .optional .. => true
   | _ => false
 
+/-- The values that are called as methods within a value. -/
+partial def methodsOf : Value Op Ask → List Nat
+  | .action a => match look a with
+    | .callMethod _ f _ => [f.decl]
+    | _ => []
+  | .logical _ l r => methodsOf l ++ methodsOf r
+  | .conditional _ t y n => methodsOf t ++ methodsOf y ++ methodsOf n
+  | .sequence is v => is.flatMap (methodsOf ·.value) ++ methodsOf v
+  | .optional _ _ o rest => methodsOf o.value ++ methodsOf rest
+
+/-- The same within statements. -/
+partial def methodsIn (ss : List (Stmt Op Ask)) : List Nat := ss.flatMap fun
+  | .instr i => methodsOf look i.value
+  | .scope _ body | .prunedScope _ body => methodsIn body
+  | .terminal t _ _ _ =>
+    let visit : StateM (List Nat) (Terminal Op Ask) := inside (fun v => modify (methodsOf look v ++ ·)) (fun _ => pure ()) (fun b => do modify (methodsIn b ++ ·); return b) t
+    (visit.run []).2
+
 /-- The first statements of a block that load something, up to the last one that loads from an object, and the others. -/
 def firstLoads (body : List (Stmt Op Ask)) : List (Stmt Op Ask) × List (Stmt Op Ask) :=
-  let loads := body.takeWhile fun | .instr i => isLoad look i.value | _ => false
+  let methods := methodsIn look body
+  let loads := body.takeWhile fun | .instr i => isLoad look i.value && !i.lvalue.any (methods.contains ·.decl) | _ => false
   let n := loads.length - (loads.reverse.takeWhile fun | .instr i => !isPath look i.value | _ => true).length
   (body.take n, body.drop n)
 

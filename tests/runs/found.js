@@ -44,6 +44,9 @@ function unusedFunctions(p) { const f = (a) => p; const g = function () { let k 
 function unusedParts(p) { p, Math; p, missing; return p; }
 // In a `try` each instruction has a block of its own.
 function inTry(r) { try { see((Math) ?? (r)); see((void 0) && (r)); return ga.m?.(r); } catch (e) { return 1; } }
+// The rest of a pattern writes a variable that a default before it reads.
+function defaultBeforeRest(p, r) { let a; ({ m: a = p, ...p } = r); return [a, p]; }
+function defaultBeforeCopy(r) { const { m = see(1), ...p } = r; return [m, p]; }
 
 function attempt(f) { ga = { from: "outside" }; gb = 2; try { log.push("gives " + show(f())); } catch (e) { log.push("throws " + e.name); } print(log.splice(0).join(", ") + " | " + show(ga) + " " + show(gb)); }
 attempt(() => loopObject(1)); attempt(() => loopClosure(1));
@@ -55,4 +58,5 @@ attempt(() => chainOfPattern({ a: { k: 1 } })); attempt(() => chainOfPattern({ a
 attempt(writtenEarly); attempt(updatedEarly); attempt(() => loopsEarly({ a: 1 })); attempt(typeofEarly); attempt(() => laterBlock(true)); attempt(() => laterBlock(false));
 attempt(() => keyThenPattern({ m: 4 }, 5)); attempt(() => readEarly()); attempt(() => outsideAlone()); attempt(() => namedByKey());
 attempt(() => nameInCatch({})); attempt(() => nameInCatch({ m: 1 })); attempt(() => unusedFunctions(1)); attempt(() => unusedParts(1));
+attempt(() => defaultBeforeRest(1, { k: 2 })); attempt(() => defaultBeforeCopy({ get k() { return see(2); } }));
 attempt(() => writtenFunction({ m: 1, n: 2 })); attempt(() => inTry(3)); attempt(() => { ga = { m(x) { return see(x); } }; return inTry(3); });
