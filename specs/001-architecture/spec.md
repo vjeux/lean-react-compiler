@@ -15,26 +15,27 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 - **Cache**: the array that `c(n)` of `react/compiler-runtime` returns. React keeps one for each instance of a component, and may give a new, empty one at any time.
 - **Block**: a piece of a function whose results are kept in the cache. Its **dependencies** are the values that decide whether it runs again.
 - **Reuse**: an object of an earlier render stands in the place of one that this render would have made.
+- **Rule**: one of the Rules of React (https://react.dev/reference/rules), as a statement about the runs of a program.
 - **The graph**: the function as blocks of instructions with jumps between them (React Compiler's HIR). **The tree**: the function as nested statements with its blocks marked (its ReactiveFunction).
 - **Fact**: what holds in every run of the program, with its proof (lean-web-facts).
 
 ## Requirements
 
 - **FR1 — Lean, on lean-web-facts.** One dependency, at a pinned commit, which brings lean-web. Everything is stated about lean-web's machine in the end. The graph and the tree have a meaning of their own, and a theorem MUST tie it to the machine at both ends of the compiler.
-- **FR2 — What safe means.** `def ReactCompiler.Safe (src out : Source) : Prop` MUST say, on the machine and without mentioning the compiler: whoever calls the functions of the program, in any order, as often as they like and with any values, and whenever they throw a cache away, each run with `out` is one that `src` can have **if objects may be reused**. So what is returned, what is thrown, what changes in objects that were there before, and what is asked of the outside are the same, up to a map of addresses that can send several objects of the one run to one object of the other. Objects with the same address after that map have the same contents, and no run changes one of them afterwards.
-- **FR3 — Exact.** `def ReactCompiler.Exact (src out : Source) : Prop` MUST say that nobody can tell the two apart, by comparing objects either. It follows from `Safe` where a fact says that no two objects that share an address are ever compared, used as a key of a Map or a Set, or given to somebody unknown.
-- **FR4 — The main theorem.** `theorem ReactCompiler.compile_safe : ∀ src, compile src = src ∨ Safe src (compile src)`, with no other hypotheses than named ones about React itself (FR8). For each function the compiler MUST say whether its output is exact, safe, or left alone, and why.
+- **FR2 — What safe means.** `def ReactCompiler.Safe (src out : Source) : Prop` MUST say, on the machine and without mentioning the compiler: whoever calls the functions of the program, in any order, as often as they like and with any values, and whenever they throw a cache away, each run with `out` is one that `src` can have **if objects may be reused**. A run of `src` with reuse is one of the machine with one more kind of step: objects that a render has made, and that nobody else has seen, are replaced by objects of an earlier render with the same contents, everywhere. None of these is changed afterwards. Such a run and the one of `out` MUST agree on what is returned, what is thrown, what changes in objects that were there before, and what is asked of the outside, up to where the objects are in memory. Comparing two objects gives the same in both, since the comparison comes after the reuse in both.
+- **FR3 — Exact.** `def ReactCompiler.Exact (src out : Source) : Prop` MUST say that nobody can tell the two apart, by comparing objects either. It follows from `Safe` where a fact says that nobody compares an object that was reused with another one, uses it as a key of a Map or a Set, or gives it to somebody unknown.
+- **FR4 — The main theorem.** `theorem ReactCompiler.compile_safe : ∀ src, Relied src → Safe src (compile src)`, where `Relied src` are the rules that the output relies on (FR8) and nothing else. For each function the compiler MUST say whether its output is exact, safe, or left alone, why, and which rules it relies on. By default it relies on none that isn't proved for this program, and leaves alone what would need one. Whoever wants more remembered can name the rules that it may rely on, and the theorem says which ones these are.
 - **FR5 — The same dependency is the same value.** A block is skipped only when each dependency is the same by SameValue. `===` says that *0* and *-0* are the same. So the output MUST compare in a way that tells them apart, unless a fact says that the value is never *-0*.
-- **FR6 — What can't be seen may do anything.** A function that isn't in the input, a getter, a Proxy, a global that somebody can replace: without a fact about it, it may run any code. The compiler MUST NOT assume that a call is pure because it happens in a render.
+- **FR6 — What can't be seen may do anything.** A function that isn't in the input, a getter, a Proxy, a global that somebody can replace: without a fact or a rule about it, it may run any code. The compiler MUST NOT assume silently that a call is pure because it happens in a render.
 - **FR7 — Deciding needs no proof, changing does.** Which values are worth remembering and how instructions are grouped is a question of speed: a pass that decides it is not trusted. What is decided goes through one check, whose theorem says that the blocks it accepts are safe (spec 002 FR2). A pass that changes the function MUST have a theorem that its meaning stays the same.
-- **FR8 — React is React.** What the theorems need of React (each instance has a cache of its own, hooks are called in the same order, an effect runs after the commit) MUST be a named hypothesis with the sentence of React's documentation that it comes from, as lean-web does it for its own facts about React (lean-web spec 053 FR5), until React itself runs on lean-web.
+- **FR8 — The rules are definitions.** Each rule that a theorem needs MUST be a definition about the runs of a program in `lean/ReactCompiler/Rules.lean`, with the sentence of React's documentation that it comes from: a render changes nothing that was there before it; with the same props, state and context it gives the same; what was given to React, or came from it, is never changed. What React itself does (each instance has a cache of its own that nobody else changes) is said in the same way, as lean-web does it for its own facts about React (lean-web spec 053 FR5), until React itself runs on lean-web. A rule is proved for a whole program with lean-web-facts, or named in `Relied`. There MUST be a program for each rule that breaks it and comes out wrong when the compiler relies on it.
 - **FR9 — Every construct.** Every instruction and every terminal of the graph MUST have a meaning, or stop the compiler for this function with its name. No silent default.
 - **FR10 — Measured.** The inputs of React Compiler's own test suite, at a pinned commit, MUST be run: how many functions come out exact, safe and alone, the reasons by how often they occur, and how many values are remembered compared with the real compiler. Functions that we leave alone and it compiles come first in that report.
 
 ## The layers
 
 1. **Memory** (`lean/Facts/Memory/` in lean-web-facts): what a piece of a run reads and changes. When everything that it reads is the same, its result is the same, up to where the new objects are. What it doesn't have isn't changed. And the other half: a run goes on alike when objects that are never changed share an address, except where it compares them.
-2. **Flow** (`lean/ReactCompiler/Flow/`): the graph and the tree for any kind of instruction, what they mean, and the passes that change only the control flow or the variables.
+2. **Flow** (`lean/ReactCompiler/Core.lean`, `lean/ReactCompiler/Flow/`): what a function does, apart from what its instructions do; the graph and the tree for any kind of instruction, what they mean, and the passes that change only the control flow or the variables.
 3. **Code** (`lean/ReactCompiler/Code/`): the instructions of React Compiler, what each means on the machine, from the source to the graph and from the tree to the output, and the passes that change single instructions.
 4. **Blocks** (`lean/ReactCompiler/Blocks/`): effects, aliases, dependencies, the check of a block, and the theorem that a block that passes it can be skipped.
 5. **The compiler** (`lean/ReactCompiler/Compile.lean`): the passes in React Compiler's order, and the main theorem.
@@ -53,13 +54,18 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 |---|---|---|
 | FR1 | `lakefile.toml` has one `require`; TODO the theorems of both ends (spec 002 FR3) | proof |
 | FR2, FR3 | TODO `def ReactCompiler.Safe`, `def ReactCompiler.Exact`, `theorem ReactCompiler.Safe.exact`; the three components of the README as examples: `Zero` is refused, `Same` and `Effect` are safe and not exact | proof, unit |
-| FR4 | TODO `theorem ReactCompiler.compile_safe` | proof |
+| FR4 | TODO `theorem ReactCompiler.compile_safe`, `def ReactCompiler.Relied` | proof |
 | FR5 | TODO `theorem ReactCompiler.same_dependency` | proof |
-| FR6, FR7, FR8 | TODO spec 002 | proof |
+| FR6, FR7 | TODO spec 002 | proof |
+| FR8 | TODO `lean/ReactCompiler/Rules.lean`; TODO a program for each rule that breaks it | proof, conformance |
 | FR9 | TODO the match on instructions has no default case | proof |
 | FR10 | TODO `lake exe react-compiler-check fixtures` | conformance |
 
 ## Decision log
+
+### DEC-3 — What can't be proved is named
+
+A component by itself says little about the functions that it calls and about who changes its props. The real compiler relies on the Rules of React there, and most components would be left alone without them. So each rule is a statement about runs, and the theorem says which ones an output relies on. With the whole program at hand they can be proved, and then nothing is assumed. Nothing is relied on by default. Coordinator's decision, Dec 31 2026.
 
 ### DEC-1 — A repository of its own
 
