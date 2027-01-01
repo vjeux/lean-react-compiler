@@ -348,8 +348,8 @@ inductive Spot where
   | body
   /-- Where somebody wants the text of a function. -/
   | text
-  /-- A step before the body of a function that looks at what is the function's own: its environment goes into the Environment Record of the call, that gets the *this* value, and `new` keeps it
-  for later. -/
+  /-- A step that looks at what is the function's own where that makes no difference. Before the body its environment goes into the Environment Record of the call, that gets the *this* value, and
+  `new` keeps it for later. When the function is made, MakeConstructor asks whether it has any code. -/
   | prepares
   | other
 deriving DecidableEq
@@ -365,7 +365,9 @@ def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq
     | true, _, _ => .entering
     | false, true, _ => .body
     | false, false, true => .text
-    | false, false, false => .other
+    | false, false, false => match Nat.beq alg n%"MakeConstructor" with
+      | true => .prepares
+      | false => .other
 
 /-! ## What only those below could say
 
