@@ -37,7 +37,20 @@ structure Whole (w : M.World) : Prop where
   cells : ∀ {r x}, mem.cell w r = some x → Only mem.onCell (mem.Has w) x
   rest : Only mem.onRest (mem.Has w) (mem.rest w)
 
+/-- There is no way out of these objects: each of them has only these in it, and so has all there is beside the objects. -/
+structure Closed (S : mem.Ref → Prop) (w : M.World) : Prop where
+  cells : ∀ {r x}, S r → mem.cell w r = some x → Only mem.onCell S x
+  rest : Only mem.onRest S (mem.rest w)
+
 end Memory
+
+/-- These objects, and the new ones. -/
+def with_ (mem : Memory M) (V : mem.Ref → Prop) (u u' : M.World) : mem.Ref → Prop := fun r => V r ∨ mem.New u u' r
+
+/-- From `w` to `w'` somebody went who had only these objects: now there is no way out of these and the new ones, and all others are as they were. -/
+structure Memory.Stays (mem : Memory M) (S : mem.Ref → Prop) (w w' : M.World) : Prop where
+  closed : mem.Closed (with_ mem S w w') w'
+  others : ∀ r, mem.Has w r → ¬S r → mem.cell w' r = mem.cell w r
 
 /-- The world after a step, where the step says it. -/
 def Progress.world? (mem : Memory M) : Progress M.Going M.Value M.World M.Choice M.Fn → Option M.World
@@ -51,8 +64,8 @@ def End.val {V : Type} : End V → V
 
 /-- What an instruction looks at, and when two of them are the same instruction in two worlds that are the same as far as it looks. -/
 structure Footing (mem : Memory M) where
-  /-- It has no object that isn't there. -/
-  whole : M.Going → Prop
+  /-- It has only these objects, apart from what is in the world that it has with it. -/
+  holds : (mem.Ref → Prop) → M.Going → Prop
   /-- Whoever knows only these objects can make the next step. -/
   sees : (mem.Ref → Prop) → M.Going → Prop
   /-- To the instructions of a block there is no difference in who is running. -/
@@ -79,9 +92,6 @@ structure Extends (s s' : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (u u' w w'
   /-- An object that it doesn't know stays as it is. -/
   still : ∀ r, mem.Has w r → (∀ t, V t → s t ≠ r) → mem.cell w' r = mem.cell w r
 
-/-- These objects, and the new ones. -/
-def with_ (mem : Memory M) (V : mem.Ref → Prop) (u u' : M.World) : mem.Ref → Prop := fun r => V r ∨ mem.New u u' r
-
 /-- What one step comes to for the same instruction in two worlds. Nothing is said where it waits for something from outside. -/
 inductive Footing.Steps (F : Footing mem) (s : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (g h : M.Going) :
     Progress M.Going M.Value M.World M.Choice M.Fn → Progress M.Going M.Value M.World M.Choice M.Fn → Prop where
@@ -93,6 +103,9 @@ inductive Footing.Steps (F : Footing mem) (s : mem.Ref → mem.Ref) (V : mem.Ref
       Steps F s V g h (.ends e u) (.ends (e.map (mem.onValue s')) w)
   | needs {k l} : Steps F s V g h (.needs k) (.needs l)
   | stops {p} : Steps F s V g h .stops p
+
+/-- It has no object that isn't there. -/
+def Footing.whole (F : Footing mem) (g : M.Going) : Prop := F.holds (mem.Has (mem.world g)) g ∧ mem.Whole (mem.world g)
 
 /-- The laws. -/
 structure Footing.Lawful (F : Footing mem) : Prop where
@@ -113,13 +126,19 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   -- objects stay there
   step_has : ∀ {g w r}, (M.step g).world? mem = some w → mem.Has (mem.world g) r → mem.Has w r
   needs_has : ∀ {g k x g' r}, M.step g = .needs k → k x = some g' → mem.Has (mem.world g) r → mem.Has (mem.world g') r
-  -- nobody has an object that isn't there
-  start_whole : ∀ {op vs w}, mem.Whole w → (∀ v ∈ vs, Only mem.onValue (mem.Has w) v) → F.whole (M.start op vs w)
-  next_whole : ∀ {g g'}, F.whole g → M.step g = .next g' → F.whole g'
-  needs_whole : ∀ {g k x g'}, F.whole g → M.step g = .needs k → k x = some g' → F.whole g'
-  calls_whole : ∀ {g f vs w}, F.whole g → M.step g = .calls f vs w → mem.Whole w ∧ (∀ v ∈ vs, Only mem.onValue (mem.Has w) v) ∧ Only mem.onWaiting (mem.Has w) g
-  ends_whole : ∀ {g e w}, F.whole g → M.step g = .ends e w → mem.Whole w ∧ Only mem.onValue (mem.Has w) e.val
-  back_whole : ∀ {g e w}, Only mem.onWaiting (mem.Has w) g → mem.Whole w → Only mem.onValue (mem.Has w) e.val → F.whole (M.back g e w)
+  -- nobody gets an object that he can't get to
+  holds_more : ∀ {S S' : mem.Ref → Prop} {g}, (∀ r, S r → S' r) → F.holds S g → F.holds S' g
+  sees_holds : ∀ {V S : mem.Ref → Prop} {g}, F.sees V g → F.holds S g → mem.Closed S (mem.world g) → F.sees (fun r => V r ∧ S r) g
+  start_holds : ∀ {S : mem.Ref → Prop} {vs w} (op : M.Op), mem.Closed S w → (∀ v ∈ vs, Only mem.onValue S v) → F.holds S (M.start op vs w)
+  next_holds : ∀ {S : mem.Ref → Prop} {g g'}, F.holds S g → mem.Closed S (mem.world g) → M.step g = .next g' →
+    F.holds (with_ mem S (mem.world g) (mem.world g')) g' ∧ mem.Stays S (mem.world g) (mem.world g')
+  needs_holds : ∀ {S : mem.Ref → Prop} {g k x g'}, F.holds S g → mem.Closed S (mem.world g) → M.step g = .needs k → k x = some g' →
+    F.holds (with_ mem S (mem.world g) (mem.world g')) g' ∧ mem.Stays S (mem.world g) (mem.world g')
+  calls_holds : ∀ {S : mem.Ref → Prop} {g f vs w}, F.holds S g → mem.Closed S (mem.world g) → M.step g = .calls f vs w →
+    (∀ v ∈ vs, Only mem.onValue (with_ mem S (mem.world g) w) v) ∧ Only mem.onWaiting (with_ mem S (mem.world g) w) g ∧ mem.Stays S (mem.world g) w
+  ends_holds : ∀ {S : mem.Ref → Prop} {g e w}, F.holds S g → mem.Closed S (mem.world g) → M.step g = .ends e w →
+    Only mem.onValue (with_ mem S (mem.world g) w) e.val ∧ mem.Stays S (mem.world g) w
+  back_holds : ∀ {S : mem.Ref → Prop} {g e w}, Only mem.onWaiting S g → mem.Closed S w → Only mem.onValue S e.val → F.holds S (M.back g e w)
   -- the same instruction in two worlds
   sees_more : ∀ {V V' : mem.Ref → Prop} {g}, (∀ r, V r → V' r) → F.sees V g → F.sees V' g
   start : ∀ {s V u w vs} (op : M.Op), F.Fits s V u w → Apart s (mem.Has u) → mem.Whole u → (∀ v ∈ vs, Only mem.onValue (mem.Has u) v) →
@@ -148,10 +167,54 @@ theorem same (h : Only on S x) (hid : ∀ x, on id x = x) {s : Ref → Ref} (hs 
 
 end Only
 
+theorem Memory.Whole.closed {w : M.World} (h : mem.Whole w) : mem.Closed (mem.Has w) w := ⟨fun _ hx => h.cells hx, h.rest⟩
+
+theorem Memory.Closed.whole {w : M.World} (h : mem.Closed (mem.Has w) w) : mem.Whole w := ⟨fun hx => h.cells (fun hn => by rw [hx] at hn; cases hn) hx, h.rest⟩
+
+/-- All that was there and all that is new is all there is. -/
+theorem with_has {w w' : M.World} (h : ∀ r, mem.Has w r → mem.Has w' r) : with_ mem (mem.Has w) w w' = mem.Has w' :=
+  funext fun r => propext ⟨fun hr => hr.elim (h r) And.right, fun hr => (Classical.em (mem.Has w r)).imp_right fun hn => ⟨hn, hr⟩⟩
+
 namespace Footing.Lawful
 
 variable {F : Footing mem} (hF : F.Lawful)
 include hF
+
+theorem start_whole {op : M.Op} {vs : List M.Value} {w : M.World} (hw : mem.Whole w) (hvs : ∀ v ∈ vs, Only mem.onValue (mem.Has w) v) : F.whole (M.start op vs w) := by
+  unfold Footing.whole
+  rw [hF.world_start]
+  exact ⟨hF.start_holds op hw.closed hvs, hw⟩
+
+theorem next_whole {g g' : M.Going} (h : F.whole g) (hs : M.step g = .next g') : F.whole g' := by
+  obtain ⟨h₁, h₂⟩ := hF.next_holds h.1 h.2.closed hs
+  have := h₂.closed
+  rw [with_has fun r => hF.step_has (by rw [hs]; rfl)] at h₁ this
+  exact ⟨h₁, this.whole⟩
+
+theorem needs_whole {g g' : M.Going} {k : M.Choice → Option M.Going} {x : M.Choice} (h : F.whole g) (hs : M.step g = .needs k) (hx : k x = some g') : F.whole g' := by
+  obtain ⟨h₁, h₂⟩ := hF.needs_holds h.1 h.2.closed hs hx
+  have := h₂.closed
+  rw [with_has fun r => hF.needs_has hs hx] at h₁ this
+  exact ⟨h₁, this.whole⟩
+
+theorem calls_whole {g : M.Going} {f : M.Fn} {vs : List M.Value} {w : M.World} (h : F.whole g) (hs : M.step g = .calls f vs w) :
+    mem.Whole w ∧ (∀ v ∈ vs, Only mem.onValue (mem.Has w) v) ∧ Only mem.onWaiting (mem.Has w) g := by
+  obtain ⟨h₁, h₂, h₃⟩ := hF.calls_holds h.1 h.2.closed hs
+  have := h₃.closed
+  rw [with_has fun r => hF.step_has (by rw [hs]; rfl)] at h₁ h₂ this
+  exact ⟨this.whole, h₁, h₂⟩
+
+theorem ends_whole {g : M.Going} {e : End M.Value} {w : M.World} (h : F.whole g) (hs : M.step g = .ends e w) : mem.Whole w ∧ Only mem.onValue (mem.Has w) e.val := by
+  obtain ⟨h₁, h₂⟩ := hF.ends_holds h.1 h.2.closed hs
+  have := h₂.closed
+  rw [with_has fun r => hF.step_has (by rw [hs]; rfl)] at h₁ this
+  exact ⟨this.whole, h₁⟩
+
+theorem back_whole {g : M.Going} {e : End M.Value} {w : M.World} (hg : Only mem.onWaiting (mem.Has w) g) (hw : mem.Whole w) (he : Only mem.onValue (mem.Has w) e.val) :
+    F.whole (M.back g e w) := by
+  unfold Footing.whole
+  rw [hF.world_back]
+  exact ⟨hF.back_holds hg hw.closed he, hw⟩
 
 theorem undefined_only (S : mem.Ref → Prop) : Only mem.onValue S M.undefined := fun s t _ => (hF.undefined s).trans (hF.undefined t).symm
 
