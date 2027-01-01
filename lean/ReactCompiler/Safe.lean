@@ -140,6 +140,34 @@ theorem Covers.trans {L : Likeness M} (hL : L.Lawful) {g : M.Going} {A B C : Run
       · exact .inr (hu.heard hL ht)
     · exact .inr (unknown hu)
 
+/-- What covers something up to equality covers it up to any likeness. -/
+theorem Covers.of_equal {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) {g : M.Going} {A B : Runs M} (h : Covers (.equal M) g A B) :
+    Covers L g A B := by
+  have heard {t u} (h : Heard (.equal M) t u) : Heard L t u := by
+    induction h with
+    | nil => exact .nil
+    | cons h _ ih =>
+      obtain ⟨⟨_, hm⟩, e⟩ := h
+      exact .cons ⟨by rw [show _ = _ from hm]; exact (hL.self _).imp fun _ h => hL.going_asks h, e⟩ ih
+  have unknown {t} (h : A.Unknown (.equal M) g t) : A.Unknown L g t := by
+    obtain ⟨t₁, t₂, t', s, ht, hu, hr, hs⟩ := h
+    exact ⟨t₁, t₂, t', s, ht, heard hu, hr, hs⟩
+  refine ⟨fun hr hs => ?_, fun hr hf => ?_, fun hr hs => unknown (h.stops hr hs)⟩
+  · rcases h.shows hr hs with ⟨t', a, m, s', ht, ha, hs', hm⟩ | hu
+    · cases hm with
+      | waits hg =>
+        cases hg
+        obtain ⟨n, hn⟩ := hL.self _
+        exact .inl ⟨t', a, n, _, heard ht, ha, hs', .waits (hL.going_asks hn)⟩
+      | ended he hw =>
+        cases he.eq; cases hw
+        obtain ⟨n, hn⟩ := hv _ _
+        exact .inl ⟨t', a, n, _, heard ht, ha, hs', hn⟩
+    · exact .inr (unknown hu)
+  · rcases h.forever hr hf with ⟨t', a, ht, ha, hf'⟩ | hu
+    · exact .inl ⟨t', a, heard ht, ha, hf'⟩
+    · exact .inr (unknown hu)
+
 end
 
 /-! ## The runs of a program -/

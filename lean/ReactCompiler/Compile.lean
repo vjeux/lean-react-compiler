@@ -1,3 +1,4 @@
+import ReactCompiler.Blocks.Checked
 import ReactCompiler.Blocks.Propose
 import ReactCompiler.Choose.AnalyseFunctions
 import ReactCompiler.Choose.InferReactivePlaces
@@ -9,7 +10,7 @@ import ReactCompiler.Choose.PruneAlwaysInvalidatingScopes
 import ReactCompiler.Choose.PruneNonEscapingScopes
 import ReactCompiler.Choose.PruneNonReactiveDependencies
 import ReactCompiler.Choose.PruneUnusedScopes
-import ReactCompiler.Code.Known
+import ReactCompiler.Code.Rules
 import ReactCompiler.Flow.BuildReactiveFunction
 import ReactCompiler.Flow.BuildReactiveScopeTerminalsHIR
 import ReactCompiler.Flow.ConstantPropagation
@@ -30,7 +31,10 @@ import ReactCompiler.Flow.Versions
 # All passes, one after the other
 
 In the order of React Compiler (`Pipeline.ts`): from the graphs of a function and of those within it to trees, in which the function has its blocks (`passes`), and then the blocks that it
-remembers (`remember`). All versions of a function on its way are kept, so that `finished` can see that each one does the same as the one before. Nobody has to trust anything here.
+remembers (`remember`). All versions of a function on its way are kept. `accept` sees that each one does the same as the one before, and that the check of the blocks accepts the last one.
+Nobody has to trust anything that comes before that.
+
+`Compiled.safe` is the theorem about what comes out.
 -/
 
 namespace ReactCompiler
@@ -211,6 +215,109 @@ def compile (config : Config) (names : Nat → Option String) (fs : Graphs) : Ex
   let (main, _) :: _ := fs | throw "there is no function"
   let some t := p.trees.lookup main | throw "there is no function"
   accept fs p main (remember (fun d => (names d).isSome) p.role t)
+
+/-! ## What comes out is safe -/
+
+namespace Compiled
+
+/-- The functions of a program of which each was compiled. -/
+def all (cs : List Compiled) : List (Fn × Done knows) := cs.flatMap (·.functions)
+
+/-- The program of the graphs, which is what the functions are in the source. -/
+def source (cs : List Compiled) : Fn → Graph.Function Op Ask := Done.before (all cs)
+
+/-- The program of the trees. -/
+def result (cs : List Compiled) : Fn → Tree.Function Op Ask := Done.after (all cs)
+
+/-- What the instructions are for the rules of React, in both of them. -/
+def roles (cs : List Compiled) : Fn → Action Op → Rules.Role := Done.roles (all cs)
+
+/-- The functions of the program that remember something. -/
+def remembers (cs : List Compiled) (f : Fn) : Bool := !(Blocks.stmtsBlocks (result cs f).body).isEmpty
+
+/-- The one that a function came with. -/
+def owner (cs : List Compiled) (f : Fn) : Option Compiled := cs.find? fun c => (c.functions.lookup f).isSome
+
+/-- With these guides the check accepts all blocks of the program. -/
+def guides (cs : List Compiled) (f : Fn) : Blocks.Guide := match owner cs f with
+  | some c => c.guide
+  | none => { reach := fun _ => [], holds := fun _ => [], home := fun _ => none }
+
+theorem lookup_all (f : Fn) : ∀ cs : List Compiled, (all cs).lookup f = (owner cs f).bind fun c => c.functions.lookup f
+  | [] => rfl
+  | c :: cs => by
+    simp only [all, owner, List.flatMap_cons, List.lookup_append, List.find?_cons]
+    cases h : c.functions.lookup f with
+    | some d => simp [h]
+    | none => simpa [all, owner] using lookup_all f cs
+
+theorem mem_of_lookup {α β : Type} [DecidableEq α] {x : α} {y : β} : ∀ {ps : List (α × β)}, ps.lookup x = some y → (x, y) ∈ ps
+  | [], h => by cases h
+  | (z, w) :: ps, h => by
+    rw [List.lookup_cons] at h
+    split at h
+    · rename_i hz; cases h; rw [eq_of_beq hz]; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_of_lookup h)
+
+theorem remembers_not {cs : List Compiled} {f : Fn} (h : ¬remembers cs f = true) : Blocks.stmtsBlocks (result cs f).body = [] := by simpa [remembers] using h
+
+theorem remembers_checked {cs : List Compiled} {f : Fn} (h : remembers cs f = true) : Blocks.check (roles cs f) (guides cs f) (result cs f) = true := by
+  have hl := lookup_all f cs
+  unfold remembers result Done.after at h
+  unfold roles guides result Done.roles Done.after
+  cases ho : owner cs f with
+  | none => rw [hl, ho] at h; simp [Blocks.stmtsBlocks] at h
+  | some c =>
+    rw [ho] at hl
+    cases hd : c.functions.lookup f with
+    | none => simp only [hl, Option.bind_some, hd] at h; simp [Blocks.stmtsBlocks] at h
+    | some d =>
+      simp only [hl, Option.bind_some, hd] at h ⊢
+      rcases c.accepted _ (mem_of_lookup hd) with hn | ⟨_, hc⟩
+      · simp [hn] at h
+      · exact hc
+
+section
+variable (S : Setting) (cs : List Compiled)
+
+instance : DecidableEq S.meaning.Fn := inferInstanceAs (DecidableEq Fn)
+instance : DecidableEq S.meaning.Op := inferInstanceAs (DecidableEq Op)
+instance : DecidableEq S.meaning.Ask := inferInstanceAs (DecidableEq Ask)
+
+/-- spec 002 FR1: whatever the passes have done, the program of the trees does what the program of the graphs does. Nothing is remembered here. -/
+theorem correct : Correct S.memory S.likeness (F := Graph.form S.meaning) (G := Tree.form S.meaning) (source cs) (result cs) :=
+  have h := Done.correct (N := S.known) S.known_right (all cs)
+  ⟨h.same.of_equal S.likeness_lawful S.ended_self, fun g => (h.covers g).of_equal S.likeness_lawful S.ended_self⟩
+
+/-- spec 001 FR2, spec 002 FR2: a program of which each function was compiled is safe when it remembers its blocks. `g` uses its functions. With `g`, the program of the graphs has to keep the
+Rules of React in the functions that remember something, and it has to do nothing of which the facts about the machine have no proof. `roles` says what its instructions are for these rules.
+React takes worlds for the same that nobody can tell apart. -/
+theorem safe {R : Rules.React S.meaning} {g : S.meaning.Going}
+    (kept : Rules.Kept (F := Graph.form S.meaning) (mem := S.memory) (source cs) (fun f => Graph.At.role (roles cs f)) S.footing (remembers cs) R g)
+    (never : Rules.NeverStops (F := Graph.form S.meaning) (mem := S.memory) (source cs) (⟨.instr g, []⟩, .none S.memory))
+    (near : ∀ {m n u u' w w'}, S.likeness.world m u u' → S.likeness.world n w w' → (R.near u w ↔ R.near u' w')) (whole : S.footing.whole g) :
+    Safe S.memory S.likeness g (F := Graph.form S.meaning) (source cs) (Blocks.remembering R (result cs) Eq) := by
+  have known := S.known_lawful (Likeness.equal_lawful S.meaning) (.equal S.starts) fun _ _ => rfl
+  have quick := S.known_quick (A := S.footing) S.gives_sees
+  obtain ⟨_, kept⟩ := Done.through (N := S.known)
+    (Φ := fun {F} P r => Rules.NeverStops (F := F) (mem := S.memory) P (⟨.instr g, []⟩, .none S.memory) ∧ Rules.Kept (mem := S.memory) P r S.footing (remembers cs) R g)
+    (fun _ h hP =>
+      let sims := fun f => Classical.choice ((h f).keeps known quick)
+      ⟨Rules.NeverStops.pass sims S.footing_lawful hP.1, Rules.Kept.pass sims S.footing_lawful hP.1 hP.2⟩) (all cs) ⟨never, kept⟩
+  have same : (fun f => Tree.At.role (M := S.meaning) (Done.roles (all cs) f)) = Blocks.roleAt (M := S.meaning) (roles cs) := by
+    funext f p
+    cases p with
+    | inside now _ _ => cases now with
+      | value v => cases v <;> rfl
+      | _ => rfl
+    | _ => rfl
+  replace kept := (congrArg (fun r => Rules.Kept (F := Tree.form S.meaning) (mem := S.memory) (result cs) r S.footing (remembers cs) R g) same).mp kept
+  exact (Blocks.check_safe S.footing_lawful kept (fun f => remembers_checked) (fun f => remembers_not) S.likeness_lawful S.sweeps near whole).before S.likeness_lawful
+    ((correct S cs).covers g)
+
+end
+
+end Compiled
 
 end Code
 

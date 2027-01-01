@@ -161,7 +161,7 @@ def noHandlers : Function → Function := eachBlock fun b => match b.last with
 
 example : ¬Same (.equal M) (one throws) (one (noHandlers throws)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.thrown 7) []) (by decide +kernel) (by decide)
 #guard !agrees knows false throws (noHandlers throws)
-#guard agrees knows false throws (throws.pruneMaybeThrows known.calm)
+#guard agrees knows false throws (throws.pruneMaybeThrows knows.calm)
 
 /-- `x = y; return x`, with a phi where the two blocks meet. -/
 def copies : Function where
@@ -233,8 +233,8 @@ def always : Function → Function := eachBlock fun b => match b.last with
 
 example : ¬Same (.equal M) (one never) (one (always never)) := not_same [7] 20 (e := .value 0) (w := []) (by decide +kernel) (r := .ended (.value 0) [7]) (by decide +kernel) (by decide)
 #guard !agrees knows false never (always never)
-#guard agrees knows false never (alone (Family.constantPropagation known fun _ => none) never)
-#guard (alone (Family.constantPropagation known fun _ => none) never).blocks.length = 1
+#guard agrees knows false never (alone (Family.constantPropagation knows fun _ => none) never)
+#guard (alone (Family.constantPropagation knows fun _ => none) never).blocks.length = 1
 
 /-- `print(x)`. -/
 def prints : Function where
@@ -249,7 +249,7 @@ def unused (f : Function) : Function :=
 
 example : ¬Same (.equal M) (one prints) (one (unused prints)) := not_same [7] 20 (e := .value 0) (w := [7]) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
 #guard !agrees knows true prints (unused prints)
-#guard agrees knows true prints (prints.deadCodeElimination known.idle fun _ => false)
+#guard agrees knows true prints (prints.deadCodeElimination knows.idle fun _ => false)
 
 /-- `a: { print(x) }`. -/
 def labels : Function where
@@ -480,18 +480,20 @@ def quiet (_ : Action Op) : Rules.Role := .computes
   | some d => d.tree == asTree before
   | none => false
 
-/-- `print` is a hook, and a number looks at something. -/
-def noisy : Action Op → Rules.Role
-  | .op .print .. => .hook
-  | _ => .reads
-
 /-- The same function with a number that nobody uses. -/
 def more : Function := { before with blocks := [{ id := 0, instrs := [i 1 (.number 1), i 2 .print [1], i 4 (.number 2), i 3 (.number 0)], last := .return .void (v 3) }] }
 
--- it does the same, and only what computes something can be new. What looks at something can be left out.
-#guard (finish knows quiet before [.graph "right" false more, .tree "right" (asTree more)]).isSome
-#guard (finish knows noisy before [.graph "right" false more, .tree "right" (asTree more)]).isNone
-#guard (finish knows noisy more [.graph "right" true before, .tree "right" (asTree before)]).isSome
+/-- A number is something else for React. -/
+def numbers (r : Rules.Role) : Action Op → Rules.Role
+  | .op (.number _) .. => r
+  | _ => .calls
+
+-- it does the same, but only what computes something can be new
+#guard (finish knows (numbers .computes) before [.graph "right" false more, .tree "right" (asTree more)]).isSome
+#guard (finish knows (numbers .reads) before [.graph "right" false more, .tree "right" (asTree more)]).isNone
+-- and no hook can be left out
+#guard (finish knows (numbers .computes) more [.graph "right" true before, .tree "right" (asTree before)]).isSome
+#guard (finish knows (numbers .hook) more [.graph "right" true before, .tree "right" (asTree before)]).isNone
 
 /-- The same function with another number for its variable. -/
 def renamed : Function := { before with blocks := [{ id := 0, instrs := [i 5 (.number 1), i 2 .print [5], i 3 (.number 0)], last := .return .void (v 3) }] }

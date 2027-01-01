@@ -131,32 +131,32 @@ end
 
 namespace Done
 
-variable [DecidableEq M.Op] [DecidableEq M.Ask] {N : Known M}
-
 section
-variable [DecidableEq M.Fn] (fs : List (M.Fn × Done N.toKnows))
+variable {Fn Op Ask : Type} [DecidableEq Fn] [DecidableEq Op] [DecidableEq Ask] {N : Knows Op Ask} (fs : List (Fn × Done N))
 
 /-- The program before the passes. Where there is no function it stops. -/
-def before : Program (Graph.form M) := fun f => match fs.lookup f with
+def before (f : Fn) : Graph.Function Op Ask := match fs.lookup f with
   | some d => d.graph
   | none => { entry := 0, blocks := [] }
 
 /-- The program after them. -/
-def after : Program (Tree.form M) := fun f => match fs.lookup f with
+def after (f : Fn) : Tree.Function Op Ask := match fs.lookup f with
   | some d => d.tree
   | none => { body := [] }
 
 /-- What the instructions of each function are for the rules of React. -/
-def roles (f : M.Fn) : Action M.Op → Role := match fs.lookup f with
+def roles (f : Fn) : Action Op → Role := match fs.lookup f with
   | some d => d.role
   | none => fun _ => .reads
 
 /-- The most steps that one of them takes. -/
-def longest : List (M.Fn × Done N.toKnows) → Nat
+def longest {Fn : Type} : List (Fn × Done N) → Nat
   | [] => 0
   | (_, d) :: fs => max d.versions.length (longest fs)
 
 end
+
+variable [DecidableEq M.Op] [DecidableEq M.Ask] {N : Known M}
 
 /-- Of a function that stops at once nothing is claimed. -/
 theorem stops (role : Action M.Op → Role) :
@@ -192,7 +192,7 @@ theorem all_lines [DecidableEq M.Fn] (fs : List (M.Fn × Done N.toKnows)) (f : M
 /-- Whatever each step of a program keeps, it keeps on its way through all passes. -/
 theorem through [DecidableEq M.Fn] {Φ : ∀ {F : Form M}, Program F → (M.Fn → F.Place → Role) → Prop}
     (step : ∀ {F G : Form M} {P : Program F} {Q : Program G} {r : M.Fn → F.Place → Role} {r' : M.Fn → G.Place → Role}, F.Maps → (∀ f, Agrees N (r f) (r' f) (P f) (Q f)) → Φ P r → Φ Q r')
-    (fs : List (M.Fn × Done N.toKnows)) (h : Φ (before fs) fun f => Graph.At.role (roles fs f)) : Φ (after fs) fun f => Tree.At.role (roles fs f) := by
+    (fs : List (M.Fn × Done N.toKnows)) (h : Φ (F := Graph.form M) (before fs) fun f => Graph.At.role (roles fs f)) : Φ (F := Tree.form M) (after fs) fun f => Tree.At.role (roles fs f) := by
   have maps := Form.either_maps (Graph.form_maps M) (Tree.form_maps M)
   have along : ∀ (n : Nat) {P Q : Program (Mixed M)} {role : M.Fn → Action M.Op → Role}, (∀ f, Line N (role f) n (P f) (Q f)) → Φ P (fun f => Tree.mixed (role f)) →
       Φ Q fun f => Tree.mixed (role f) := by
@@ -208,8 +208,9 @@ theorem through [DecidableEq M.Fn] {Φ : ∀ {F : Form M}, Program F → (M.Fn �
     ((after fs f).draws_roles (roles fs f))) last
 
 /-- spec 002 FR1, spec 001 FR4: whatever the passes have done, the program does the same after them. -/
-theorem correct [DecidableEq M.Fn] {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (fs : List (M.Fn × Done N.toKnows)) : Correct mem L (before fs) (after fs) :=
-  through (Φ := fun Q _ => Correct mem L (before fs) Q) (fun hF h hP => hP.trans hN.alike (.of_agrees hN hF h)) fs
+theorem correct [DecidableEq M.Fn] {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (fs : List (M.Fn × Done N.toKnows)) :
+    Correct mem L (F := Graph.form M) (G := Tree.form M) (before fs) (after fs) :=
+  through (Φ := fun Q _ => Correct mem L (F := Graph.form M) (before fs) Q) (fun hF h hP => hP.trans hN.alike (.of_agrees hN hF h)) fs
     (.of_agrees hN (Graph.form_maps M) (role := fun _ => Graph.At.role fun _ => .computes) (role' := fun _ => Graph.At.role fun _ => .computes) fun f => Graph.agrees_itself N (before fs f) _)
 
 end Done
