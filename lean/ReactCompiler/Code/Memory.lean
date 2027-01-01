@@ -149,7 +149,7 @@ theorem step_gone {T : Ref → Prop} {g : Config S.M S.H} (hf : ∀ r ∈ Holds.
   rcases step_go g with h | h
   · rw [h]
     obtain ⟨hs, hw⟩ := closed_iff.1 hc
-    exact go_inside S.cells S.inside hf hs hw
+    exact go_inside S.plain S.cells S.inside hf hs hw
   · rw [h]; trivial
 
 /-! ## What an instruction looks at -/
@@ -216,7 +216,7 @@ theorem footing_lawful : S.footing.Lawful where
   world_start _ _ _ := rfl
   world_back _ _ _ := rfl
   step_has {g w r} h hr := by
-    have has := go_has S.cells S.inside g
+    have has := go_has S.plain S.cells S.inside g
     have hr := has_memory.1 hr
     rcases step_go g with e | e
     · rw [e] at h
@@ -231,7 +231,7 @@ theorem footing_lawful : S.footing.Lawful where
       | stops => cases h
     · rw [e] at h; cases h
   needs_has {g k x g' r} h hx hr := by
-    have has := go_has S.cells S.inside g
+    have has := go_has S.plain S.cells S.inside g
     rcases step_go g with e | e
     · rw [← e, h] at has; exact has_memory.2 (has x g' hx r (has_memory.1 hr))
     · rw [e] at h; cases h
