@@ -130,15 +130,15 @@ The answer comes from a check in [lean-web-facts](https://github.com/vjeux/lean-
 
 These take 3 to 13 seconds each. The block that the second one gives up is the one that remembers `items.map(…)`. They are in [tests/whole](tests/whole), and one of them is there minified, too.
 
-**With the real React DOM 19.3.1 in the page** it's the same question about 710 KB of script, and the answer takes longer. One run each, all three at the same time on one machine, so a run alone is faster:
+**With the real React DOM 19.3.1 in the page** it's the same question about 710 KB of script, and the answer takes longer. One run each, one after the other, on a machine where others work, too:
 
 | | Blocks | Pages that were checked | Time | Memory |
 |---|---|---|---|---|
-| the component that tells *0* and *-0* apart | 3 of 3 | 1 | 6 minutes | 9 GB |
-| an app with context, `memo`, a reducer, refs and effects ([hooks.jsx](tests/page/hooks.jsx)) | 14 of 14 | 1 | 12 minutes | 13 GB |
-| the app that breaks the rules | 4 of 6 | 7 | 22 minutes | 9 GB |
+| the component that tells *0* and *-0* apart | 3 of 3 | 1 | 3 minutes | 9 GB |
+| an app with context, `memo`, a reducer, refs and effects ([hooks.jsx](tests/page/hooks.jsx)) | 14 of 14 | 1 | 9 minutes | 15 GB |
+| the app that breaks the rules | 4 of 6 | 7 | 12 minutes | 9 GB |
 
-Minified, the page of `hooks.jsx` has 228 KB in place of 712. It keeps 13 of 13 blocks, in 6 minutes and with 6 GB.
+Minified, the page of `hooks.jsx` has 228 KB in place of 712. It keeps 13 of 13 blocks, in 5 minutes and with 6 GB.
 
 The last one has to give up one block more here: when the element `<List items={items} />` is the same one as before, this React doesn't call `List` again.
 

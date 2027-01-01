@@ -236,7 +236,7 @@ theorem step_gives (p : Primitive) (w : World S.M S.H) : S.meaning.step (w.runni
 theorem step_none (w : World S.M S.H) : S.meaning.step (w.running []) = .stops := by
   by_cases h : S.GoesOn (w.running [])
   · rw [step_eq h]
-    show goOn S.P (w.running []) = .stops
+    show goOn (keeping w.store) S.P (w.running []) = .stops
     unfold goOn
     cases isFull (w.running []) <;> rfl
   · exact step_stops h
