@@ -94,6 +94,55 @@ theorem clean_fixed {r : Nat} {X : State (F := Tree.form lang) mem} (h : Clean P
     refine Classical.byContradiction fun hne => hr ((gather_some hd).1 r ?_)
     exact List.mem_flatMap.2 ⟨c, nexts_writes P hc, mem_changed hne⟩
 
+/-! ## What one can get to -/
+
+/-- All that one finds going on from these objects. -/
+def found (w : World) : Nat → List Nat → List Nat
+  | 0, rs => rs
+  | n + 1, rs => found w n (rs ++ (rs.flatMap fun r => match w.store[r]? with | some xs => Holds.refs xs | none => []).filter (!rs.contains ·))
+
+/-- There is no way out of these. -/
+def shut (w : World) (rs : List Nat) : Bool := rs.all fun r => match w.store[r]? with
+  | some xs => (Holds.refs xs).all rs.contains
+  | none => true
+
+/-- The objects that one can get to from these values. -/
+def reached (w : World) (vs : List Value) : Option (List Nat) := match shut w (found w (w.store.length + 1) (Holds.refs vs)), (Holds.refs vs).all (found w (w.store.length + 1) (Holds.refs vs)).contains with
+  | true, true => some (found w (w.store.length + 1) (Holds.refs vs))
+  | _, _ => none
+
+theorem reach_found {w : World} {vs : List Value} {rs : List Nat} (h : shut w rs = true) (hv : (Holds.refs vs).all rs.contains = true) {r : Nat} (hr : Reach mem w vs r) : r ∈ rs := by
+  simp only [List.all_eq_true, List.contains_iff_mem] at hv
+  refine hr (· ∈ rs) (fun t x ht hx => (only_iff (X := List Value)).2 fun u hu => ?_) fun v hv' => (only_iff (X := Value)).2 fun u hu => hv u (List.mem_flatMap.2 ⟨v, hv', hu⟩)
+  have := List.all_eq_true.1 h t ht
+  rw [show w.store[t]? = some x from hx] at this
+  simp only [List.all_eq_true, List.contains_iff_mem] at this
+  exact this u hu
+
+theorem found_reach {w : World} {vs : List Value} : ∀ {n : Nat} {rs : List Nat}, (∀ r ∈ rs, Reach mem w vs r) → ∀ r ∈ found w n rs, Reach mem w vs r
+  | 0, _, h => h
+  | n + 1, rs, h => by
+    refine found_reach (n := n) fun r hr => ?_
+    rcases List.mem_append.1 hr with hr | hr
+    · exact h r hr
+    · obtain ⟨t, ht, hr⟩ := List.mem_flatMap.1 (List.mem_filter.1 hr).1
+      intro S hS hvs
+      cases hx : w.store[t]? with
+      | none => rw [hx] at hr; cases hr
+      | some xs =>
+        rw [hx] at hr
+        exact (only_iff (X := List Value)).1 (hS t xs (h t ht S hS hvs) hx) r hr
+
+theorem reached_iff {w : World} {vs : List Value} {rs : List Nat} (h : reached w vs = some rs) (r : Nat) : r ∈ rs ↔ Reach mem w vs r := by
+  unfold reached at h
+  split at h
+  · next h₁ h₂ =>
+    cases h
+    refine ⟨found_reach (fun t ht S _ hvs => ?_) r, reach_found h₁ h₂⟩
+    obtain ⟨v, hv, ht⟩ := List.mem_flatMap.1 ht
+    exact (only_iff (X := Value)).1 (hvs v hv) t ht
+  · cases h
+
 /-! ## What is remembered of the calls -/
 
 structure SNote where
@@ -120,11 +169,13 @@ variable (P) (role : Nat → Place → Role) (fuel : Nat)
 
 def SNote.done (n : SNote) (x : SState) : Option SNote := match n.now with
   | none => some n
-  | some (p, _, w) => match role n.fn p with
+  | some (p, vs, w) => match role n.fn p with
     | .hook => match dirty P fuel x with
       | some d => some { n with now := none, since := x.1.world mem, dirt := d }
       | none => none
-    | .lends => none
+    | .lends => match dirty P fuel x, reached w vs with
+      | some d, some rs => some { n with now := none, since := x.1.world mem, dirt := d, own := n.own.filter (!rs.contains ·) }
+      | _, _ => none
     | _ => some { n with now := none, own := n.own ++ news w (x.1.world mem) }
 
 def snotes (x x' : SState) (ns : List SNote) : Option (List SNote) := match x.1.now with
@@ -185,7 +236,18 @@ theorem done_is {role : Nat → Place → Role} {fuel : Nat} {n n' : SNote} {m :
           cases hn
           exact ⟨h.fn, h.own, rfl, fun r hr => clean_fixed ⟨fuel, x, d, rfl, hd, hr⟩, trivial⟩
         · cases hn
-      | lends => simp only [hr] at hn; cases hn
+      | lends =>
+        rw [hr] at hrole
+        simp only [hr, hrole] at hn ⊢
+        split at hn
+        · next d rs hd hrs =>
+          cases hn
+          refine ⟨h.fn, fun r => ?_, rfl, fun r hr => clean_fixed ⟨fuel, x, d, rfl, hd, hr⟩, trivial⟩
+          show _ ∧ _ ↔ _
+          rw [List.mem_filter, h.own, hw]
+          refine and_congr_right fun _ => ?_
+          simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, reached_iff hrs]
+        · cases hn
       | reads | makes | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
 
 /-- What is remembered goes on in the same way. -/
@@ -280,23 +342,6 @@ theorem seen_sees {g : Going} {ok : Nat → Bool} {V : Nat → Prop} (h : seen g
     | state => cases h
     | _ => trivial
 
-/-- All that one finds going on from these objects. -/
-def found (w : World) : Nat → List Nat → List Nat
-  | 0, rs => rs
-  | n + 1, rs => found w n (rs ++ (rs.flatMap fun r => match w.store[r]? with | some xs => Holds.refs xs | none => []).filter (!rs.contains ·))
-
-/-- There is no way out of these. -/
-def shut (w : World) (rs : List Nat) : Bool := rs.all fun r => match w.store[r]? with
-  | some xs => (Holds.refs xs).all rs.contains
-  | none => true
-
-theorem reach_found {w : World} {vs : List Value} {rs : List Nat} (h : shut w rs = true) (hv : (Holds.refs vs).all rs.contains = true) {r : Nat} (hr : Reach mem w vs r) : r ∈ rs := by
-  simp only [List.all_eq_true, List.contains_iff_mem] at hv
-  refine hr (· ∈ rs) (fun t x ht hx => (only_iff (X := List Value)).2 fun u hu => ?_) fun v hv' => (only_iff (X := Value)).2 fun u hu => hv u (List.mem_flatMap.2 ⟨v, hv', hu⟩)
-  have := List.all_eq_true.1 h t ht
-  rw [show w.store[t]? = some x from hx] at this
-  simp only [List.all_eq_true, List.contains_iff_mem] at this
-  exact this u hu
 
 /-- In both worlds React renders, and it's the same instance. -/
 def near (u w : World) : Bool := u.rest.react.isSome && decide (u.rest.react = w.rest.react)
@@ -332,10 +377,9 @@ def keeps (x : SState) (ns : List SNote) (l : List (World × List Nat)) : Rule �
   | .given => match x.1.now, ns with
     | .function f p w, n :: _ => !renders f || match turn p with
       | .runs _ vs => !(decide (role f p = .shows) || decide (role f p = .hook)) ||
-        (let rs := found w (w.store.length + 1) (Holds.refs vs)
-        shut w rs && (Holds.refs vs).all rs.contains && match dirty P fuel x with
-          | some d => n.own.all fun r => !rs.contains r || !d.contains r
-          | none => false)
+        match reached w vs, dirty P fuel x with
+          | some rs, some d => n.own.all fun r => !rs.contains r || !d.contains r
+          | _, _ => false
       | _ => true
     | _, _ => true
   | .elements => match x.1.now, ns with
@@ -459,14 +503,13 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       have ht : turn p = .runs op vs := ht
       simp only [keeps, hc, hr, ht, Bool.not_true, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
       have hk := hk.resolve_left fun h => hrole.elim h.1 h.2
-      obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hk
-      split at h₃
-      · next d hd =>
-        have h₃ := List.all_eq_true.1 h₃ t ((his.own t).1 ho)
-        rcases Bool.or_eq_true_iff.1 h₃ with h₃ | h₃
-        · exact absurd (reach_found h₁ h₂ hreach) (mem_of h₃)
-        · exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of h₃⟩
-      · cases h₃
+      split at hk
+      · next rs d hrs hd =>
+        have hk := List.all_eq_true.1 hk t ((his.own t).1 ho)
+        rcases Bool.or_eq_true_iff.1 hk with hk | hk
+        · exact absurd ((reached_iff hrs t).2 hreach) (mem_of hk)
+        · exact clean_fixed ⟨fuel, x, d, hx, hd, mem_of hk⟩
+      · cases hk
   | elements =>
     intro X ms m p vs y g' e w c hw hrole hg hs hc t ht
     obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told

@@ -382,4 +382,205 @@ theorem all_needed (r : Rule) : ∃ E, Needs E r := by
   | rest => exact ⟨_, rest_needed⟩
   | meets => exact ⟨_, meets_needed⟩
 
+/-! ## Wrong blocks
+
+These keep all rules, and come out wrong all the same. So no guide can make the check accept them. -/
+
+/-- It changes the object of a block after it.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); y = a[0]; a[0] = 1; return y
+``` -/
+def changesLater : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 (.lit .one) [], set 4 (.put 0) [1, 3], ret 2]]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem changesLater_wrong : Wrong changesLater := wrong_of (by decide +kernel)
+example (G : Nat → Guide) : ¬∀ f, changesLater.render f = true → check (changesLater.roles f) (G f) (changesLater.program f) = true := changesLater_wrong.refused G
+
+/-- A block changes an object from before it.
+```
+main: print(C(0)); print(C(0))
+C(x): a = {0: 0}; cached([x], a[0] = 1); y = a[0]; return y
+``` -/
+def changesEarlier : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [set 1 (.lit .zero) [], set 2 .make [1], block 2 [0] [] [set 3 (.lit .one) [], set 4 (.put 0) [2, 3]], set 5 (.get 0) [2], ret 5]]
+  logs _ := [[.num .one, .num .one]]
+
+theorem changesEarlier_wrong : Wrong changesEarlier := wrong_of (by decide +kernel)
+
+/-- A block reads something that it doesn't depend on.
+```
+main: print(C(0)); print(C(1))
+C(x): y = cached([], 1 / x); return y
+``` -/
+def forgets : Example where
+  functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .one) []] ++ rendering 2 [0] ++ [set 3 .print [2]] ++ rendering 4 [1] ++ [set 5 .print [4]]),
+    fn [0] [block 2 [] [1] [set 1 .over [0]], ret 1]]
+  logs _ := [[.num .inf, .num .one]]
+
+theorem forgets_wrong : Wrong forgets := wrong_of (by decide +kernel)
+
+/-- A block reads a variable that it writes, but not always.
+```
+main: print(C(0, 1)); print(C(0, 0))
+C(x, p): y = p; z = cached([x], { if (x) y = x; z = y }); return z
+``` -/
+def writesSometimes : Example where
+  functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .one) []] ++ rendering 2 [0, 1] ++ [set 3 .print [2]] ++ rendering 4 [0, 0] ++ [set 5 .print [4]]),
+    fn [0, 1] [copy 2 1, block 2 [0] [3] [if_ 0 [copy 2 0] [], copy 3 2], ret 3]]
+  logs _ := [[.num .one, .num .zero]]
+
+theorem writesSometimes_wrong : Wrong writesSometimes := wrong_of (by decide +kernel)
+
+/-- A block doesn't give what somebody reads after it. When it's skipped, there is no `a`.
+```
+main: print(C(0)); print(C(0))
+C(x): cached([x], a = {0: x}); y = a[0]; return y
+``` -/
+def keepsBack : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [] [set 1 .make [0]], set 2 (.get 0) [1], ret 2]]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem keepsBack_wrong : Wrong keepsBack := wrong_of (by decide +kernel)
+
+/-- A block writes what it depends on. The cache has what it is at the end.
+```
+main: print(C(0)); print(C(Infinity))
+C(x): x = cached([x], 1 / x); return x
+``` -/
+def writesItsOwn : Example where
+  functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .inf) []] ++ rendering 2 [0] ++ [set 3 .print [2]] ++ rendering 4 [1] ++ [set 5 .print [4]]),
+    fn [0] [block 2 [0] [0] [set 0 .over [0]], ret 0]]
+  logs _ := [[.num .inf, .num .zero]]
+
+theorem writesItsOwn_wrong : Wrong writesItsOwn := wrong_of (by decide +kernel)
+
+/-- Two blocks have the same number.
+```
+main: p = C(1, 1); print(p[1])
+C(x, y): a = cached([x], 1 / x); b = cached([y], y === y); return {0: a, 1: b}
+``` -/
+def sameNumber : Example where
+  functions := [fn [] ([set 1 (.lit .one) []] ++ rendering 2 [1, 1] ++ [set 3 (.get 1) [2], set 4 .print [3]]),
+    fn [0, 1] [block 2 [0] [2] [set 2 .over [0]], block 2 [1] [3] [set 3 .is [1, 1]], set 4 .make [2, 3], ret 4]]
+  logs _ := [[.bool true]]
+
+theorem sameNumber_wrong : Wrong sameNumber := wrong_of (by decide +kernel)
+
+/-- A block calls a hook. The second time `useA` isn't called, so `useB` gets its cache.
+```
+main: p = C(1, 0); print(p[1]); p = C(1, 1); print(p[1])
+C(x, y): a = cached([x], useA(x)); b = useB(y); return {0: a, 1: b}
+useA(x): r = cached([x], 1 / x); return r
+useB(y): r = cached([y], y === y); return r
+``` -/
+def hookInside : Example where
+  functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .one) []] ++ rendering 2 [1, 0] ++ [set 3 (.get 1) [2], set 4 .print [3]] ++ rendering 5 [1, 1] ++ [set 6 (.get 1) [5], set 7 .print [6]]),
+    fn [0, 1] [block 2 [0] [2] [set 2 (.call 2) [0]], set 3 (.call 3) [1], set 4 .make [2, 3], ret 4],
+    fn [0] [block 2 [0] [1] [set 1 .over [0]], ret 1],
+    fn [0] [block 2 [0] [1] [set 1 .is [0, 0]], ret 1]]
+  role | .call 2 | .call 3 => .hook | o => usual o
+  renders := [1, 2, 3]
+  logs _ := [[.bool true, .bool true]]
+
+theorem hookInside_wrong : Wrong hookInside := wrong_of (by decide +kernel)
+
+/-- A block is in a loop that runs twice. As it is written, two objects of one render are never the same.
+```
+main: print(C())
+C(): go = 1; again = 1; old = 1; while (go) { a = cached([], {}); same = a === old; old = a; go = again; again = 0 } return same
+``` -/
+def inLoop : Example where
+  functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]]),
+    fn [] [set 0 (.lit .one) [], set 1 (.lit .one) [], set 2 (.lit .one) [],
+      while_ 0 [block 2 [] [3] [set 3 .make []], set 4 .is [3, 2], copy 2 3, copy 0 1, set 1 (.lit .zero) []], ret 4]]
+  logs _ := [[.bool false]]
+
+theorem inLoop_wrong : Wrong inLoop := wrong_of (by decide +kernel)
+
+/-- A hook lets anybody change the object of a block, and somebody does when the render has ended.
+```
+main: p = C(); print(p[0]); r = p[1]; r[0] = 1; p = C(); print(p[0])
+C(): a = cached([], {0: 0}); y = a[0]; r = useRef(a).current; return {0: y, 1: r}
+``` -/
+def lent : Example where
+  functions := [fn [] (rendering 1 [] ++ [set 2 (.get 0) [1], set 3 .print [2], set 4 (.get 1) [1], set 5 (.lit .one) [], set 6 (.put 0) [4, 5]] ++ rendering 7 [] ++
+      [set 8 (.get 0) [7], set 9 .print [8]]),
+    fn [] [block 2 [] [1] [set 0 (.lit .zero) [], set 1 .make [0]], set 2 (.get 0) [1], set 3 .state [1], set 4 .make [2, 3], ret 4]]
+  role | .state => .lends | o => usual o
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem lent_wrong : Wrong lent := wrong_of (by decide +kernel)
+
+/-- It throws the object of a block, and changes it where it catches it.
+```
+main: print(C()); print(C())
+C(): a = cached([], {0: 0}); y = a[0]; try { throw a } catch (e) { e[0] = 1 } return y
+``` -/
+def caught : Example where
+  functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
+    fn [] [block 2 [] [1] [set 0 (.lit .zero) [], set 1 .make [0]], set 2 (.get 0) [1],
+      .terminal (.try [.terminal (.throw (var 1))] (some (var 3)) [set 4 (.lit .one) [], set 5 (.put 0) [3, 4]]), ret 2]]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem caught_wrong : Wrong caught := wrong_of (by decide +kernel)
+
+/-! ## The components of the README -/
+
+/-- ```
+main: print(C(0)); print(C(-0))
+C(x): box = cached([x], {0: x}); return 1 / box[0]
+``` -/
+def zero : Example where
+  functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .negZero) []] ++ rendering 2 [0] ++ [set 3 .print [2]] ++ rendering 4 [1] ++ [set 5 .print [4]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 .over [2], ret 3]]
+  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [2] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .inf, .num .negInf]]
+
+/-- ```
+main: print(C()); print(C())
+C(): box = cached([], {0: 1}); first = useState(box)[0]; return first === box
+``` -/
+def same : Example where
+  functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
+    fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .state [1], set 3 .is [2, 1], ret 3]]
+  guide _ := knows [(1, [2]), (3, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
+  logs _ := [[.bool true, .bool true], [.bool true, .bool false]]
+
+/-- ```
+main: C(); C(); C()
+C(): box = cached([], {0: 1}); useEffect(() => print(1), [box])
+``` -/
+def effect : Example where
+  functions := [fn [] (rendering 1 [] ++ rendering 2 [] ++ rendering 3 []), fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .effect [1]]]
+  guide _ := knows [(1, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
+  logs _ := [[.num .one], [.num .one, .num .one], [.num .one, .num .one, .num .one]]
+
+/-- It keeps all rules, and the check accepts it. -/
+theorem right_of {E : Example} (h : (E.keeps rules && E.checked && E.others) = true) :
+    Kept E.program E.roleOf foot E.render E.react user ∧ Safe mem likeness user E.program (E.Remembered Eq) := by
+  simp only [Bool.and_eq_true] at h
+  have hk : Kept E.program E.roleOf foot E.render E.react user := fun r => says h.1.1 (mem_rules r)
+  exact ⟨hk, safe_of hk (fun f hf => List.all_eq_true.1 h.1.2 f (List.contains_iff_mem.1 hf)) h.2⟩
+
+/-- spec 001 FR2: with what is the same as `Object.is` has it. -/
+theorem zero_safe : Safe mem likeness user zero.program (zero.Remembered Eq) := (right_of (by decide +kernel)).2
+
+/-- spec 001 FR5: with `===`, as the real compiler does it, it shows `Infinity` twice. -/
+theorem zero_not_safe : ¬Safe mem likeness user zero.program (zero.Remembered fun v w => v.is w = true) := not_safe (by decide +kernel)
+
+theorem same_safe : Safe mem likeness user same.program (same.Remembered Eq) := (right_of (by decide +kernel)).2
+
+/-- spec 001 FR3: as it is written, it shows `true` and then `false`. -/
+theorem same_not_exact : ¬Exact likeness user same.program (same.Remembered Eq) := not_exact_of (logs := fun _ => [[.bool true, .bool false]]) (by decide +kernel)
+
+theorem effect_safe : Safe mem likeness user effect.program (effect.Remembered Eq) := (right_of (by decide +kernel)).2
+
+/-- As it is written, the effect runs three times. -/
+theorem effect_not_exact : ¬Exact likeness user effect.program (effect.Remembered Eq) := not_exact_of (logs := fun _ => [[.num .one, .num .one, .num .one]]) (by decide +kernel)
+
 end ReactCompiler.Small.Examples
