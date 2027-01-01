@@ -53,10 +53,10 @@ variable (mem : Memory M) (P : Program (Tree.form M))
 /-- A run of the source, with what a run with reuse remembers, and the blocks that have run. -/
 abbrev Track := (Conf (Tree.form M) × Past mem) × List (Ran M)
 
-/-- Some steps as they are written. -/
-inductive Goes : Conf (Tree.form M) × Past mem → Conf (Tree.form M) × Past mem → Prop where
-  | here {x} : Goes x x
-  | next {c o c' y} (h : step P c = .next c') (hr : Goes (c', o.after P c) y) : Goes (c, o) y
+/-- So many steps as they are written. -/
+inductive Goes : Nat → Conf (Tree.form M) × Past mem → Conf (Tree.form M) × Past mem → Prop where
+  | here {x} : Goes 0 x x
+  | next {n c o c' y} (h : step P c = .next c') (hr : Goes n (c', o.after P c) y) : Goes (n + 1) (c, o) y
 
 variable {mem}
 
@@ -70,11 +70,11 @@ inductive Move : Track mem → Track mem → Prop where
   | gets {c o ℓ c' g k x} (h : step P c = .needs g k) (hx : k x = some c') : Move ((c, o), ℓ) ((c', o), ℓ)
   /-- A whole block, and nothing is replaced. -/
   | block {f s body rest around vars w below o ℓ c cs n vars' w' o'} (hc : o.calls = c :: cs) (hr : Steps P n (bodyStart f body vars w) (bodyEnd f vars' w'))
-      (ho : Goes mem P (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o')) :
+      (ho : Goes mem P (n + 1) (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o')) :
       Move ((begins f s body rest around vars w below, o), ℓ) ((ends f s rest around vars' w' below, o'), ℓ ++ [⟨f, s, body, c.began, vars, w, vars', w'⟩])
   /-- A whole block, and then all that it has made is replaced by what an earlier run of it has made. -/
   | replaced {f s body rest around vars w below o ℓ c cs n vars' w' o' σ r} (hc : o'.calls = c :: cs) (hr : Steps P n (bodyStart f body vars w) (bodyEnd f vars' w'))
-      (ho : Goes mem P (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o'))
+      (ho : Goes mem P (n + 1) (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o'))
       (h : o'.Replaces σ c f w' w') (hl : r ∈ ℓ) (hf : r.f = f) (hs : r.scope = s) (hσ : ∀ t, σ t ≠ t → mem.New w w' t ∧ r.New mem (σ t)) :
       Move ((begins f s body rest around vars w below, o), ℓ) ((ends f s rest around (vars'.map (mem.onValue σ)) w' (below.map (·.on mem σ)), o'.with σ c cs), ℓ)
 
@@ -120,7 +120,7 @@ structure Fine (F : Footing mem) (near : M.World → M.World → Prop) (g : M.Go
   /-- After a block, what it has made stays as it is, and whoever was running before it is running again. -/
   made : ∀ {f s body rest around vars w below o ℓ c cs n vars' w' o'}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
     o.calls = c :: cs → Steps P n (bodyStart f body vars w) (bodyEnd f vars' w') →
-    Goes mem P (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o') →
+    Goes mem P (n + 1) (begins f s body rest around vars w below, o) (ends f s rest around vars' w' below, o') →
     (∀ t, mem.New w w' t → Steady P ((ends f s rest around vars' w' below, o'), ℓ ++ [⟨f, s, body, c.began, vars, w, vars', w'⟩]) t) ∧ mem.rest w' = mem.rest w
   /-- What a block reads and didn't get as a dependency is the same each time, and so is who is running. -/
   same : ∀ {f s body rest around vars w below o ℓ c cs r}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) → o.calls = c :: cs →

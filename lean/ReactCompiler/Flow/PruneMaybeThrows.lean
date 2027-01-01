@@ -10,7 +10,7 @@ Which instructions never throw is up to `Known.calm`. In the original it's every
 
 namespace ReactCompiler
 
-open Std (HashMap)
+open Std (TreeMap)
 
 namespace PruneMaybeThrows
 
@@ -24,8 +24,8 @@ def mayThrow (calm : Op → Bool) (i : Instr Op) : Bool := match i.action with
   | _ => true
 
 /-- The blocks without the handlers that they don't need, and for the block after each of them the one that the run came from. -/
-def prune (calm : Op → Bool) (f : Function Op Ask) : Function Op Ask × HashMap Nat Nat :=
-  let (sources, blocks) := f.blocks.foldl (init := (({} : HashMap Nat Nat), ([] : List (Block Op Ask)))) fun (sources, out) b => match b.last with
+def prune (calm : Op → Bool) (f : Function Op Ask) : Function Op Ask × TreeMap Nat Nat :=
+  let (sources, blocks) := f.blocks.foldl (init := (({} : TreeMap Nat Nat), ([] : List (Block Op Ask)))) fun (sources, out) b => match b.last with
     | .maybeThrow next _ =>
       if b.instrs.any (mayThrow calm) then (sources, b :: out) else (sources.insert next (sources.getD b.id b.id), { b with last := .maybeThrow next none } :: out)
     | _ => (sources, b :: out)

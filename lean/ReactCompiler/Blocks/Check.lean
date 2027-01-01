@@ -30,6 +30,8 @@ structure Guide where
   holds : Nat → List Nat
   /-- The block that a variable belongs to, if no other code writes it. -/
   home : Nat → Option Nat
+  /-- The regions of objects that go to a hook that keeps them for anybody to change. No block looks at them. -/
+  lent : List Nat := []
 
 /-- Where an instruction stands. -/
 structure Site where
@@ -42,12 +44,10 @@ structure Site where
 /-! ## The regions of some code -/
 
 mutual
-/-- All that is in a block is of its region. -/
 def stmtRegions : Stmt Op Ask → List Nat
   | .instr _ => []
   | .terminal t _ _ _ => terminalRegions t
-  | .scope s _ => [s.id]
-  | .prunedScope s body => s.id :: stmtsRegions body
+  | .scope s body | .prunedScope s body => s.id :: stmtsRegions body
 def stmtsRegions : List (Stmt Op Ask) → List Nat
   | [] => []
   | s :: ss => stmtRegions s ++ stmtsRegions ss
@@ -72,8 +72,8 @@ variable (G : Guide) (role : Action Op → Role) (here : Site)
 /-- The regions whose objects one reaches from some variables. -/
 def reaches (xs : List Place) : List Nat := xs.flatMap (G.reach ·.decl)
 
-/-- The region whose objects an instruction can change, if it's in one: those of region 0 are never changed after the instruction that made them. -/
-def Site.own : List Nat := if here.region = 0 then [] else [here.region]
+/-- The region whose objects an instruction can change, if it's in one: those of regions 0 and 1 are never changed after the instruction that made them. -/
+def Site.own : List Nat := if Nat.ble here.region 1 then [] else [here.region]
 
 /-- The regions that one reaches from the value of an instruction. -/
 def actionReach (a : Action Op) : List Nat := match a with
@@ -89,7 +89,7 @@ def actionReach (a : Action Op) : List Nat := match a with
 /-- Here this variable can be written, with a value that reaches these regions. -/
 def writesOK (r : List Nat) (x : Nat) : Bool := within r (G.reach x) && (match G.home x with | none => true | some b => here.block && b == here.region)
 
-def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
+def actionOK (a : Action Op) : Bool := match a with
   | .load _ => true
   | .store _ x _ | .declare _ x => writesOK G here (actionReach G role here a) x.decl
   | .op _ args _ targets =>
@@ -97,7 +97,7 @@ def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
     targets.all (writesOK G here (actionReach G role here a) ·.decl) &&
     -- what one reaches from something that one reaches
     r.all (fun b => within (G.holds b) r) &&
-    (!here.block || r.all fun b => b == here.region || b == 0 || b == 1 || !here.open_.contains b) &&
+    (!here.block || r.all fun b => (b == here.region || b == 0 || b == 1 || !here.open_.contains b) && !G.lent.contains b) &&
     match role a with
     | .reads | .shows => true
     | .closes => r.isEmpty
@@ -105,7 +105,7 @@ def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
     | .stores => within (reaches G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
     | .calls => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
-    | .lends => !here.block && !r.any fun b => blocks.contains b || b == 1
+    | .lends => !here.block && within r G.lent
 
 mutual
 def valueReach : Value Op Ask → List Nat
@@ -122,11 +122,9 @@ def lvalueOK (r : List Nat) : Option Place → Bool
   | some x => writesOK G here r x.decl
   | none => true
 
-variable (blocks : List Nat)
-
 mutual
 def valueOK : Value Op Ask → Bool
-  | .action a => actionOK G role here blocks a
+  | .action a => actionOK G role here a
   | .logical _ l r => valueOK l && valueOK r
   | .conditional _ t y n => valueOK t && (valueOK y && valueOK n)
   | .sequence is v => instrsOK is && valueOK v
@@ -154,9 +152,9 @@ def scopeOK (reads : List Nat) (s : Scope Ask) (body : List (Stmt Op Ask)) : Boo
 mutual
 /-- `later` are the regions that are not over after this code, and `reads` the variables that are read after it. -/
 def stmtOK (here : Site) (later reads : List Nat) : Stmt Op Ask → Bool
-  | .instr i => instrOK G role here blocks i
+  | .instr i => instrOK G role here i
   | .terminal t _ _ _ => terminalOK here later reads t
-  | .scope s body => !here.block && !later.contains s.id && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
+  | .scope s body => !here.block && (!later.contains s.id && within (stmtsRegions body) [s.id]) && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
   | .prunedScope s body => if here.block then stmtsOK here later reads body else Nat.blt 1 s.id && !blocks.contains s.id && all.contains s.id && stmtsOK { region := s.id } (here.region :: later) reads body
 def stmtsOK (here : Site) (later reads : List Nat) : List (Stmt Op Ask) → Bool
   | [] => true
@@ -166,10 +164,10 @@ def terminalOK (here : Site) (later reads : List Nat) : Terminal Op Ask → Bool
   | .break _ _ | .continue _ _ | .return _ => true
   | .throw x => within (G.reach x.decl) all
   | .switch _ _ cases => casesOK here later reads cases
-  | .doWhile b _ t | .while _ t b => valueOK G role here blocks t && stmtsOK here [] [] b
-  | .for i _ t u b => valueOK G role here blocks i && valueOK G role here blocks t && (match u with | some u => valueOK G role here blocks u | none => true) && stmtsOK here [] [] b
-  | .forOf i _ t b => valueOK G role here blocks i && valueOK G role here blocks t && stmtsOK here [] [] b
-  | .forIn _ i b => valueOK G role here blocks i && stmtsOK here [] [] b
+  | .doWhile b _ t | .while _ t b => valueOK G role here t && stmtsOK here [] [] b
+  | .for i _ t u b => valueOK G role here i && valueOK G role here t && (match u with | some u => valueOK G role here u | none => true) && stmtsOK here [] [] b
+  | .forOf i _ t b => valueOK G role here i && valueOK G role here t && stmtsOK here [] [] b
+  | .forIn _ i b => valueOK G role here i && stmtsOK here [] [] b
   | .if _ _ y n => stmtsOK here later reads y && match n with | some n => stmtsOK here later reads n | none => true
   | .label b => stmtsOK here later reads b
   | .try b x h => stmtsOK here (here.region :: stmtsRegions h ++ later) (stmtsReads h ++ reads) b && lvalueOK G here all x && stmtsOK here later reads h
@@ -187,7 +185,7 @@ def regionIds (f : Function Op Ask) : List Nat := 0 :: 1 :: stmtsRegions f.body
 
 /-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
 def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
-  stmtsFlat f.body && decide (blockIds f).Nodup && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
-    stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
+  stmtsFlat f.body && decide (blockIds f).Nodup && (blockIds f).all (Nat.blt 1 ·) && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
+    G.lent.all (fun b => !(blockIds f).contains b && !(b == 1)) && stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
 
 end ReactCompiler.Blocks

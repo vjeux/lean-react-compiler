@@ -1,6 +1,6 @@
 import ReactCompiler.Flow.Graph
-import Std.Data.HashMap
-import Std.Data.HashSet
+import Std.Data.TreeMap
+import Std.Data.TreeSet
 
 /-!
 # The order of the blocks
@@ -11,7 +11,7 @@ has to trust it, since each pass has its result checked.
 
 namespace ReactCompiler.Graph
 
-open Std (HashMap HashSet)
+open Std (TreeMap TreeSet)
 
 variable {Op Ask : Type}
 
@@ -40,14 +40,38 @@ def Terminal.mapBlocks (g : Nat → Nat) : Terminal Ask → Terminal Ask
   | .scope s b f => .scope s (g b) (g f)
   | .prunedScope s b f => .prunedScope s (g b) (g f)
 
+/-- All variables that an instruction writes. -/
+def Instr.writes (i : Instr Op) : List Place := i.lvalue :: i.action.targets
+
+/-- The variables that a terminal reads, and the one that a `try` has for what is thrown. -/
+def Terminal.variables (t : Terminal Ask) : List Place := t.operands ++ match t with
+  | .try _ x _ _ => x.toList
+  | _ => []
+
 /-- All variables in it: those that it reads, and the one for what is thrown. -/
 def Terminal.places (t : Terminal Ask) : List Place := t.operands ++ match t with
   | .try _ x _ _ => x.toList
   | .maybeThrow _ h => (h.bind Handler.binding).toList
   | _ => []
 
+/-- All blocks that it names, also those that only say where something ends. -/
+def Terminal.blocks : Terminal Ask → List Nat
+  | .unsupported | .unreachable | .throw _ | .return _ _ => []
+  | .goto _ b => [b]
+  | .if _ _ yes no f | .branch _ _ yes no f => [yes, no, f]
+  | .switch _ _ cases f => cases.map Case.block ++ [f]
+  | .doWhile loop test f => [loop, test, f]
+  | .while test loop f => [test, loop, f]
+  | .for init test update loop f => [init, test] ++ update.toList ++ [loop, f]
+  | .forOf init test loop f => [init, loop, test, f]
+  | .forIn init loop f => [init, loop, f]
+  | .logical test f | .ternary test f | .optional _ test f => [test, f]
+  | .label b f | .sequence b f | .scope _ b f | .prunedScope _ b f => [b, f]
+  | .maybeThrow b h => b :: (h.map Handler.block).toList
+  | .try b _ h f => [b, h, f]
+
 /-- The first number that no block has. -/
-def Function.nextBlock (f : Function Op Ask) : Nat := f.blocks.foldl (init := 0) fun n b => (b.last.successors ++ b.last.fallthrough.toList).foldl (fun n b => max n (b + 1)) (max n (b.id + 1))
+def Function.nextBlock (f : Function Op Ask) : Nat := f.blocks.foldl (init := 0) fun n b => b.last.blocks.foldl (fun n b => max n (b + 1)) (max n (b.id + 1))
 
 /-- With another block after the whole statement. -/
 def Terminal.withFallthrough (g : Nat → Nat) : Terminal Ask → Terminal Ask
@@ -69,16 +93,19 @@ def Terminal.withFallthrough (g : Nat → Nat) : Terminal Ask → Terminal Ask
   | .prunedScope s b f => .prunedScope s b (g f)
   | t => t
 
-abbrev BlockMap (Op Ask : Type) := HashMap Nat (Block Op Ask)
+abbrev BlockMap (Op Ask : Type) := TreeMap Nat (Block Op Ask)
 
 def blockMap (blocks : List (Block Op Ask)) : BlockMap Op Ask := blocks.foldl (fun m b => m.insert b.id b) {}
 
+/-- The number of the first thing that it does. -/
+def Block.first (b : Block Op Ask) : Nat := (b.instrs.head?.map Instr.id).getD b.lastId
+
 /-- Where the walk through the blocks has been. -/
 structure Walk where
-  visited : HashSet Nat := {}
-  used : HashSet Nat := {}
+  visited : TreeSet Nat := {}
+  used : TreeSet Nat := {}
   /-- The blocks after a statement that a run comes to. -/
-  after : HashSet Nat := {}
+  after : TreeSet Nat := {}
   order : List Nat := []
 
 def walk (blocks : BlockMap Op Ask) : Nat → Nat → Bool → Walk → Walk
@@ -112,22 +139,22 @@ def reversePostorder (f : Function Op Ask) : Function Op Ask :=
 
 /-- The update of a loop that is never reached. -/
 def removeUnreachableForUpdates (f : Function Op Ask) : Function Op Ask :=
-  let ids := HashSet.ofList (f.blocks.map Block.id)
+  let ids := TreeSet.ofList (f.blocks.map Block.id)
   { f with blocks := f.blocks.map fun b => match b.last with
       | .for init test (some update) loop after => if ids.contains update then b else { b with last := .for init test none loop after }
       | _ => b }
 
 /-- A `do … while` whose test is never reached is its body. -/
 def removeDeadDoWhileStatements (f : Function Op Ask) : Function Op Ask :=
-  let ids := HashSet.ofList (f.blocks.map Block.id)
+  let ids := TreeSet.ofList (f.blocks.map Block.id)
   { f with blocks := f.blocks.map fun b => match b.last with
       | .doWhile loop test _ => if ids.contains test then b else { b with last := .goto .break loop }
       | _ => b }
 
 /-- A `try` in which nothing throws. -/
 def removeUnnecessaryTryCatch (f : Function Op Ask) : Function Op Ask :=
-  let ids := HashSet.ofList (f.blocks.map Block.id)
-  let preds : HashMap Nat (List Nat) := f.blocks.foldl (fun m b => m.insert b.id b.preds) {}
+  let ids := TreeSet.ofList (f.blocks.map Block.id)
+  let preds : TreeMap Nat (List Nat) := f.blocks.foldl (fun m b => m.insert b.id b.preds) {}
   let (preds, dead, blocks) := f.blocks.foldl (init := (preds, ([] : List Nat), ([] : List (Block Op Ask)))) fun (preds, dead, out) b => match b.last with
     | .try block _ handler after =>
       if ids.contains handler then (preds, dead, b :: out)
@@ -147,7 +174,7 @@ def numberInstructions (f : Function Op Ask) : Function Op Ask :=
     (n + 1, { b with instrs := instrs.reverse, lastId := n + 1 } :: out)
   { f with blocks := blocks.reverse }
 
-def markWalk (blocks : BlockMap Op Ask) : Nat → Nat → Option Nat → HashSet Nat × HashMap Nat (List Nat) → HashSet Nat × HashMap Nat (List Nat)
+def markWalk (blocks : BlockMap Op Ask) : Nat → Nat → Option Nat → TreeSet Nat × TreeMap Nat (List Nat) → TreeSet Nat × TreeMap Nat (List Nat)
   | 0, _, _, w => w
   | n + 1, b, source, (visited, preds) => match blocks[b]? with
     | none => (visited, preds)

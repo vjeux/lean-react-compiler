@@ -9,28 +9,19 @@ between the ways that come together.
 
 namespace ReactCompiler
 
-open Std (HashMap HashSet)
-
-/-- The variables that an instruction reads. -/
-def Action.reads {Op : Type} : Action Op → List Place
-  | .load y | .store _ _ y => [y]
-  | .declare _ _ => []
-  | .op _ args _ _ => args
+open Std (TreeMap TreeSet)
 
 namespace Graph
 
 variable {Op Ask : Type}
 
-/-- The variables that an instruction writes. -/
-def Instr.writes (i : Instr Op) : List Place := i.lvalue :: i.action.targets
-
 /-- For each block: what matters at its beginning, after its phis. -/
-abbrev Live := HashMap Nat (HashSet Nat)
+abbrev Live := TreeMap Nat (TreeSet Nat)
 
 namespace Function
 
 /-- What matters on the way from one block to another. -/
-def liveEdge (blocks : BlockMap Op Ask) (live : Live) (source target : Nat) : HashSet Nat := match blocks[target]? with
+def liveEdge (blocks : BlockMap Op Ask) (live : Live) (source target : Nat) : TreeSet Nat := match blocks[target]? with
   | none => {}
   | some b =>
     let inside := live.getD target {}
@@ -41,7 +32,7 @@ def liveEdge (blocks : BlockMap Op Ask) (live : Live) (source target : Nat) : Ha
       else s
 
 /-- What matters when an instruction of the block throws. -/
-def liveHandler (blocks : BlockMap Op Ask) (live : Live) (source : Nat) (last : Terminal Ask) : HashSet Nat := match last.handler with
+def liveHandler (blocks : BlockMap Op Ask) (live : Live) (source : Nat) (last : Terminal Ask) : TreeSet Nat := match last.handler with
   | none => {}
   | some h =>
     let s := liveEdge blocks live source h.block
@@ -50,7 +41,7 @@ def liveHandler (blocks : BlockMap Op Ask) (live : Live) (source : Nat) (last : 
     | none => s
 
 /-- What matters before these instructions of a block and its end. -/
-def liveBefore (blocks : BlockMap Op Ask) (live : Live) (id : Nat) (rest : List (Instr Op)) (last : Terminal Ask) : HashSet Nat :=
+def liveBefore (blocks : BlockMap Op Ask) (live : Live) (id : Nat) (rest : List (Instr Op)) (last : Terminal Ask) : TreeSet Nat :=
   let caught := liveHandler blocks live id last
   let onward := last.nexts.foldl (fun s b => s.insertMany (liveEdge blocks live id b)) caught
   let after := last.operands.foldl (fun s x => s.insert x.id) onward
@@ -68,7 +59,7 @@ def liveLoop (f : Function Op Ask) (blocks : BlockMap Op Ask) : Nat → Live →
 def live (f : Function Op Ask) : Live := f.liveLoop (blockMap f.blocks) (f.blocks.length * f.blocks.length + 2) {}
 
 /-- What matters at a point. -/
-def liveAt (blocks : BlockMap Op Ask) (live : Live) : Point Op Ask → HashSet Nat
+def liveAt (blocks : BlockMap Op Ask) (live : Live) : Point Op Ask → TreeSet Nat
   | .block b rest last => liveBefore blocks live b rest last
   | .lost => {}
 
@@ -83,14 +74,14 @@ def size (f : Function Op Ask) : Nat := f.blocks.foldl (fun n b => n + b.instrs.
 end Function
 
 /-- A point at the beginning of a block. -/
-def Point.begins (lengths : HashMap Nat Nat) : Point Op Ask → Bool
+def Point.begins (lengths : TreeMap Nat Nat) : Point Op Ask → Bool
   | .block b rest _ => lengths[b]? == some rest.length
   | .lost => true
 
 /-- What the search has to know of two graphs in which the same blocks have the same numbers. A block that only the second one has matters when several others go to it, and can begin anywhere in
 the first one. `drops` says whether instructions can be missing in the second one. An instruction that is in both has the same variable for its result then. -/
 def hints {Op' Ask' : Type} (drops : Bool) (f : Function Op Ask) (g : Function Op' Ask') : Hints (Point Op Ask) (Point Op' Ask') :=
-  let lengths (blocks : List (Nat × Nat)) : HashMap Nat Nat := HashMap.ofList blocks
+  let lengths (blocks : List (Nat × Nat)) : TreeMap Nat Nat := TreeMap.ofList blocks
   let fl := lengths (f.blocks.map fun b => (b.id, b.instrs.length))
   let gl := lengths (g.blocks.map fun b => (b.id, b.instrs.length))
   let fb := blockMap f.blocks
@@ -98,7 +89,7 @@ def hints {Op' Ask' : Type} (drops : Bool) (f : Function Op Ask) (g : Function O
   let fv := f.live
   let gv := g.live
   let params := f.context.map Place.id ++ f.params.map (·.place.id)
-  let ways : HashMap Nat Nat := g.blocks.foldl (fun m b => b.last.successors.foldl (fun m s => m.insert s (m.getD s 0 + 1)) m) {}
+  let ways : TreeMap Nat Nat := g.blocks.foldl (fun m b => b.last.successors.foldl (fun m s => m.insert s (m.getD s 0 + 1)) m) {}
   { drops
     head := fun q => q.begins gl && match q with
       | .block b _ _ => fl.contains b || ways.getD b 0 > 1

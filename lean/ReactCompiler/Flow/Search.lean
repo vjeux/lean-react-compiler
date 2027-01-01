@@ -12,7 +12,7 @@ The second function goes first. Where it comes to a point at which ways come tog
 
 namespace ReactCompiler
 
-open Std (HashMap TreeMap TreeSet)
+open Std (TreeMap TreeSet)
 
 /-- What one has to tell of two charts. -/
 structure Hints (P Q : Type) where
@@ -207,7 +207,7 @@ def meet (a b : Facts N.Const) : Facts N.Const := Id.run do
 /-- The entries that were found, by the numbers of their points. -/
 structure Table (N : Known M) (P Q : Type) where
   entries : Array (State N P Q) := #[]
-  index : HashMap Nat (List Nat) := {}
+  index : TreeMap Nat (List Nat) := {}
 
 def Table.find (t : Table N P Q) (s : State N P Q) : Option Nat :=
   (t.index.getD (h.key s.right) []).find? fun i => match t.entries[i]? with
@@ -240,7 +240,7 @@ def run : Nat → List Nat → Table N P Q → Except (String × Option (State N
 def plan (N : Known M) : Except (String × Option (State N P Q)) (Plan N P Q) := do
   let unset := h.unset.filter (!c.params.contains ·)
   let start : State N P Q := trim h (.follow (Plan.first N c.params d.params unset) c.start d.start)
-  let t ← run c d h (h.fuel * h.fuel) [0] { entries := #[start], index := ({} : HashMap Nat (List Nat)).insert (h.key start.right) [0] }
+  let t ← run c d h (h.fuel * h.fuel) [0] { entries := #[start], index := ({} : TreeMap Nat (List Nat)).insert (h.key start.right) [0] }
   return {
     unset
     entries := t.entries

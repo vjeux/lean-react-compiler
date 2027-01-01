@@ -35,36 +35,23 @@ theorem steps_split {n k : Nat} (hk : k ≤ n) {c d : Conf (Tree.form M)} (h : S
 section
 variable {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {f : M.Fn}
 
-/-- A block that runs to its end does so with anything around it. -/
-theorem steps_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) {m : Nat} {v : Vars M} {w : M.World} (he : Steps P m e (bodyEnd f v w)) (hp : Plugged t below f c d) :
+/-- A block runs the same way with anything around it, as long as it isn't left. -/
+theorem steps_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) (hp : Plugged t below f c d) :
     ∃ d', Steps P n d d' ∧ Plugged t below f e d' := by
   induction h generalizing d with
   | zero => exact ⟨d, .zero, hp⟩
   | @succ n c c' e hs hr ih =>
-    have : ∃ k, Steps P k c' (bodyEnd f v w) := by
-      clear ih hp hs
-      induction hr with
-      | zero => exact ⟨m, he⟩
-      | succ h _ ih => obtain ⟨k, hk⟩ := ih he; exact ⟨k + 1, .succ h hk⟩
-    obtain ⟨k, hk⟩ := this
-    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs hk
+    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs (alive_steps hr he)
     obtain ⟨d', h₂, hp'⟩ := ih he hp₁
     exact ⟨d', .succ h₁ h₂, hp'⟩
 
 /-- The same as a run of the source, with what it remembers: the calls that are running are the same at the end. -/
-theorem goes_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) {m : Nat} {v : Vars M} {w : M.World} (he : Steps P m e (bodyEnd f v w)) (hp : Plugged t below f c d)
-    {o o₀ : Past mem} (hi : ∃ extra, o.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns c).length) :
-    ∃ d' o', Goes mem P (d, o) (d', o') ∧ Plugged t below f e d' ∧ (∃ extra, o'.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns e).length) := by
+theorem goes_plugged {n : Nat} {c e d : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) (hp : Plugged t below f c d) {o o₀ : Past mem} (hi : ∃ extra, o.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns c).length) :
+    ∃ d' o', Goes mem P n (d, o) (d', o') ∧ Plugged t below f e d' ∧ (∃ extra, o'.calls = extra ++ o₀.calls ∧ extra.length + 1 = (fns e).length) := by
   induction h generalizing d o with
   | zero => exact ⟨d, o, .here, hp, hi⟩
   | @succ n c c' e hs hr ih =>
-    have : ∃ k, Steps P k c' (bodyEnd f v w) := by
-      clear ih hp hs hi
-      induction hr with
-      | zero => exact ⟨m, he⟩
-      | succ h _ ih => obtain ⟨k, hk⟩ := ih he; exact ⟨k + 1, .succ h hk⟩
-    obtain ⟨k, hk⟩ := this
-    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs hk
+    obtain ⟨d₁, h₁, hp₁⟩ := step_plugged hp hs (alive_steps hr he)
     obtain ⟨d', o', h₂, hp', hi'⟩ := ih he hp₁ (inner_step hp hs h₁ hi)
     exact ⟨d', o', .next h₁ h₂, hp', hi'⟩
 
@@ -78,26 +65,27 @@ theorem past_after {c : Conf (Tree.form M)} {o : Past mem} : (o.after P c).kept 
     | exact h
     | exact .inl h
 
-theorem goes_past {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P x y) : y.2.kept = x.2.kept ∧ ∀ f t, x.2.made f t → y.2.made f t := by
+theorem goes_past {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y) : y.2.kept = x.2.kept ∧ ∀ f t, x.2.made f t → y.2.made f t := by
   induction h with
   | here => exact ⟨rfl, fun _ _ h => h⟩
   | next _ _ ih => exact ⟨ih.1.trans past_after.1, fun f t h => ih.2 f t (past_after.2 f t h)⟩
 
-theorem goes_later {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P x y) (ℓ : List (Ran M)) : Later P (x, ℓ) (y, ℓ) := by
+theorem goes_later {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y) (ℓ : List (Ran M)) : Later P (x, ℓ) (y, ℓ) := by
   induction h with
   | here => exact .here
   | next h _ ih => exact (Later.more .here (.step h)).trans P ih
 
 /-- Some steps of the source are steps with reuse, when what stands for something else isn't changed. -/
-theorem goes_star {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P x y) (hk : ∀ z, Goes mem P x z → ∀ t, x.2.kept t → mem.cell (z.1.world mem) t = mem.cell (x.1.world mem) t) :
+theorem goes_star {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y)
+    (hk : ∀ k z, Goes mem P k x z → ∀ t, x.2.kept t → mem.cell (z.1.world mem) t = mem.cell (x.1.world mem) t) :
     (reusing mem P).Star x y := by
   induction h with
   | here => exact .here
-  | @next c o c' y h hr ih =>
-    have h₁ : Goes mem P (c, o) (c', o.after P c) := .next h .here
-    refine .next (R := reusing mem P) (t := (c', o.after P c)) ⟨(c, o), .nothing, h, fun t ht => hk _ h₁ t ht, rfl⟩ (ih fun z hz t ht => ?_)
+  | @next _ c o c' y h hr ih =>
+    have h₁ : Goes mem P 1 (c, o) (c', o.after P c) := .next h .here
+    refine .next (R := reusing mem P) (t := (c', o.after P c)) ⟨(c, o), .nothing, h, fun t ht => hk _ _ h₁ t ht, rfl⟩ (ih fun k z hz t ht => ?_)
     have ht : o.kept t := by have := (past_after (P := P) (c := c) (o := o)).1; exact this ▸ ht
-    exact (hk z (.next h hz) t ht).trans (hk _ h₁ t ht).symm
+    exact (hk _ z (.next h hz) t ht).trans (hk _ _ h₁ t ht).symm
 
 /-! ## The variables of the function -/
 

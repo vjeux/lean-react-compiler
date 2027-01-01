@@ -126,25 +126,33 @@ theorem plugged_step {c d : Conf (Tree.form M)} (h : Plugged t below f c d) {d' 
       | ends => rw [hx] at hd; exact back h (by simp only [step, hx]) hd
       | stops => rw [hx] at hd; cases hd
 
-/-- A function that has come to its end, or to where nothing is known, goes no further. -/
-theorem over_rests {p : At M} (hp : Over p) {w : M.World} {n : Nat} {f' : M.Fn} {v : Vars M} {w' : M.World} (h : Steps P n ⟨.function f p w, []⟩ (bodyEnd f' v w')) : False := by
-  cases h with
-  | zero => exact hp
-  | succ h => cases p with
-    | inside => exact hp
-    | ends e => rw [step_ends (show turn (.ends e) = .ends e from rfl)] at h; cases h
-    | stops => rw [step_stops (show turn (.stops : At M) = .stops from rfl)] at h; cases h
+/-- The last function hasn't come to its end yet, or to where nothing is known. -/
+def Alive (c : Conf (Tree.form M)) : Prop := ∀ f p w, c = ⟨.function f p w, []⟩ → ¬Over p
 
-/-- A step of the body of a block that comes to its end later is one in the block. -/
-theorem step_plugged {c c' d : Conf (Tree.form M)} (h : Plugged t below f c d) (hc : step P c = .next c') {n : Nat} {v : Vars M} {w' : M.World}
-    (hr : Steps P n c' (bodyEnd f v w')) : ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
+theorem alive_next {c c' : Conf (Tree.form M)} (h : step P c = .next c') : Alive c := by
+  rintro f p w rfl hp
+  cases p with
+  | inside => exact hp
+  | ends e => rw [step_ends (show turn (.ends e) = .ends e from rfl)] at h; cases h
+  | stops => rw [step_stops (show turn (.stops : At M) = .stops from rfl)] at h; cases h
+
+theorem alive_steps {n : Nat} {c e : Conf (Tree.form M)} (h : Steps P n c e) (he : Alive e) : Alive c := by
+  cases h with
+  | zero => exact he
+  | succ h => exact alive_next h
+
+theorem alive_end (f : M.Fn) (v : Vars M) (w : M.World) : Alive (bodyEnd f v w) := by
+  intro _ _ _ h; cases h; exact id
+
+/-- A step of the body of a block that isn't at its end then is one in the block. -/
+theorem step_plugged {c c' d : Conf (Tree.form M)} (h : Plugged t below f c d) (hc : step P c = .next c') (hr : Alive c') : ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
   have back {ls ls'} (h : PluggedLayers t below f ls ls') {e w} (hc : goesBack P e w ls = .next c') (hd : step P d = goesBack P e w ls') :
       ∃ d', step P d = .next d' ∧ Plugged t below f c' d' := by
     obtain ⟨c₁, d₁, h₁, h₂, h₃⟩ := goesBack_plugged (P := P) h e w
     rw [hc] at h₁; cases h₁
     rcases h₃ with h₃ | ⟨⟨p, rfl, hp⟩, _⟩
     · exact ⟨d₁, hd.trans h₂, h₃⟩
-    · exact (over_rests hp hr).elim
+    · exact (hr _ _ _ rfl hp).elim
   cases h with
   | @self now around v w hf =>
     have ho := turn_out t (now := now) (around := around) (v := v) hf.2.1
@@ -206,21 +214,21 @@ def Outside (c : Conf (Tree.form M)) : Prop := ∀ fp ∈ fns c, openAt fp.2 = [
 def Free (c : Conf (Tree.form M)) : Prop := ∀ fp ∈ fns c, FreeAt fp.2
 
 /-- What holds of the places of all functions that are running holds after a step, when it's so for a function that begins, after a turn, and when an instruction has ended. -/
-theorem fns_step {S : At M → Prop} {c c' : Conf (Tree.form M)} (h : ∀ fp ∈ fns c, S fp.2) (hs : step P c = .next c')
-    (enter : ∀ g f vs u, c.now = .instr g → M.step g = .calls f vs u → S ((Tree.form M).enter (P f) vs)) (hturn : ∀ f p w p', c.now = .function f p w → turn p = .goes p' → S p')
-    (hafter : ∀ p e, S p → S (after p e)) : ∀ fp ∈ fns c', S fp.2 := by
-  have back {e w b} (h : ∀ fp ∈ layerFns b, S fp.2) (hs : goesBack P e w b = .next c') : ∀ fp ∈ fns c', S fp.2 := by
+theorem fns_step {S : M.Fn → At M → Prop} {c c' : Conf (Tree.form M)} (h : ∀ fp ∈ fns c, S fp.1 fp.2) (hs : step P c = .next c')
+    (enter : ∀ g f vs u, c.now = .instr g → M.step g = .calls f vs u → S f ((Tree.form M).enter (P f) vs))
+    (hturn : ∀ f p w p', c.now = .function f p w → turn p = .goes p' → S f p') (hafter : ∀ f p e, S f p → S f (after p e)) : ∀ fp ∈ fns c', S fp.1 fp.2 := by
+  have back {e w b} (h : ∀ fp ∈ layerFns b, S fp.1 fp.2) (hs : goesBack P e w b = .next c') : ∀ fp ∈ fns c', S fp.1 fp.2 := by
     rcases goesBack_fns hs with h' | ⟨f, p, rest, h', h''⟩
     · rw [h']; exact h
     · rw [h'']; rw [h'] at h
       intro fp hfp
       rcases List.mem_cons.1 hfp with rfl | hfp
-      · exact hafter p e (h _ List.mem_cons_self)
+      · exact hafter f p e (h _ List.mem_cons_self)
       · exact h fp (List.mem_cons_of_mem _ hfp)
   obtain ⟨now, b⟩ := c
   cases now with
   | function f p w =>
-    have hb : ∀ fp ∈ layerFns b, S fp.2 := fun fp hfp => h fp (List.mem_cons_of_mem _ hfp)
+    have hb : ∀ fp ∈ layerFns b, S fp.1 fp.2 := fun fp hfp => h fp (List.mem_cons_of_mem _ hfp)
     cases hx : turn p with
     | goes p' =>
       rw [step_goes hx] at hs; cases hs
@@ -248,7 +256,7 @@ theorem fns_step {S : At M → Prop} {c c' : Conf (Tree.form M)} (h : ∀ fp ∈
 /-- A block calls only functions that have no blocks. -/
 theorem free_step (hflat : ∀ f, stmtsFlat (P f).body = true) {c c' : Conf (Tree.form M)} (h : Free c) (hs : step P c = .next c')
     (hcalls : ∀ g f vs u, c.now = .instr g → M.step g = .calls f vs u → stmtsBlocks (P f).body = []) : Free c' := by
-  refine fns_step h hs (fun g f vs u hg hc => ⟨?_, rfl, hflat f, rfl⟩) (fun f p w p' hn ht => ?_) fun p e h => h.after e
+  refine fns_step (S := fun _ p => FreeAt p) h hs (fun g f vs u hg hc => ⟨?_, rfl, hflat f, rfl⟩) (fun f p w p' hn ht => ?_) fun _ p e h => h.after e
   · show stmtsBlocks (P f).body ++ [] = []; rw [hcalls g f vs u hg hc]; rfl
   · obtain ⟨now, b⟩ := c
     simp only at hn; subst hn
@@ -265,8 +273,8 @@ theorem outside_step {c c' : Conf (Tree.form M)} (h : Outside c) (hc : ∀ fp �
     split
     · next hp => rw [hp] at this; exact this.2
     · trivial
-  have := fns_step (S := fun p => openAt p = [] ∧ match p with | .inside _ around _ => framesFlat around = true | _ => True) hflat hs
-    (fun g f vs u _ _ => ⟨rfl, rfl⟩) (fun f p w p' hn ht => ?_) fun p e hp => ?_
+  have := fns_step (S := fun _ p => openAt p = [] ∧ match p with | .inside _ around _ => framesFlat around = true | _ => True) hflat hs
+    (fun g f vs u _ _ => ⟨rfl, rfl⟩) (fun f p w p' hn ht => ?_) fun _ p e hp => ?_
   · exact fun fp hfp => (this fp hfp).1
   · obtain ⟨now, b⟩ := c
     simp only at hn; subst hn

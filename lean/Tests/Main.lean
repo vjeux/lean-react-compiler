@@ -1,5 +1,6 @@
 import Tests.Fixtures
 import Tests.Random
+import Tests.Passes
 import Tests.Runs
 
 /-!
@@ -9,6 +10,7 @@ import Tests.Runs
 - `lake exe react-compiler-check print <file.js>` prints a script with the functions that come out.
 - `lake exe react-compiler-check random <first> <count>` does the same as `runs` with functions that are made by chance. Each has a number, and the same number gives the same function.
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
+- `lake exe react-compiler-check flow <directory>` runs the passes of control flow on all of these, and counts what the check refuses.
 -/
 
 open Tests
@@ -41,8 +43,9 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["random", first, count] => Random.main (first.toNat?.getD 0) (count.toNat?.getD 0)
   | ["fixtures", dir] => Fixtures.main dir
+  | ["flow", dir] => Passes.main dir
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>"
     return 2
 where
   /-- The functions of a script as graphs, and what comes out for each. It says which ones are left alone. -/
