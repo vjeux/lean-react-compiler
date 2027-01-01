@@ -103,11 +103,22 @@ def asGraph (c : Config M H) (f : Ref) (fn : Fn) (g : Graph.Function Op Ask) : C
   let σ := set σ n%"FormalParameters" (.enum n%"hidden")
   { c with store := set σ n%"Environment" (.enum n%"hidden") }
 
+/-- After so many steps the run looks whether what belonged to a function of the program alone still does. `running` doesn't ask that, and `Setting.meaning` does. -/
+def lookEvery : Nat := 50000
+
+/-- What belongs to functions of the program alone. -/
+def owned {P : Machine.Program} {F : ReactCompiler.Form (running M P H)} (c : Conf F) : List Ref :=
+  let σ : M.Store := match c.now with | .instr (g : Config M H) => g.store | .function _ _ (w : World M H) => w.store
+  (List.range σ.size).filter (isOwn σ)
+
 /-- The run of whoever uses the functions. -/
-partial def steps {P : Machine.Program} {F : ReactCompiler.Form (running M P H)} (P' : ReactCompiler.Program F) (c : Conf F) (n : Nat := 0) : Except String (End (Value M) × World M H) :=
+partial def steps {P : Machine.Program} {F : ReactCompiler.Form (running M P H)} (P' : ReactCompiler.Program F) (c : Conf F) (n : Nat := 0) (own : List Ref := []) :
+    Except String (End (Value M) × World M H) :=
   if n > budget then .error (match c.now with | .instr g => s!"no end at {place g}" | .function f _ _ => s!"no end in function {@toString Nat _ f}") else
+  let now := if n % lookEvery == 0 then owned c else own
+  if n % lookEvery == 0 && !(own.all (Std.HashSet.ofList now).contains) then .error "something doesn't belong to a function any more" else
   match ReactCompiler.step P' c with
-  | .next c => steps P' c (n + 1)
+  | .next c => steps P' c (n + 1) now
   | .ended e w => .ok (e, w)
   | .needs g _ => .error s!"waits at {place g}"
   | .stopped => .error (match c.now with

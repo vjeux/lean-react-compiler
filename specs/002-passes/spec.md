@@ -359,7 +359,7 @@ What it doesn't see: the order of the instructions in a region, but for what Rea
 - `await`, `new.target`, `import.meta`, a tagged template, `debugger`, and syntax that `lower` has no instruction for.
 - A step of ECMA-262 that lean-web doesn't have, or of which lean-web-facts has no proof that it does the same wherever the objects are.
 - There are as many execution contexts as the machine allows, one in another: the compiler can make that less deep.
-- Something that belonged to a function of the program alone doesn't any more. A search through the instructions of all algorithms found only those that make a function object, an execution context or an Environment Record where it's written whose it is. That isn't a proof, and the tests don't look for this stop: they run `def ReactCompiler.Code.running`, which leaves it out.
+- Something that belonged to a function of the program alone doesn't any more. A search through the instructions of all algorithms found only those that make a function object, an execution context or an Environment Record where it's written whose it is. That isn't a proof. The tests run `def ReactCompiler.Code.running`, which doesn't ask for this, but every so often they look at the whole store (`Tests.lookEvery`). In 5,000 random functions and the scripts of `tests/runs` nothing stopped to belong to a function, with a look after every 5,000 steps.
 - Somebody uses an object that says it is *undefined* (`document.all`, Annex B.3.6).
 - A variable that has no value is read, or a place is reached that can't be: `lower` makes neither.
 
