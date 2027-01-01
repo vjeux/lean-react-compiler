@@ -149,6 +149,28 @@ theorem outside {c t : Config S.M S.H} (hF : Hides F c.store) (host : HostGoes S
       · exact .inr ⟨d, t'', h₁, by rw [h, h₂, Option.map_some, ← hd ch t'' h₂, Config.onto_over], hu', hd ch t'' h₂⟩
   | stop => rw [hx] at hc; exact absurd rfl hc
 
+variable (S) in
+/-- The instruction of a graph goes some steps outside of the functions, and what belongs to a function still does after each. -/
+inductive Walks : Config S.M S.H → Config S.M S.H → Prop where
+  | here {c} : Walks c c
+  | next {c c' d} (h : goOn (keeping c.store) S.P c = .next c') (own : ∀ r, isOwn c.store r = true → isOwn c'.store r = true) (hr : Walks c' d) : Walks c d
+
+/-- spec 002 FR3: as far as the instruction of a graph goes outside of the functions, a text in which the same is going on comes, too. -/
+theorem walks_beside (host : HostGoes S.H S.H (fun _ _ => Eq) F (S.moved F) HR) (lasts : Facts.GoesOn HR) {below : List (Frame S.M.toSorts)} (hj : isRunning n%"ParseJSON" below = false)
+    {c d : Config S.M S.H} (h : S.Walks c d) : ∀ {t : Config S.M S.H}, Hides F c.store → Under F (S.moved F) HR c t →
+    ∃ t', Facts.Comes S.P S.H (t.over below) (t'.over below) ∧ Hides F d.store ∧ Under F (S.moved F) HR d t' ∧ returnsTo t'.frames 0 = returnsTo t.frames 0 := by
+  induction h with
+  | here => exact fun hF ht => ⟨_, .here, hF, ht, rfl⟩
+  | next h own _ ih =>
+    intro t hF ht
+    have := outside hF host lasts ht (by rw [h]; exact nofun) hj
+    rw [h] at this
+    generalize hs : Machine.step S.P S.H (t.over below) = y at this
+    cases this with
+    | next hu hd =>
+      obtain ⟨t', hr, hF', hu', hd'⟩ := ih (hF.later own) hu
+      exact ⟨t', .next hs hr, hF', hu', hd'.trans hd⟩
+
 end Setting
 
 end ReactCompiler.Code
