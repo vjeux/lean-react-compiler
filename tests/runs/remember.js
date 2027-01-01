@@ -1,0 +1,109 @@
+"use strict";
+// Components that remember blocks, each rendered several times. What is shown has to be the same as without a cache. A script has no imports, so these functions stand for React: it gives
+// the caches in the order in which a render asks for them, and all places of a new one have the same in them.
+let caches = [], next = 0, states = [], nextState = 0;
+function _c(n) { if (next === caches.length) caches.push(Array(n).fill(caches)); return caches[next++]; }
+function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+function useState(x) { const i = nextState++; if (!(i in states)) states[i] = typeof x === "function" ? x() : x; return [states[i], (y) => { states[i] = typeof y === "function" ? y(states[i]) : y; }]; }
+function jsx(type, props, key) { return { type, props, key }; }
+const jsxs = jsx;
+const show = (x) => x === null || x === undefined || typeof x === "boolean" ? "" : Array.isArray(x) ? x.map(show).join("") : typeof x === "object" ?
+  typeof x.type === "function" ? show(x.type(x.props)) : "<" + x.type + Object.keys(x.props).filter((k) => k !== "children").map((k) => " " + k + "=" + (typeof x.props[k] === "function" ? "f" : String(x.props[k]))).join("") + ">" + show(x.props.children) + "</>" :
+  Object.is(x, -0) ? "-0" : String(x);
+// `events` are done with what was shown, and then it's rendered again.
+function render(C, list, events = () => {}) {
+  caches = []; states = [];
+  const out = [];
+  for (const props of list) {
+    next = 0; nextState = 0;
+    try { const x = C(props); out.push(show(x)); events(x, props); } catch (e) { out.push("throws " + e.name); }
+  }
+  print(C.name + " " + out.join(" | "));
+}
+
+function Box({ a, b }) { const box = [a, b]; return jsx("p", { children: box }); }
+render(Box, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 2, b: 2 }, { a: 2, b: 3 }]);
+
+// `===` takes these for the same, and no others.
+function Zero({ x }) { const box = { x }; return jsx("p", { children: 1 / box.x }); }
+render(Zero, [{ x: 0 }, { x: -0 }, { x: -0 }, { x: 0 }, { x: NaN }, { x: NaN }, { x: 1n }, { x: "0" }]);
+
+function Counter({ step }) { const [n, set] = useState(0); return jsx("button", { onClick: () => set((m) => m + step), children: n }); }
+render(Counter, [{ step: 1 }, { step: 1 }, { step: 5 }, { step: 5 }], (x) => x.props.onClick());
+
+function Names({ items, title = "Names" }) {
+  const left = items.filter((i) => !i.done);
+  return jsxs("ul", { title, children: [items.map((i) => jsx("li", { children: i.name }, i.name)), left.length > 0 && jsxs("b", { children: [left.length, " left"] })] });
+}
+const some = [{ name: "a", done: true }, { name: "b" }], more = [...some, { name: "c" }];
+render(Names, [{ items: some }, { items: some }, { items: more }, { items: more, title: "All" }, { items: some.slice(0, 1), title: "All" }]);
+
+// A block that is only there sometimes, and a variable that it writes.
+function Maybe({ a, b }) {
+  let text = "none";
+  if (a) { const parts = [a, b]; text = jsx("i", { children: parts }); }
+  return jsx("p", { children: text });
+}
+render(Maybe, [{ a: 1, b: 2 }, { a: 0, b: 2 }, { a: 1, b: 2 }, { a: 1, b: 3 }, { a: null, b: 3 }]);
+
+// It ends in a block.
+function Early({ a, b }) {
+  const parts = [];
+  if (!a) return jsx("i", { children: b });
+  parts.push(a);
+  return jsx("p", { children: parts });
+}
+render(Early, [{ a: 0, b: 1 }, { a: 0, b: 2 }, { a: 1, b: 2 }, { a: 1, b: 2 }, { a: 0, b: 2 }]);
+
+// An object that several instructions make together.
+function Together({ a, b }) {
+  const o = { a }, l = [o];
+  o.b = b;
+  l.push(b);
+  return jsx("p", { title: o.b, children: [l[0].a, l[1]] });
+}
+render(Together, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 1, b: 3 }, { a: 4, b: 3 }]);
+
+// Something in a block throws, and the next time it doesn't.
+function Throws({ x }) { const name = [x.name]; return jsx("p", { children: name }); }
+render(Throws, [{ x: { name: "a" } }, { x: null }, { x: { name: "a" } }, { x: null }]);
+
+// What a component depends on can be the very value that an empty cache has.
+function Anything({ x }) { const box = [x === caches, 1]; return jsx("p", { children: [String(box[0]), jsx("i", { children: typeof x })] }); }
+render(Anything, [{ x: 1 }, { x: 1 }]); { caches = []; render(Anything, [{ x: undefined }, { x: undefined }]); }
+
+// Hooks of its own, each with a cache.
+function useList(n) { const list = []; for (let i = 0; i < n; i++) list.push(i * n); const [first] = useState(n); return { list, first }; }
+function Two({ n, m }) { const a = useList(n), b = useList(m); return jsxs("p", { children: [a.list, b.list, a.first, b.first] }); }
+render(Two, [{ n: 1, m: 2 }, { n: 2, m: 2 }, { n: 2, m: 3 }, { n: 2, m: 3 }]);
+
+// A block that ends the function early, so that what it returns is remembered, too.
+function Late({ a, b }) {
+  const parts = [a];
+  if (b) { parts.push(b); return parts; }
+  parts.push("no b");
+  return parts.concat(1);
+}
+render(Late, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 1, b: 0 }, { a: 1, b: 0 }, { a: 2, b: 0 }]);
+
+// The rest of an object is a new object, and the block writes variables that are declared outside of it.
+function Rest({ kind, ...props }) { const [first, ...others] = [props.x, props.y]; return jsx(kind, { ...props, children: [first, others] }); }
+render(Rest, [{ kind: "b", x: 1, y: 2 }, { kind: "b", x: 1, y: 3 }, { kind: "i", x: 1, y: 3 }]);
+
+// Blocks in both parts of a `try`, which are read in another order.
+function Tries({ x }) { try { const name = [x.name]; return jsx("p", { children: name }); } catch { return jsx("i", { children: "nothing" }); } }
+render(Tries, [{ x: { name: "a" } }, { x: null }, { x: null }, { x: { name: "b" } }]);
+
+// A variable that a function captures and that is written later. What gives it isn't remembered, and the rest is.
+function Later({ a, b }) {
+  let n = 0;
+  const add = () => { n += a; return n; };
+  const list = [a, b];
+  return jsxs("p", { children: [jsx("i", { children: list }), add(), add()] });
+}
+render(Later, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 3, b: 2 }]);
+
+// A parameter is a part of what a block gives.
+function useText(x, y) { const isLong = [x].length > y.n; return [useState(x)[0], [x, isLong]]; }
+function Texts(props) { const [a, b] = useText(props.x, props); return jsx("p", { children: [a, b[0], String(b[1])] }); }
+render(Texts, [{ x: "a", n: 0 }, { x: "b", n: 0 }, { x: "b", n: 3 }]);

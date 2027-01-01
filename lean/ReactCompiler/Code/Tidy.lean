@@ -94,14 +94,18 @@ partial def rename (names : HashMap String String) : Visit Id where
 partial def renameFunc (names : HashMap String String) (f : Func) : Func := (rename names).func f
 end
 
-/-- Gives variables their own names back. In the block that declares one, nothing else may have that name. -/
+/-- Gives variables their own names back. Two variables can have the same name when none is used where the other one hides it. -/
 def restore (originals : HashMap String String) (f : Func) : Func :=
   let (_, seen) := (lookFunc [] f false).run {}
   let wanted := (originals.toList.filter fun (y, x) => x != y).mergeSort fun a b => a.1 ≤ b.1
-  let (names, _) := wanted.foldl (init := (({} : HashMap String String), seen.uses)) fun (names, uses) (y, x) =>
-    match seen.region[y]? with
-    | none => (names, uses)
-    | some p => if uses.any fun (z, q) => z == x && p.isPrefixOf q then (names, uses) else (names.insert y x, uses.map fun (z, q) => (if z == y then x else z, q))
+  let names := wanted.foldl (init := ({} : HashMap String String)) fun names (y, x) => match seen.region[y]? with
+    | none => names
+    | some p =>
+      let own := seen.uses.filterMap fun (z, q) => if z == y then some q else none
+      let hides := seen.uses.any fun (z, q) => z != y && names.getD z z == x && match seen.region[z]? with
+        | none => p.isPrefixOf q
+        | some r => r.isPrefixOf p && p.isPrefixOf q || p.isPrefixOf r && own.any r.isPrefixOf
+      if hides then names else names.insert y x
   renameFunc names f
 
 /-! ## Names of functions -/
@@ -254,9 +258,37 @@ partial def shortenFunc (f : Func) : Func :=
 end
 end
 
-/-- `originals` has the name in the source for each name here. -/
-def run (originals : HashMap String String) (f : Func) : Func :=
+/-! ## What a block gives -/
+
+/-- `const t = $[1]; const x = t;` is `const x = $[1];`. Says which names have become which. -/
+partial def join (count : HashMap String Nat) : List Stmt → StateM (List (String × String)) (List Stmt)
+  | .decl .const [.slot (.target (.name t)) (some (.member (.name d) false (.computed (.num i))))] :: .decl .const [.slot (.target (.name x)) (some (.name t'))] :: ss => do
+    let e : Expr := .member (.name d) false (.computed (.num i))
+    if t == t' && count.getD t 0 == 2 then
+      modify ((t, x) :: ·)
+      return .decl .const [.slot (.target (.name x)) (some e)] :: (← join count ss)
+    else return .decl .const [.slot (.target (.name t)) (some e)] :: (← join count (.decl .const [.slot (.target (.name x)) (some (.name t'))] :: ss))
+  | s :: ss => return s :: (← join count ss)
+  | [] => return []
+
+partial def joinVisit (count : HashMap String Nat) : Visit (StateM (List (String × String))) where
+  expr e := (joinVisit count).inExpr e
+  stmt s := (joinVisit count).inStmt s
+  stmts ss := do join count (← ss.mapM (joinVisit count).stmt)
+  target e := match e with
+    | .name x => return .name x
+    | e => (joinVisit count).inExpr e
+
+/-- `originals` has the name in the source for each name here, and `like` a name that one should be like: what a block gives is called the same within it. -/
+def run (originals like : HashMap String String) (f : Func) : Func :=
   let f := shortenFunc (occurrences f) f
-  unwrapFunc (restore originals f)
+  let count := occurrences f
+  let ((body : List Stmt), joined) := (do join count (← f.body.mapM (joinVisit count).stmt) : StateM _ _).run []
+  let originals := like.fold (init := originals) fun m y n =>
+    let x := match joined.lookup y with
+      | some x => originals.getD x x
+      | none => originals.getD n n
+    (m.insert y x).insert n x
+  unwrapFunc (restore originals { f with body })
 
 end ReactCompiler.Code.Tidy

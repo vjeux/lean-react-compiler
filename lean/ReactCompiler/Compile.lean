@@ -180,13 +180,17 @@ structure Remembering where
   guide : Blocks.Guide
   blocks : List Nat
 
-/-- As many of its blocks as the check accepts, from the first one to the last one. -/
-def remember (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) : Remembering :=
+/-- None of its blocks. -/
+def forget (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) : Remembering :=
+  let (versions, tree, guide) := withBlocks named role t (fun _ => false) true
+  { versions, tree, guide, blocks := [] }
+
+/-- As many of its blocks as the check accepts, from the first one to the last one. `fits` says whether a tree can be written as text. -/
+def remember (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (fits : Tree.Function Op Ask → Bool := fun _ => true) : Remembering :=
   let try_ (bs : List Nat) : Option Remembering := [true, false].findSome? fun alsoGiven =>
     let (versions, tree, guide) := withBlocks named role t bs.contains alsoGiven
-    if Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
-  let plain : Remembering := let (versions, tree, guide) := withBlocks named role t (fun _ => false) true; { versions, tree, guide, blocks := [] }
-  ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) plain
+    if fits tree && Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
+  ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) (forget named role t)
 
 /-! ## The whole compiler, between the graphs and the trees -/
 
