@@ -52,16 +52,20 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `lakefile.toml` has one `require`; TODO the theorems of both ends (spec 002 FR3) | proof |
+| FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
 | FR2, FR3 | `def ReactCompiler.Safe` and `def ReactCompiler.Exact` for any meaning and any user of the functions, `theorem ReactCompiler.Exact.safe`, `theorem ReactCompiler.Covers.trans`; TODO the two for the machine, `theorem ReactCompiler.Safe.exact`; TODO the three components of the README as examples: `Zero` is refused, `Same` and `Effect` are safe and not exact | proof, unit |
 | FR4 | TODO `theorem ReactCompiler.compile_safe`, `def ReactCompiler.Relied` | proof |
 | FR5 | TODO `theorem ReactCompiler.same_dependency` | proof |
 | FR6, FR7 | TODO spec 002 | proof |
 | FR8 | TODO `lean/ReactCompiler/Rules.lean`; TODO a program for each rule that breaks it | proof, conformance |
-| FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal; TODO the match on instructions has no default case | proof |
+| FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal, and `def ReactCompiler.Code.Op.plan` one for each instruction: those that have no meaning yet stop | proof |
 | FR10 | TODO `lake exe react-compiler-check fixtures` | conformance |
 
 ## Decision log
+
+### DEC-4 — JSX is what Babel makes of it
+
+ECMA-262 has no JSX. What it means is what Babel's automatic runtime makes of it: calls of `jsx` and `jsxs` from `react/jsx-runtime`. So the input has these calls, and the compiler takes them for React Compiler's `JsxExpression`. The output has them, too, and whoever wants JSX there can have it printed. A reader for JSX itself can come later. Coordinator's decision, Dec 31 2026.
 
 ### DEC-3 — What can't be proved is named
 
