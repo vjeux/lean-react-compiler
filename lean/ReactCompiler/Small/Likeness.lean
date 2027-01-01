@@ -8,6 +8,7 @@ The objects can be elsewhere, and there can be garbage on either side.
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code
 
 /-! ## Which object is which -/

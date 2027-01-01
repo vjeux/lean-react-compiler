@@ -11,6 +11,7 @@ functions as graphs, as the text that comes out when these graphs are made trees
 
 namespace Tests
 
+open Facts.Memory (World world)
 open Ecma Ecma.Machine Facts.Syntax
 open ReactCompiler ReactCompiler.Code
 open Facts (Source)

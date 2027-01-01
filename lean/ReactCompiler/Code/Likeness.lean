@@ -11,7 +11,7 @@ with two such worlds is alike again (`likeness_lawful`). Behind it is lean-web-f
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 /-! ## The parts of a step -/
 
@@ -369,7 +369,7 @@ theorem going_steps {m : Match} {g h : Config S.M S.H} (hg : S.likeness.going m 
   · have hh' : S.GoesOn h := fun n x hx => hg (c ++ n) x (hc.append hx)
     rw [step_eq hg, step_eq hh']
     have there := (hg [] g rfl).2
-    have has := go_has S.plain S.cells S.inside g
+    have has := go_has S.plain S.cells S.answers S.keeps g
     have frames : Chain Moves c g.frames h.frames := Chain.map (f := Config.frames) (fun F hF _ _ h => Moved.activations h hF) hc
     have := chain_moves hc hg
     revert this there has

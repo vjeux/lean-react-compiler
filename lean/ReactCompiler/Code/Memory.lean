@@ -11,7 +11,7 @@ the instructions of JavaScript keep to the laws that the blocks rest on (`footin
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 /-! ## Which objects are in something -/
 
@@ -83,6 +83,37 @@ theorem mem_says {σ : M.Store} {r t : Ref} (h : t ∈ Holds.refs (saysOf σ r))
 
 end
 
+/-- What is at an address that the store has given out. In a store that a run makes that is always a cell. -/
+def placeAt {M : Model} (σ : M.Store) (r : Ref) : Option (Option (Cell M)) := if Nat.blt r (next σ) then some (cellAt σ r) else none
+
+theorem place_has {M : Model} {σ : M.Store} {r : Ref} : placeAt σ r ≠ none ↔ Has σ r := by
+  unfold placeAt
+  split
+  · next h => exact ⟨fun _ => Nat.blt_eq.mp h, fun _ => Option.some_ne_none _⟩
+  · next h => exact ⟨fun h => absurd rfl h, fun h' => absurd (Nat.blt_eq.mpr h') h⟩
+
+theorem place_some {M : Model} {σ : M.Store} {r : Ref} (h : Has σ r) : placeAt σ r = some (cellAt σ r) := ite_eq_left (Nat.blt_eq.mpr h)
+
+theorem place_eq {M : Model} {σ : M.Store} {r : Ref} {x : Option (Cell M)} (h : placeAt σ r = some x) : cellAt σ r = x := by
+  unfold placeAt at h
+  split at h
+  · exact Option.some.inj h
+  · cases h
+
+instance {X : Type} [Holds X] : Holds (Option X) where
+  on s x := x.map (Holds.on s)
+  refs x := x.elim [] Holds.refs
+  on_id x := by cases x <;> simp [Holds.on_id]
+  on_on s t x := by cases x <;> simp [Holds.on_on]
+  on_congr {s t x} h := by
+    cases x with
+    | none => rfl
+    | some x => exact congrArg some (Holds.on_congr h)
+  refs_on s x := by
+    cases x with
+    | none => rfl
+    | some x => exact Holds.refs_on s x
+
 namespace Setting
 
 variable (S : Setting)
@@ -90,19 +121,19 @@ variable (S : Setting)
 /-- spec 001 FR2: the objects of a JavaScript program. -/
 def memory : Memory S.meaning where
   Ref := Ref
-  Cell := Cell S.M
+  Cell := Option (Cell S.M)
   Rest := Rest S.M S.H
-  cell (w : World S.M S.H) := cellAt w.store
+  cell (w : World S.M S.H) := placeAt w.store
   rest (w : World S.M S.H) := restOf w
   world (g : Config S.M S.H) := world g
   onValue s v := onVal (S := S.M.toSorts) s v
-  onCell s x := Cell.on (M := S.M) s x
+  onCell s x := Holds.on (X := Option (Cell S.M)) s x
   onRest s a := Holds.on (X := Rest S.M S.H) s a
   onWaiting s (g : Config S.M S.H) := { g with frames := Holds.on s g.frames }
 
 variable {S}
 
-theorem has_memory {w : World S.M S.H} {r : Ref} : S.memory.Has w r ↔ Has w.store r := has_iff.symm
+theorem has_memory {w : World S.M S.H} {r : Ref} : S.memory.Has w r ↔ Has w.store r := place_has
 
 theorem with_iff {T : Ref → Prop} {u w : World S.M S.H} {r : Ref} : with_ S.memory T u w r ↔ AndNew T u.store w.store r :=
   or_congr Iff.rfl (and_congr (not_congr (has_memory (w := u))) (has_memory (w := w)))
@@ -118,12 +149,16 @@ theorem closed_iff {T : Ref → Prop} {w : World S.M S.H} : S.memory.Closed T w 
   constructor
   · intro h
     have hr := (only_iff (X := Rest S.M S.H)).1 h.rest
-    refine ⟨fun hr hx => (only_iff (X := Cell S.M)).1 (h.cells hr hx), fun r hr' => hr r ?_, hr _ ?_, fun r hr' => hr r ?_⟩
+    refine ⟨fun {r x} hr hx => ?_, fun r hr' => hr r ?_, hr _ ?_, fun r hr' => hr r ?_⟩
+    · exact (only_iff (X := Option (Cell S.M))).1 (h.cells hr (x := some x) (by rw [← hx]; exact place_some (S.cells.below (by rw [hx]; exact Option.some_ne_none _))))
     · exact List.mem_append_left _ (List.mem_flatMap.2 ⟨_, List.mem_map_of_mem hr', List.mem_cons_self ..⟩)
     · exact List.mem_append_right _ (List.mem_cons_self ..)
     · exact List.mem_append_right _ (List.mem_cons_of_mem _ hr')
   · rintro ⟨hs, hw⟩
-    refine ⟨fun hr hx => (only_iff (X := Cell S.M)).2 (hs hr hx), (only_iff (X := Rest S.M S.H)).2 fun r hr => ?_⟩
+    refine ⟨fun {r x} hr hx => (only_iff (X := Option (Cell S.M))).2 fun t ht => ?_, (only_iff (X := Rest S.M S.H)).2 fun r hr => ?_⟩
+    · cases x with
+      | none => cases ht
+      | some x => exact hs hr (place_eq hx) t ht
     rcases List.mem_append.1 hr with hr | hr
     · obtain ⟨p, hp, hr⟩ := List.mem_flatMap.1 hr
       obtain ⟨c, hc, rfl⟩ := List.mem_map.1 hp
@@ -137,7 +172,7 @@ theorem closed_iff {T : Ref → Prop} {w : World S.M S.H} : S.memory.Closed T w 
 
 theorem stays_memory {T : Ref → Prop} {u w : World S.M S.H} (h : Stays T u w) : S.memory.Stays T u w where
   closed := by rw [with_memory]; exact closed_iff.2 ⟨h.store.cells, h.world⟩
-  others r hr ht := h.store.others r (has_memory.1 hr) ht
+  others r hr ht := (place_some (h.store.has r (has_memory.1 hr))).trans ((congrArg some (h.store.others r (has_memory.1 hr) ht)).trans (place_some (has_memory.1 hr)).symm)
 
 /-- Which objects are in a value. -/
 theorem value_only {T : Ref → Prop} {v : Value S.M} : Only S.memory.onValue T v ↔ ∀ r ∈ v.refs, T r := only_iff (X := Value S.M)
@@ -152,7 +187,7 @@ theorem step_gone {T : Ref → Prop} {g : Config S.M S.H} (hf : ∀ r ∈ Holds.
   rcases step_go g with h | h
   · rw [h]
     obtain ⟨hs, hw⟩ := closed_iff.1 hc
-    exact go_inside S.plain S.cells S.inside hf hs hw
+    exact go_inside S.plain S.cells S.answers S.keeps hf hs hw
   · rw [h]; trivial
 
 /-! ## What an instruction looks at -/
@@ -169,7 +204,7 @@ def worlds : Footing S.memory where
   holds T (g : Config S.M S.H) := ∀ r ∈ Holds.refs g.frames, T r
   sees _ _ := True
   meets := Meets
-  going s V (g : Config S.M S.H) (h : Config S.M S.H) := h.frames = Holds.on s g.frames ∧ (∀ r, V r → cellAt h.store (s r) = (cellAt g.store r).map (Holds.on s)) ∧ Meets s (restOf (world g)) (restOf (world h))
+  going s V (g : Config S.M S.H) (h : Config S.M S.H) := h.frames = Holds.on s g.frames ∧ (∀ r, V r → placeAt h.store (s r) = (placeAt g.store r).map (Holds.on s)) ∧ Meets s (restOf (world g)) (restOf (world h))
   waiting s (g : Config S.M S.H) (h : Config S.M S.H) := h.frames = Holds.on s g.frames
 
 /-- In every world in which these objects are the same, `g` makes the same step. -/
@@ -194,23 +229,23 @@ theorem steps_footing {s : Ref → Ref} {V : Ref → Prop} {g h : Config S.M S.H
 theorem footing_lawful : S.footing.Lawful where
   value_id v := Holds.on_id (X := Value S.M) v
   value_comp s t v := Holds.on_on (X := Value S.M) s t v
-  cell_id x := Holds.on_id (X := Cell S.M) x
-  cell_comp s t x := Holds.on_on (X := Cell S.M) s t x
+  cell_id x := Holds.on_id (X := Option (Cell S.M)) x
+  cell_comp s t x := Holds.on_on (X := Option (Cell S.M)) s t x
   rest_id x := Holds.on_id (X := Rest S.M S.H) x
   waiting_id g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_id g.frames)
   waiting_comp s t g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_on s t g.frames)
   going_self V g := by
     refine ⟨(Holds.on_id g.frames).symm, fun r _ => ?_, (restOf (world g)).context, [], [], (List.append_nil _).symm, ?_, rfl, rfl⟩
-    · cases h : cellAt g.store r with
+    · cases h : placeAt g.store r with
       | none => exact h
       | some x => exact h.trans (congrArg some (Holds.on_id x).symm)
     · rw [List.append_nil]
       refine ((List.map_congr_left fun p _ => ?_).trans (List.map_id' _)).symm
       exact congrArg (Prod.mk p.1) (Holds.on_id p.2)
   value_only v := only_occurs (X := Value S.M) v
-  cell_only x := only_occurs (X := Cell S.M) x
+  cell_only x := only_occurs (X := Option (Cell S.M)) x
   value_occurs h := occurs_on (X := Value S.M) h
-  cell_occurs h := occurs_on (X := Cell S.M) h
+  cell_occurs h := occurs_on (X := Option (Cell S.M)) h
   undefined _ := rfl
   parts s v := parts_on (M := S.M) (s := s) v
   answer {T s vs} a hs hv := answer_on (M := S.M) (s := s) a vs fun r hr t ht => by
@@ -221,7 +256,7 @@ theorem footing_lawful : S.footing.Lawful where
   world_start _ _ _ := rfl
   world_back _ _ _ := rfl
   step_has {g w r} h hr := by
-    have has := go_has S.plain S.cells S.inside g
+    have has := go_has S.plain S.cells S.answers S.keeps g
     have hr := has_memory.1 hr
     rcases step_go g with e | e
     · rw [e] at h
@@ -236,7 +271,7 @@ theorem footing_lawful : S.footing.Lawful where
       | stops => cases h
     · rw [e] at h; cases h
   needs_has {g k x g' r} h hx hr := by
-    have has := go_has S.plain S.cells S.inside g
+    have has := go_has S.plain S.cells S.answers S.keeps g
     rcases step_go g with e | e
     · rw [← e, h] at has; exact has_memory.2 (has x g' hx r (has_memory.1 hr))
     · rw [e] at h; cases h
@@ -292,8 +327,11 @@ theorem sweeps : S.likeness.Sweeps S.memory where
   garbage {m u u' w} h hw hc hr := by
     obtain ⟨c, hc', hm, hh⟩ := h
     obtain ⟨hs, hh'⟩ := closed_iff.1 hw.closed
-    obtain ⟨F, hF, hR, hF'⟩ := S.more (σ := u.store) (τ := u'.store) (fun r x hx t ht => has_memory.1 (hs (has_memory.2 (has_iff.2 (by rw [hx]; exact Option.some_ne_none _))) hx t ht))
-      fun r hr => hc r (has_memory.2 hr)
+    have same {r : Ref} (hr : Has u.store r) : placeAt u'.store r = placeAt u.store r := hc r (has_memory.2 hr)
+    have has {r : Ref} (hr : Has u.store r) : Has u'.store r := place_has.1 (by rw [same hr]; exact place_has.2 hr)
+    obtain ⟨F, hF, hR, hF'⟩ := S.more (σ := u.store) (τ := u'.store)
+      (fun r x hx t ht => has_memory.1 (hs (has_memory.2 (S.cells.below (by rw [hx]; exact Option.some_ne_none _))) hx t ht)) (fun _ => has)
+      fun r hr => place_eq ((same hr).trans (place_some hr))
     have context : u'.context = u.context := by
       have := congrArg (fun a : Rest S.M S.H => a.context.map Prod.fst) hr
       simpa [restOf, memory, List.map_map, Function.comp_def] using this
@@ -308,8 +346,7 @@ theorem sweeps : S.likeness.Sweeps S.memory where
         have := S.hostMoved_on u.host hF
         rwa [Holds.on_same fun r hr => hF' r (has_memory.1 (hh'.host r hr))] at this
     refine ⟨m, .refl m, ⟨F, hF, false⟩ :: c, ⟨u, link, hc'⟩, fun r hr => ⟨r, (hF' r (hh r hr)).symm, hm r hr⟩, fun r hr => ?_⟩
-    have := hc r (has_memory.2 (hh r hr))
-    exact has_memory.1 fun e => has_memory.2 (hh r hr) (this.symm.trans e)
+    exact has (hh r hr)
   one {m v v' w} h h' := Alike.one (X := Value S.M) (x := v) (y := v') (z := w) h h'
 
 end Setting

@@ -8,6 +8,7 @@ What the theorems about the blocks ask of a language holds of this one: `footing
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code
 
 /-! ## Objects that are there -/

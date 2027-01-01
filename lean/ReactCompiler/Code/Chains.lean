@@ -1,5 +1,5 @@
 import Facts.Filling
-import ReactCompiler.Code.Objects
+import Facts.Memory.Objects
 import ReactCompiler.Core
 
 /-!
@@ -11,7 +11,7 @@ directions. What such a chain says about single objects is a `Match`: which obje
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 /-- All the objects of something are elsewhere. One of the two things has them where the other one says, and maybe more in its store. -/
 structure Link (M : Model) where
