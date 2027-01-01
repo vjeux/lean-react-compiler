@@ -8,7 +8,7 @@ How an instruction begins, how it comes back, and what a question is answered do
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 section
 variable {M : Model} {s : Ref → Ref}

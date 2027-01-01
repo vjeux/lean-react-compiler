@@ -31,6 +31,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 - **FR8 — The rules are definitions.** Each rule that a theorem needs MUST be a definition about the runs of a program in `lean/ReactCompiler/Rules.lean`, with the sentence of React's documentation that it comes from: a render changes nothing that was there before it; with the same props, state and context it gives the same; what was given to React, or came from it, is never changed. What React itself does (each instance has a cache of its own that nobody else changes) is said in the same way, as lean-web does it for its own facts about React (lean-web spec 053 FR5), until React itself runs on lean-web. A rule is proved for a whole program with lean-web-facts, or named in `Relied`. There MUST be a program for each rule that breaks it and comes out wrong when the compiler relies on it.
 - **FR9 — Every construct.** Every instruction and every terminal of the graph MUST have a meaning, or stop the compiler for this function with its name. No silent default.
 - **FR10 — Measured.** The inputs of React Compiler's own test suite, at a pinned commit, MUST be run: how many functions come out exact, safe and alone, the reasons by how often they occur, and how many values are remembered compared with the real compiler. Functions that we leave alone and it compiles come first in that report.
+- **FR11 — With the whole page, no rule.** When all the JavaScript of a page is there, React's own included, nothing MUST be taken for granted of it. One check runs the page as it is written beside the compiled one, with values that stand for many, and says whether both show the same however often the visitor does something (the certificates of lean-js-minifier's spec 030 FR13, which belong into lean-web-facts). Its theorem is about the two texts. So a yes rests on no rule of FR8, and on no step of the compiler, `lower` included. It says more than `Safe`: an effect that runs less often, and that somebody can see, is a no. Where the check says no, the compiler MUST give up blocks until it says yes. The check MUST take the output of other compilers, too.
 
 ## The layers
 
@@ -52,7 +53,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; both for a machine and a store that `ReactCompiler.Code.Inside` and `ReactCompiler.Code.CellLaws` hold for, TODO that they hold for lean-web's; `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
+| FR1 | `lakefile.toml` has one `require`; `def ReactCompiler.Code.Setting.meaning` is what the instructions mean on the machine, `theorem ReactCompiler.Code.Setting.likeness_lawful` that nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to; `def ReactCompiler.Code.Setting.exact` is lean-web's machine with an engine's limits and time zones, which has all that these theorems ask for (`theorem Facts.Memory.came`, `theorem Facts.Memory.exact_cells` and `theorem Facts.Memory.more` of the library's spec 026), for every host that can't tell where the objects are and has only those that it got (`structure ReactCompiler.Code.Host`, with `def ReactCompiler.Code.printing` as one); `lake exe react-compiler-check runs tests/runs/*.js` (whole scripts run as lean-web runs their source and with their functions as graphs, and print the same); TODO the theorems of both ends (spec 002 FR3) | proof, conformance |
 | FR2, FR3 | `def ReactCompiler.Safe` and `def ReactCompiler.Exact` for any meaning and any user of the functions, `theorem ReactCompiler.Exact.safe`, `theorem ReactCompiler.Covers.trans`; the three components of the README in the small language of `ReactCompiler.Small`: `theorem ReactCompiler.Small.Examples.zero_safe` and, with `===`, `zero_not_safe`, `same_safe`, `same_not_exact`, `effect_safe`, `effect_not_exact`; TODO the two for the machine, `theorem ReactCompiler.Safe.exact` | proof, unit |
 | FR4 | `theorem ReactCompiler.Code.Compiled.safe` for the part between the graphs and the trees (spec 002); TODO `theorem ReactCompiler.compile_safe`, `def ReactCompiler.Relied` | proof |
 | FR5 | `theorem ReactCompiler.Blocks.check_safe` is about programs that skip a block when the dependencies are the same values; `theorem ReactCompiler.Small.Examples.zero_not_safe`: with `===`, a program that keeps all rules comes out wrong; TODO `theorem ReactCompiler.same_dependency`, that the output compares so | proof |
@@ -60,8 +61,32 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 | FR8 | `inductive ReactCompiler.Rules.Rule` has the rules that the theorem about the blocks needs, each a statement about the runs in which objects may be reused; `theorem ReactCompiler.Small.Examples.all_needed`: for each of them there is a program that keeps all others, whose blocks the check accepts, and that isn't safe; `def ReactCompiler.Blocks.remembering` has what React does with the caches | proof |
 | FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal, and `def ReactCompiler.Code.Op.plan` one for each instruction: those that have no meaning yet stop | proof |
 | FR10 | `lake exe react-compiler-check fixtures <directory>` counts, for modules in which JSX is calls already, how many functions `lower` makes graphs of, the reasons for the others, how many of the graphs become text again, and graphs that can't be right whatever the source is. It doesn't run them. On Dec 31 2026, of the 1,871 inputs of React Compiler at `599f5cd016e136d27f191af4312be13d20284397` (`compiler/packages/babel-plugin-react-compiler/src/__tests__/fixtures/compiler`): 89 have syntax that wasn't translated (Flow's `component`, `hook` and `match`, JSX tags with a namespace), and 4 can't be read (`using`, TypeScript's namespace exports). In the other 1,778, of 1,654 functions in inputs that React Compiler compiles 1,585 become graphs, and of 306 in inputs that it refuses 265. All 1,850 become text again, and 1,849 go through the whole compiler. For the other one the check can't say that the text is the same: there a constant became an operand, and the text has it in another order. 1,311 of them remember something, 2,178 blocks in all; the check of the blocks would accept a few more (spec 002), and the text can't have them yet. To get the same inputs: `@babel/core` 8.1.9 with `preset-react` 8.1.5 (`runtime: "automatic"`) and, for `.ts` and `.tsx`, `preset-typescript` 8.1.8; the others are read with Babel's plugins `jsx` and `flow`, and every type annotation, type import and type declaration is dropped; a first line with a comment that has an `@` stays the first line, since it has the options. TODO exact, safe and alone, and the comparison with what the real compiler remembers | conformance |
+| FR11 | `lake exe minify-check click tests/click/react-tea.js tests/click/react-tea/*.js` in lean-js-minifier, and the same with `react-pushes`, `react-first`, `react-zero` and `react-caught` (DEC-6); `lake exe react-compiler-check needs <directory>` counts what the remembered blocks of one module need of the others; TODO the check in lean-web-facts, a page with the real React, and a compiler that gives up blocks until the check says yes | proof, conformance |
 
 ## Decision log
+
+### DEC-6 — With the whole page, the rules go
+
+vjeux, Jan 1 2027: "Can we prove that the transform is safe instead of relying on the rules of react?"
+
+For one module by itself nobody can. `function List({items}) { return <ul>{items.map((i) => <li>{i}</li>)}</ul>; }` shows something else when it's compiled and another module pushes into `items`, and `List` doesn't tell whether one does.
+
+For a whole page one can. Tried on Jan 1 2027 with the check that lean-js-minifier has for its own output. Five small apps, each in one file with a React of 50 lines, were compared with the same page after its components were compiled. Nobody told the check what React is, or that there are rules:
+
+| | React Compiler 1.0.0 | compiled here |
+|---|---|---|
+| keeps the rules | the same, for any number of clicks | the same |
+| changes an array after it was a prop | not the same | not the same |
+| shows the first value of a Map, `const [first] = users.values()` | not the same | the same |
+| tells *0* and *-0* apart | not the same | the same |
+| has an assignment that throws and is caught | not the same | the same |
+
+What is missing for a real app:
+- **The real React on the page.** React DOM 19.3.1 runs there for 62 million steps and then asks for `setTimeout`, which the page doesn't have yet. It asks for little: 12 global names and 40 members of web interfaces, in an app with state, context, effects, refs and a form.
+- **What comes from outside:** a text that the visitor types, an answer from a server, the clock.
+- **States without an end,** such as a list that gets longer with each click. Then one object in the check has to stand for many.
+
+For a page that is too large for that, the rules themselves can be proved from the places in the program that change an object. What a module needs of the others was counted: of the 2,203 blocks that are remembered in React Compiler's own test inputs, 1,433 need nothing but that nobody changes the objects that they made, and that React is the one who calls the component. 526 call a function of which nothing is known. Coordinator's decision, Jan 1 2027.
 
 ### DEC-5 — React counts
 

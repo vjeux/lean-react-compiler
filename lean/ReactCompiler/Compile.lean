@@ -181,7 +181,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
 /-- The last passes, when the function remembers the blocks for which `keep` holds: all versions, the last one, and the guide for the check. What is within a scope that was given up belongs to
 that one when `alsoGiven`, or it's for itself. -/
 def withBlocks (named : Nat → Bool) (look : Action Op → Look) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (keep : Nat → Bool) (alsoGiven : Bool) :
-    List (Version Op Ask) × Tree.Function Op Ask × Blocks.Guide :=
+    List (Version Op Ask) × Tree.Function Op Ask × Blocks.Guide Op Ask :=
   let chosen := { t with body := dissolve alsoGiven false (giveUp (fun s => !keep s.id) t.body) }
   let before := { chosen with body := loadBefore look chosen.body }
   let early := before.propagateEarlyReturns { ask := .truth, yes := .primitive (.boolean true), no := .primitive (.boolean false) }
@@ -196,7 +196,7 @@ def withBlocks (named : Nat → Bool) (look : Action Op → Look) (role : Action
 structure Remembering where
   versions : List (Version Op Ask)
   tree : Tree.Function Op Ask
-  guide : Blocks.Guide
+  guide : Blocks.Guide Op Ask
   blocks : List Nat
 
 /-- None of its blocks. -/
@@ -219,7 +219,7 @@ this guide. The others have none. -/
 structure Compiled where
   main : Fn
   functions : List (Fn × Done knows)
-  guide : Blocks.Guide
+  guide : Blocks.Guide Op Ask
   accepted : ∀ p ∈ functions, Blocks.stmtsBlocks p.2.tree.body = [] ∨ p.1 = main ∧ Blocks.check p.2.role guide p.2.tree = true
 
 /-- What the passes made of `fs`, a function and those within it, and the blocks that it can remember, when nothing is wrong with the function and all of that passes the checks. -/
@@ -264,7 +264,7 @@ def remembers (cs : List Compiled) (f : Fn) : Bool := !(Blocks.stmtsBlocks (resu
 def owner (cs : List Compiled) (f : Fn) : Option Compiled := cs.find? fun c => (c.functions.lookup f).isSome
 
 /-- With these guides the check accepts all blocks of the program. -/
-def guides (cs : List Compiled) (f : Fn) : Blocks.Guide := match owner cs f with
+def guides (cs : List Compiled) (f : Fn) : Blocks.Guide Op Ask := match owner cs f with
   | some c => c.guide
   | none => { has := fun _ => [], holds := fun _ => [], home := fun _ => none }
 

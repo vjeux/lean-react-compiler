@@ -8,6 +8,7 @@ The objects can be elsewhere, and there can be garbage on either side.
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code
 
 /-! ## Which object is which -/
@@ -203,6 +204,7 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
   cases op with
   | lit n => cases h <;> first | exact ⟨_, _, rfl, .same rfl, hr⟩ | trivial
   | make | jsx | closure => exact ⟨_, rfl, h⟩
+  | empty => exact ⟨_, rfl, .nil⟩
   | get i =>
     cases h with
     | nil => trivial

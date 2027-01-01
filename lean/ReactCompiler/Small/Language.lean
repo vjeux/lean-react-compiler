@@ -12,6 +12,7 @@ Somebody else has to call the component (`react`).
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code
 
 /-! ## Values -/
@@ -130,6 +131,8 @@ inductive Op where
   | jsx
   /-- A function that captures `a` and `b`: an object that has them. -/
   | closure
+  /-- `new Empty(a)`: an object that doesn't have `a`. -/
+  | empty
   /-- `a[i]` -/
   | get (i : Nat)
   /-- `a[i] = b` -/
@@ -203,6 +206,7 @@ inductive Did where
 def act (w : World) : Op → List Value → Did
   | .lit n, [] => .gives (.num n) w.rest
   | .make, vs | .jsx, vs | .closure, vs => .makes vs
+  | .empty, _ => .makes []
   | .get i, [.ref r] => match w.store[r]? with
     | some xs => .gives (xs[i]?.getD .undef) w.rest
     | none => .stops

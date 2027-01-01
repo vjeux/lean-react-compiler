@@ -24,6 +24,13 @@ def var (x : Nat) : ReactCompiler.Place := { id := x }
 /-- `x = op(args)` -/
 def set (x : Nat) (op : Op) (args : List Nat) : Stmt Op Unit := .instr { lvalue := some (var x), value := .action (.op op (args.map var)) }
 
+/-- The same, where React has got by now what is in these variables. -/
+def later (ys : List Nat) : Stmt Op Unit → Stmt Op Unit
+  | .instr i => .instr { i with value := match i.value with
+    | .action (.op op args k xs) => .action (.op op (args.map fun y => { y with given := ys.contains y.decl }) k xs)
+    | v => v }
+  | s => s
+
 /-- `x = y` -/
 def copy (x y : Nat) : Stmt Op Unit := .instr { lvalue := none, value := .action (.store .reassign (var x) (var y)) }
 
@@ -44,7 +51,7 @@ def fn (params : List Nat) (body : List (Stmt Op Unit)) : Tree.Function Op Unit 
 def rendering (x : Nat) (args : List Nat) : List (Stmt Op Unit) := [set 90 (.react (some 0)) [], set x (.call 1) args, set 91 (.react none) []]
 
 def usual : Op → Role
-  | .make => .makes
+  | .make | .empty => .makes
   | .jsx => .shows
   | .closure => .closes
   | .put _ => .stores
@@ -55,20 +62,20 @@ def usual : Op → Role
 
 /-- The guide of a small function: of which regions the objects in a variable can be, of which ones all are that one gets to from the objects of a region, which variables belong to a block,
 and all regions. -/
-def knows (has holds : List (Nat × List Nat)) (home : List (Nat × Nat)) (all : List Nat) : Guide where
+def knows (has holds : List (Nat × List Nat)) (home : List (Nat × Nat)) (all : List Nat) : Guide Op Unit where
   has x := (has.lookup x).getD []
   holds b := if b = 1 then all else (holds.lookup b).getD []
   home x := home.lookup x
 
 /-- There are no objects, and variable 1 belongs to block 2. -/
-def plainly : Guide := knows [] [] [(1, 2)] [0, 1, 2]
+def plainly : Guide Op Unit := knows [] [] [(1, 2)] [0, 1, 2]
 
 structure Example where
   functions : List (Tree.Function Op Unit)
   role : Op → Role := usual
   /-- The components and hooks. -/
   renders : List Nat := [1]
-  guide : Nat → Guide := fun _ => plainly
+  guide : Nat → Guide Op Unit := fun _ => plainly
   /-- The logs that it can have as it is written, when this was heard from outside. -/
   logs : List Num → List (List Value)
   /-- What comes from outside in the run that remembers. -/
@@ -95,7 +102,7 @@ def user : Going := ⟨.run (.call 0) [], .empty⟩
 
 /-! ## What one can compute of them -/
 
-def rules : List Rule := [.looks, .quiet, .reads, .computes, .makes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
+def rules : List Rule := [.looks, .quiet, .reads, .computes, .makes, .closes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
 
 theorem mem_rules (r : Rule) : r ∈ rules := by cases r <;> simp [rules]
 
@@ -151,7 +158,7 @@ theorem others_plain (h : E.others = true) (f : Nat) (hf : ¬E.render f = true) 
     rw [this]; rfl
 
 /-- What the check accepts is safe, in the small language. -/
-theorem safe_of (h : Kept E.program E.roleOf foot E.render E.react user) {G : Nat → Guide} (hc : ∀ f, E.render f = true → check (E.roles f) (G f) (E.program f) = true)
+theorem safe_of (h : Kept E.program E.roleOf foot E.render E.react user) {G : Nat → Guide Op Unit} (hc : ∀ f, E.render f = true → check (E.roles f) (G f) (E.program f) = true)
     (ho : E.others = true) : Safe mem likeness user E.program (E.Remembered Eq) :=
   check_safe footing_lawful h hc (others_plain ho) likeness_lawful sweeps near_alike user_whole
 
@@ -196,7 +203,7 @@ theorem wrong_of (h : (E.keeps rules && E.others && E.differs Eq) = true) : Wron
   exact ⟨fun r => says h.1.1 (mem_rules r), h.1.2, not_safe h.2⟩
 
 /-- The check refuses it, whatever the guide says. -/
-theorem Wrong.refused (h : Wrong E) (G : Nat → Guide) : ¬∀ f, E.render f = true → check (E.roles f) (G f) (E.program f) = true := fun hc => h.not_safe (safe_of h.kept hc h.others)
+theorem Wrong.refused (h : Wrong E) (G : Nat → Guide Op Unit) : ¬∀ f, E.render f = true → check (E.roles f) (G f) (E.program f) = true := fun hc => h.not_safe (safe_of h.kept hc h.others)
 
 end
 
@@ -276,6 +283,20 @@ def makes : Example where
   logs _ := [[.num .zero, .num .zero]]
 
 theorem makes_needed : Needs makes .makes := needs_of (by decide +kernel)
+
+/-- It takes `new Empty(a)` for a function that captures `a`. But `a` isn't in it. So React hasn't got `a`, and the component may still change it.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); useState(new Empty(a)); y = a[0]; a[0] = 1; return y
+``` -/
+def closes : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 .empty [1], set 3 .state [2], later [1] (set 4 (.get 0) [1]), set 5 (.lit .one) [], later [1] (set 6 (.put 0) [1, 5]), ret 4]]
+  role | .empty => .closes | o => usual o
+  guide _ := knows [(1, [2]), (2, [0]), (6, [0])] [(0, [0, 2]), (2, [2])] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem closes_needed : Needs closes .closes := needs_of (by decide +kernel)
 
 /-- It changes an object that it has given to `useState`.
 ```
@@ -408,6 +429,7 @@ theorem all_needed (r : Rule) : ∃ E, Needs E r := by
   | reads => exact ⟨_, reads_needed⟩
   | computes => exact ⟨_, computes_needed⟩
   | makes => exact ⟨_, makes_needed⟩
+  | closes => exact ⟨_, closes_needed⟩
   | given => exact ⟨_, given_needed⟩
   | elements => exact ⟨_, elements_needed⟩
   | ended => exact ⟨_, ended_needed⟩
@@ -433,7 +455,19 @@ def changesLater : Example where
   logs _ := [[.num .zero, .num .zero]]
 
 theorem changesLater_wrong : Wrong changesLater := wrong_of (by decide +kernel)
-example (G : Nat → Guide) : ¬∀ f, changesLater.render f = true → check (changesLater.roles f) (G f) (changesLater.program f) = true := changesLater_wrong.refused G
+example (G : Nat → Guide Op Unit) : ¬∀ f, changesLater.render f = true → check (changesLater.roles f) (G f) (changesLater.program f) = true := changesLater_wrong.refused G
+
+/-- The same, and it says that React has got the object.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); y = a[0]; a[0] = 1; return y
+``` -/
+def claims : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], later [1] (set 2 (.get 0) [1]), set 3 (.lit .one) [], later [1] (set 4 (.put 0) [1, 3]), ret 2]]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem claims_wrong : Wrong claims := wrong_of (by decide +kernel)
 
 /-- A block changes an object from before it.
 ```
@@ -621,6 +655,19 @@ def nested : Example where
   guide _ := knows [(1, [2]), (2, [3]), (3, [2, 3]), (4, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3), (3, 3), (4, 3)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .zero]]
 
+/-- An unknown function gets an object of a block, which React has got by then: `f` can't change it any more.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); useState(a); return f(a)
+f(a): return a[0]
+``` -/
+def handed : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 .state [1], later [1] (set 3 (.call 2) [1]), ret 3],
+    fn [0] [set 1 (.get 0) [0], ret 1]]
+  guide _ := knows [(1, [2]), (3, [0])] [(0, [0]), (2, [2])] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .zero, .num .zero]]
+
 /-- It keeps all rules, and the check accepts it. -/
 theorem right_of {E : Example} (h : (E.keeps rules && E.checked && E.others) = true) :
     Kept E.program E.roleOf foot E.render E.react user ∧ Safe mem likeness user E.program (E.Remembered Eq) := by
@@ -640,6 +687,8 @@ theorem same_safe : Safe mem likeness user same.program (same.Remembered Eq) := 
 theorem same_not_exact : ¬Exact likeness user same.program (same.Remembered Eq) := not_exact_of (logs := fun _ => [[.bool true, .bool false]]) (by decide +kernel)
 
 theorem nested_safe : Safe mem likeness user nested.program (nested.Remembered Eq) := (right_of (by decide +kernel)).2
+
+theorem handed_safe : Safe mem likeness user handed.program (handed.Remembered Eq) := (right_of (by decide +kernel)).2
 
 theorem handler_safe : Safe mem likeness user handler.program (handler.Remembered Eq) := (right_of (by decide +kernel)).2
 

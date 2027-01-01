@@ -117,7 +117,8 @@ def Given.accept (g : Given) (r : Ready) (new : Func) (tools : Option Memo.Tools
     | none => []
   let some (_, tree) := read.lookup main | throw "there is no function"
   let passed := { r.passed with role, versions := r.passed.versions.map fun (n, vs) => (n, if n == main then vs else vs ++ versions n) }
-  let compiled ← (Code.accept g.graphs passed main { r.remembering with versions := r.remembering.versions ++ versions main, tree, guide := Blocks.propose role tree }).mapError Refusal.reasons
+  let (marked, guide) := Blocks.withMarks role tree
+  let compiled ← (Code.accept g.graphs passed main { r.remembering with versions := r.remembering.versions ++ versions main ++ [.tree "what React has got" marked], tree := marked, guide }).mapError Refusal.reasons
   return (said, compiled)
 
 

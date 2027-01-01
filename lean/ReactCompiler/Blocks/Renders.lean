@@ -14,7 +14,7 @@ open Tree Rules
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem)
+variable (P) (G : M.Fn → Guide M.Op M.Ask) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem)
 
 /-- A render `n` of `f`, with `k` layers below it, is at `p`, or its instruction there is running. -/
 inductive Stands (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (k : Nat) :
@@ -69,28 +69,28 @@ theorem RegionOver.place {here : Site} {sites : List Site} {p : At M} {b : Nat} 
     b ∉ placeRegions here sites p ∨ b = 0 ∨ b = 1 := h.imp_left fun h => by rwa [left_runs hp] at h
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true)
+variable {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
+  (hcheck : ∀ f, render f → Passes (role f) (G f) (P f))
 include hF K hcheck
 
 omit hF K in
 theorem check_holds {f : M.Fn} (hf : render f) : stmtsFlat (P f).body = true ∧ ((blockIds (P f)).Nodup ∧ ∀ b ∈ stmtsBlocks (P f).body, 1 < b.1.id) ∧
     (∀ x ∈ (P f).context ++ (P f).params.map (·.place), (G f).home x.decl = none) ∧
     (∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) ∧ stmtsOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) {} [] [] (P f).body = true := by
-  have := hcheck f hf
+  have := (hcheck f hf).agrees
   simp only [agrees, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, within_iff, Option.isNone_iff_eq_none] at this
   exact ⟨this.1.1.1.1.1.1, ⟨this.1.1.1.1.1.2, fun b hb => Nat.blt_eq.mp (this.1.1.1.1.2 _ (List.mem_map.2 ⟨b, hb, rfl⟩))⟩, this.1.1.1.2, this.1.1.2, this.2⟩
 
 omit hF K in
 /-- No hook gets the objects of a block for anybody to change, and none of those that nobody changes. -/
 theorem check_lent {f : M.Fn} (hf : render f) : ∀ b ∈ (G f).lent, b ∉ blockIds (P f) ∧ b ≠ 1 := fun b hb => by
-  have := hcheck f hf
+  have := (hcheck f hf).agrees
   simp only [agrees, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, beq_eq_false_iff_ne] at this
   exact this.1.2 b hb
 
 omit hF K hcheck in
 /-- Code that was given up is no block. -/
-theorem newSites_region {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {here : Site} {sites : List Site}
+theorem newSites_region {G : Guide M.Op M.Ask} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {here : Site} {sites : List Site}
     {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : PlaceOK G role blocks all R H here sites (.inside now around v)) : ∀ σ ∈ newSites here now, σ.region ∉ blocks := by
   cases now with
   | stmts ss => cases ss with
@@ -157,7 +157,8 @@ theorem top_begins {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {si
     · exact .inr (.inr (.inr hc))
   refine ⟨later, hid, ⟨h.fn, h.now, ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩,
       fun x a hx => ⟨(h.seen.2.1 x a hx).1, fun c hc b hb => (h.seen.2.1 x a hx).2 c hc b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)⟩, fun _ _ e => by cases e⟩, hcode, h.heap, h.own,
-    fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hregions c hc)), fun b hb => ?_, h.since.trans ha⟩, hregions, fun c hc => ?_⟩
+    fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hregions c hc)), fun b hb => ?_, h.since.trans ha,
+    known_goes h.known rfl⟩, hregions, fun c hc => ?_⟩
   · show SiteIn _ _ (.scope s :: .stmts rest :: around)
     exact ⟨rfl, rfl, fun c hc => hl c hc⟩
   · obtain ⟨h₁, h₂⟩ := h.fresh b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)
@@ -190,7 +191,7 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
       ∃ here' sites', TopAt P G role render κ here' sites' n f p' w (⟨.function f p' w, b⟩, o) ∧ (∀ c ∈ leftRegions here' sites' p', c ∈ leftRegions here sites p) ∧
         Near p here sites here' sites' :=
     ⟨here', sites', ⟨h.fn, h.now, hs, hc, h.heap, h.own, fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hr c hc)), hfresh,
-      h.since.trans ha⟩, fun c hc => hr c (left_place c hc), hnear⟩
+      h.since.trans ha, known_goes h.known hp⟩, fun c hc => hr c (left_place c hc), hnear⟩
   have hH : ∀ σ ∈ here :: sites, Begun p σ.region := fun σ hσ b hb e => (h.fresh b hb).2 σ hσ e.symm
   cases p with
   | ends | stops => cases hp
@@ -215,7 +216,7 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
               | cons => rfl
             | _ => rfl
           rw [this]
-          exact turn_ok (reached_allows hF κ w) hH h.seen h.code.2.1 hp hb'
+          exact turn_ok (reached_allows hF κ w) hH h.seen h.code.2.1 hp hb' fun e => by subst e; exact h.got
       refine build (hs.mono (fun _ _ h => h) fun c hc b hb => hc b (hturn.2.1.subset hb)) hturn.1 hr (fun b hb => ?_) fun _ hb σ hσ => by have := hsites σ hσ; rwa [newSites_block hb] at this
       obtain ⟨h₁, h₂⟩ := h.fresh b (hturn.2.1.subset hb)
       refine ⟨h₁, fun σ hσ => (List.mem_append.1 (hsites σ hσ)).elim (fun hσ e => newSites_region h.seen σ hσ ?_) (h₂ σ)⟩
@@ -329,8 +330,9 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
           rw [hyw] at this; exact this)
         (fun hr v he => K .computes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
         (fun hr v he => by
-          have := K .makes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact .inl hr) rfl (he ▸ hg')
+          have := K .makes (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr.imp_right .inr) rfl (he ▸ hg')
           rw [hyw] at this; exact this)
+        (fun hr v he => K .closes (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
         (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs hk t (by rw [hyw]; exact ht)) hafter hbegan
       simp only
       rw [hnotes]

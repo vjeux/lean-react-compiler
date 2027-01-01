@@ -10,6 +10,7 @@ Lean can go through all the runs of a program that comes to an end.
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code Tree Rules
 
 abbrev Prog := Program (Tree.form lang)

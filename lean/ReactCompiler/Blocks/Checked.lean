@@ -31,8 +31,8 @@ theorem after_has (hF : F.Lawful) {x y : State (F := Tree.form M) mem} (h : Afte
       · rw [h.replaced t hσ]; exact ih
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
+variable {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
+  (hcheck : ∀ f, render f → Passes (role f) (G f) (P f)) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
 include hF K hcheck hplain
 
 omit hF K hcheck hplain in
@@ -274,18 +274,18 @@ theorem agrees_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear 
 end
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
+variable {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
+  [DecidableEq M.Op] [DecidableEq M.Ask] (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
 include hF K hcheck hplain
 
 /-- spec 002 FR2: a program whose renders the check accepts, with any guides, and which keeps the Rules of React, is fine: each of its blocks can be skipped when the variables that it
 depends on are the same. Functions that are no renders have no blocks. -/
-theorem check_sound (hwhole : F.whole g) : Fine P F g := agrees_sound hF (K.makes (capturing_makes role G)) hcheck hplain hwhole
+theorem check_sound (hwhole : F.whole g) : Fine P F g := agrees_sound hF (K.captures (capturing_captures role G)) (fun f hf => check_passes (hcheck f hf)) hplain hwhole
 
 /-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do.
 React takes worlds that are alike for the same. -/
 theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
-    Safe mem L g P (remembering R P Eq) := agrees_safe hF (K.makes (capturing_makes role G)) hcheck hplain hL hS hnear hwhole
+    Safe mem L g P (remembering R P Eq) := agrees_safe hF (K.captures (capturing_captures role G)) (fun f hf => check_passes (hcheck f hf)) hplain hL hS hnear hwhole
 
 end
 

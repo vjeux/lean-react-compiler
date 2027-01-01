@@ -9,6 +9,7 @@ that none of the first ones has, the program isn't safe (`wrong`).
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code Tree Rules Blocks
 
 /-! ## The runs with reuse, and those without -/

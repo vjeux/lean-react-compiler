@@ -10,7 +10,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool}
+variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)} {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool}
 
 theorem Fixed.later {x y : State (F := Tree.form M) mem} {t : mem.Ref} (h : Fixed P x t) (hl : After P x y) : Fixed P y t := fun z hz => h z (by
   induction hz with
@@ -27,16 +27,18 @@ theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note me
       (∀ t, Reach mem w₀ vs t → Allowed κ (reaches (G f) args) t) ∧ ∀ u, vs.head? = some u → ∀ t, Occurs mem.onValue u t → Allowed κ (hasAll (G f) (args.take 1)) t := by
   have hok : actionOK (G f) (role f) here (.op op args k targets) = true := top.seen.1.1.1
   have hfit := fits_of_ok hok
+  have read {a : Place} (ha : a ∈ args) {u : M.Value} (hu : v a.decl = some u) : Reached mem κ w₀ (hasIn (G f) a) u :=
+    VarsOK.read top.seen.2.1 (fun h => top.got a (List.mem_filter.2 ⟨ha, h⟩)) hu
   refine ⟨hfit, fun t ht => reach_allowed top.heap hfit.closed hG (fun u hu => ?_) ht, fun u hu t ht => ?_⟩
   · obtain ⟨x, hx, hv⟩ := read_mem hread u hu
     obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
-    exact (top.seen.2.1 _ u hv).1.mono fun _ h b hb => List.mem_append_left _ (List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩)
+    exact (read ha hv).mono fun _ h b hb => List.mem_append_left _ (List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩)
   · obtain ⟨x, hx, hv⟩ := read_head hread hu
     cases args with
     | nil => cases hx
     | cons a args =>
       cases hx
-      have := (Only.occurs (top.seen.2.1 _ u hv).1 ht).2
+      have := (Only.occurs (read List.mem_cons_self hv) ht).2
       exact fun b hb => List.mem_flatMap.2 ⟨a, List.mem_cons_self, this b hb⟩
 
 section
@@ -105,7 +107,8 @@ include hF top hruns E hG
 theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
     (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀) (hreads : roleAt role f p = .reads → ∀ v, e = .value v → Only mem.onValue (mem.Has w₀) v)
     (hcomputes : roleAt role f p = .computes → ∀ v, e = .value v → Only mem.onValue (fun _ => False) v)
-    (hmakes : roleAt role f p = .makes → ∀ v, e = .value v → Only mem.onValue (mem.New w₀ w') v)
+    (hmakes : roleAt role f p = .makes ∨ roleAt role f p = .captures → ∀ v, e = .value v → Only mem.onValue (mem.New w₀ w') v)
+    (hcloses : roleAt role f p = .closes ∨ roleAt role f p = .captures → ∀ v, e = .value v → ∀ u ∈ vs, Only mem.onValue (Reach mem w' [v]) u)
     (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x')
     (hbegan : ∃ c, Writes P y.1 c ∧ After P (c, y.2.after P y.1) x') :
     ∃ here' sites', TopAt P G role render (marked κ here.region (roleAt role f p) vs w₀ w') here' sites' (n.done (roleAt role) x') f (after p e) w' x' ∧
@@ -135,7 +138,8 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       have hg := E.value.occurs ho
       have hthere : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .reads → mem.Has w₀ t := fun h => (hreads h x rfl).occurs ho
       have hnone : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) ≠ .computes := fun h => (hcomputes h x rfl).occurs ho
-      have hmade : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .makes → mem.New w₀ w' t := fun h => (hmakes h x rfl).occurs ho
+      have hmade : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .makes ∨
+          roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .captures → mem.New w₀ w' t := fun h => (hmakes h x rfl).occurs ho
       have hrole : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = role f (.op op args k targets) := rfl
       rw [hrole] at hthere hnone hmade hb
       show b ∈ actionHas (G f) (role f) here (.op op args k targets)
@@ -153,7 +157,8 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
         have hin := hr t hreach b hk
         cases r <;> simp only <;> first
           | exact absurd rfl hnone
-          | exact absurd (hmade rfl) hn
+          | exact absurd (hmade (.inl rfl)) hn
+          | exact absurd (hmade (.inr rfl)) hn
           | exact hin
           | exact List.mem_cons_of_mem _ hin
           | exact absurd ⟨rfl, hreach⟩ hfree
@@ -172,6 +177,26 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       cases e with
       | value x => exact hv args k targets around v rfl
       | thrown x => exact hv)
+  -- what is known here
+  have hknown : ∃ (S : Point M.Op M.Ask → List Fact → Prop) (q : Chart.At M (Point M.Op M.Ask)), Follows (role f) (P f) S ∧ Tree.Shows (after p e) q ∧
+      KnownIn S (marked κ here.region (roleAt role f p) vs w₀ w') w' q := by
+    obtain ⟨S, q, hS, hq, hk⟩ := top.known
+    obtain ⟨args, k, targets, around, v, hp, hread⟩ := runs_place hruns
+    subst hp
+    have hturn : Turn.Alike _ (turn _) _ := (P f).draws.turn hq
+    rw [hruns] at hturn
+    generalize ht : (P f).chart.turn q = t at hturn
+    cases hturn
+    refine ⟨S, _, hS, (P f).draws.after hq ht e, ?_⟩
+    cases hq with
+    | value hv =>
+      refine known_after hS hF top.whole hk ht (fun u hu => ?_) hev ⟨E.has, fun t ht hk => marked_none (fun h => h.1 ht) hk, fun hr t ht hreach => marked_free (fun h => h.1 ht) hr hreach,
+        fun hr t ht => Classical.byContradiction fun hne => ?_, hcloses⟩
+      · obtain ⟨x, _, hv⟩ := read_mem hread u hu
+        exact (top.seen.2.1 _ u hv).1.mono fun _ h => h.1
+      · have hr : isQuiet (roleAt role f (.inside (.value (.action (.op op args k targets))) around v)) = true := hr
+        have := (E.changes (by generalize roleAt role f _ = r at hr; cases r <;> first | rfl | cases hr) ht hne).2 (fun h => by rw [h] at hr; cases hr)
+        rw [this.1] at hr; cases hr
   -- what the render has made itself
   have hdone : n.done (roleAt role) x' = { n with
       now := none
@@ -186,7 +211,7 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
   rw [hdone]
   have hmine : ∀ {t}, n.own t → mem.Has w₀ t := fun h => top.mine h
   replace hseen' := hseen'.mono (fun _ _ h => h) (H' := Begun (after p e)) fun b hb b' hb' => hb b' ((top.code.after e).2.1.subset hb')
-  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_, ?_, ?_⟩, hsites, hregions⟩
+  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_, ?_, ?_, hknown⟩, hsites, hregions⟩
   · simp only
     by_cases hn : mem.New w₀ w' t
     · rw [marked_new hn] at hb
