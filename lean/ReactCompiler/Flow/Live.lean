@@ -105,7 +105,7 @@ def hints {Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' Ask') : Hint
       let s := Function.liveAt fb fv p
       let t := Function.liveAt gb gv q
       (s.contains, t.contains)
-    first := ((f.live.getD f.entry {}).toList.filter (!params.contains ·)).map fun x => (x, x)
+    unset := (f.live.getD f.entry {}).toList.filter (!params.contains ·)
     fuel := 2 * (f.size + g.size) + 10 }
 
 end Graph

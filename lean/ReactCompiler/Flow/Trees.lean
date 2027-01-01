@@ -173,7 +173,7 @@ def Tree.hintsFrom {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : Fun
     drops := false
     key := Point.number
     live := fun p _ => (Graph.Function.liveAt blocks live p |>.contains, fun _ => true)
-    first := ((places.foldl (fun m x => if begin.contains x.id && !params.contains x.id then m.insert x.id (key x) else m) ({} : TreeMap Nat Nat)).toList)
+    unset := begin.toList.filter (!params.contains ·)
     fuel := 4 * (places.length + (Stmt.allPlaces g.body).length + f.size) + 50 }
 
 /-- Of two trees with the same variables. -/
@@ -184,7 +184,7 @@ def Tree.hints {Op Ask Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' 
     ahead := true
     key := Point.number
     live := fun _ _ => (fun _ => true, fun _ => true)
-    first := (f.keys.toList.filter (!params.contains ·)).map fun x => (x, x)
+    unset := f.keys.toList.filter (!params.contains ·)
     fuel := 4 * ((Stmt.allPlaces f.body).length + (Stmt.allPlaces g.body).length) + 50 }
 
 namespace Tree
