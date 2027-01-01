@@ -85,7 +85,7 @@ theorem right_move {z z' : Track mem} {ns : List (Note mem (Tree.form M))} (h : 
   cases hm with
   | step hs =>
     have hk := right_leaves hF K hcheck h (.inl hs)
-    exact ⟨_, right_writes hF K hcheck hplain h (.inl hs), fun t ht => ⟨settled_next hF K hcheck h.told h.layered h.whole ht (.inl hs) hk, settled_writes hF K hcheck h.told ht (.inl hs)⟩⟩
+    exact ⟨_, right_writes hF K hcheck hplain h (.inl hs), fun t ht => ⟨settled_next hF K hcheck h.told h.layered h.whole ht (.inl hs) hk, settled_writes hF K hcheck h.told h.whole ht (.inl hs)⟩⟩
   | @gets c o ℓ c' g' k x hs hx =>
     have hw : Writes P c c' := .inr ⟨g', k, x, hs, hx⟩
     have hk := right_leaves hF K hcheck h hw
@@ -97,7 +97,7 @@ theorem right_move {z z' : Track mem} {ns : List (Note mem (Tree.form M))} (h : 
       simp only at hnow; subst hnow
       simp only [Past.after, hl]
     simp only [hafter] at hr hsettled
-    exact ⟨_, hr, fun t ht => ⟨hsettled t ht, settled_writes hF K hcheck h.told ht hw⟩⟩
+    exact ⟨_, hr, fun t ht => ⟨hsettled t ht, settled_writes hF K hcheck h.told h.whole ht hw⟩⟩
   | @block f s body rest around vars w below o ℓ c cs n vars' w' o' hc hr ho =>
     obtain ⟨ns', _, h', _, _, hs⟩ := right_block hF K hcheck hplain h hr ho c.began
     exact ⟨ns', h', hs⟩

@@ -212,7 +212,7 @@ theorem running_next {c c' : Conf (Tree.form M)} {x : State (F := Tree.form M) m
   have hk := right_leaves hF K hcheck h.right (.inl hd)
   obtain ⟨κ, here, sites, n, p, hst, hw⟩ := h.stands
   refine ⟨d', _, hd, hr, h.after.more (.writes (.inl hd) hk), fun ht => ⟨settled_next hF K hcheck h.right.told h.right.layered h.right.whole (h.settled ht).1 (.inl hd) hk,
-    (settled_writes hF K hcheck h.right.told (h.settled ht).1 (.inl hd)).trans (h.settled ht).2⟩, hp, ?_⟩
+    (settled_writes hF K hcheck h.right.told h.right.whole (h.settled ht).1 (.inl hd)).trans (h.settled ht).2⟩, hp, ?_⟩
   rcases stands_writes hF K hcheck h.right.told h.right.layered h.right.whole hf hst (.inl hd) (right_leaves hF K hcheck h.right (.inl hd)) with ⟨κ', here', sites', n', p', hst', ⟨ht, hn⟩, _⟩ | ⟨hlt, _⟩
   · obtain ⟨now, pre, v, rfl, hfree⟩ := plugged_place h.plugged hst
     exact ⟨κ', here', sites', n', p', hst', within_step (check_holds hcheck hf).2.2.2.1 ho hσ hw hfree (stands_site hst) ht hn⟩
@@ -311,7 +311,7 @@ theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {aroun
       · exact .inl fun hm => (hlater i hm).elim (fun h => absurd (hi.trans (congrArg some h)) (hfresh.1 t)) hw
     have hrun : Running P G role render F g (begins f s body rest around vars w below, o) (n₀ :: ns) κ₀ n₀ { region := s.id, block := true, open_ := later } (here₀ :: sites₀) f s rest around
         below ℓ (bodyStart f body vars w) (⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩, o) (n₀ :: ns) := by
-      refine ⟨hr, ha', fun ht => ⟨settled_next hF K hcheck h.told h.layered h.whole ht (.inl hstep) hleaves, settled_writes hF K hcheck h.told ht (.inl hstep)⟩, .self (around := []) (.body hfl.1.2 (List.isEmpty_iff.1 hfl.1.1) vars), κ₀, _, _, n₀, _, .top htop' rfl, fun _ => .inl rfl, fun _ h => h, rfl, fun τ hτ => ?_, fun {t} ht => ?_, fun {t} ht => ?_, ?_⟩
+      refine ⟨hr, ha', fun ht => ⟨settled_next hF K hcheck h.told h.layered h.whole ht (.inl hstep) hleaves, settled_writes hF K hcheck h.told h.whole ht (.inl hstep)⟩, .self (around := []) (.body hfl.1.2 (List.isEmpty_iff.1 hfl.1.1) vars), κ₀, _, _, n₀, _, .top htop' rfl, fun _ => .inl rfl, fun _ h => h, rfl, fun τ hτ => ?_, fun {t} ht => ?_, fun {t} ht => ?_, ?_⟩
       · rcases List.mem_cons.1 hτ with rfl | hτ
         · exact .inl rfl
         · rcases List.mem_cons.1 hτ with rfl | hτ

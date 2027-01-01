@@ -147,11 +147,11 @@ variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M
   (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true)
 include hF K hcheck
 
-theorem settled_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) {t : mem.Ref} (h : Settled P G role render F x ns t)
+theorem settled_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {t : mem.Ref} (h : Settled P G role render F x ns t)
     {c : Conf (Tree.form M)} (hs : Writes P x.1 c) : mem.cell (c.world mem) t = mem.cell (x.1.world mem) t := by
   rcases h with h | ⟨κ, here, sites, n, f, p, k, i, hf, hst, hi, ho, hl⟩
   · exact h _ .here c hs
-  · exact stands_same hF K hcheck hT hf hst hs hi ho hl
+  · exact stands_same hF K hcheck hT hw hf hst hs hi ho hl
 
 theorem settled_next {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) (hlay : Layered (isFunction x.1.now) x.1.below)
     (hw : WholeConf F x.1) {t : mem.Ref} (h : Settled P G role render F x ns t) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) (hk : x.2.Leaves x.1 c) :
@@ -223,7 +223,7 @@ theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M
 theorem right_leaves {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (h : Right P G role render F g ((c, o), ℓ) ns) {c' : Conf (Tree.form M)}
     (hs : Writes P c c') : o.Leaves c c' := fun t ht => by
   obtain ⟨r, hr, hn⟩ := h.kept t ht
-  exact settled_writes hF K hcheck h.told (h.log r hr t hn) hs
+  exact settled_writes hF K hcheck h.told h.whole (h.log r hr t hn) hs
 
 /-- Each step keeps all of this. -/
 theorem right_writes (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (h : Right P G role render F g ((c, o), ℓ) ns) {c' : Conf (Tree.form M)}

@@ -196,6 +196,14 @@ theorem footing_lawful : S.footing.Lawful where
   rest_id x := Holds.on_id (X := Rest S.M S.H) x
   waiting_id g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_id g.frames)
   waiting_comp s t g := congrArg (fun fs => ({ g with frames := fs } : Config S.M S.H)) (Holds.on_on s t g.frames)
+  going_self V g := by
+    refine ⟨(Holds.on_id g.frames).symm, fun r _ => ?_, (restOf (world g)).context, [], [], (List.append_nil _).symm, ?_, rfl, rfl⟩
+    · cases h : cellAt g.store r with
+      | none => exact h
+      | some x => exact h.trans (congrArg some (Holds.on_id x).symm)
+    · rw [List.append_nil]
+      refine ((List.map_congr_left fun p _ => ?_).trans (List.map_id' _)).symm
+      exact congrArg (Prod.mk p.1) (Holds.on_id p.2)
   value_only v := only_occurs (X := Value S.M) v
   cell_only x := only_occurs (X := Cell S.M) x
   undefined _ := rfl
