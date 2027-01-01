@@ -70,7 +70,7 @@ Compiled here and rendered with the same React:
 | `Same`, twice | `true`, `false` | `true`, `true` | `true`, `true` |
 | `Effect`, three times | the effect runs three times | once | once |
 
-A fifth one was wrong here, too, until Jan 1 2027. Libraries write `const sync = React.useSyncExternalStore || shim`, since not every version of React has that hook. Both compilers took `sync(…)` for a plain call and put it into a block, and then the component never shows a new value of the store. React Compiler 1.0.0 still does that. Here a variable that gets a hook counts as one now ([tests](lean/Tests/Hooks.lean)). It came to light when `@mui/material` ran [without React](#without-react).
+A fifth one was wrong here, too, until Jan 1 2027. Libraries write `const sync = React.useSyncExternalStore || shim` at the top of a module, since not every version of React has that hook. Both compilers took `sync(…)` for a plain call and put it into a block, and then the component never shows a new value of the store. React Compiler 1.0.0 still does that. To be fair, the Rules of React forbid to [pass hooks around as values](https://react.dev/reference/rules/react-calls-components-and-hooks#never-pass-around-hooks-as-regular-values). But they also say that such a component isn't optimized, and it is, without a word. Here a variable that gets a hook counts as one now ([tests](lean/Tests/Hooks.lean)). It came to light when `@mui/material` ran [without React](#without-react).
 
 [Spec 002](specs/002-passes/spec.md) has more components for which the original shows something else than the source. Here all of them show what the source shows.
 
