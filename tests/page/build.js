@@ -60,6 +60,9 @@ async function real(code) {
   return text("browser.js") + `(function (${Object.keys(asked).join(", ")}) {\n${script}})(${Object.values(asked).join(", ")});\nbrowser.start();\n`;
 }
 
+// The page with an app that needs no React (spec 003), and the same parts of a browser.
+const withoutReact = (code) => text("browser.js") + `(function (document, root) {\n${code}})(browser.document, browser.root);\nbrowser.start();\n`;
+
 async function main() {
   const page = { small, real }[react];
   for (const [name, [here, there]] of Object.entries(apps)) {
@@ -70,6 +73,8 @@ async function main() {
     fs.writeFileSync(path.join(out, name + ".js"), await page(written));
     fs.writeFileSync(path.join(out, name, here + "-compiled.js"), await page(compiledHere(written)));
     fs.writeFileSync(path.join(out, name, there + "-original.js"), await page(original));
+    const direct = path.join(__dirname, name + ".direct.js");
+    if (react === "real" && fs.existsSync(direct)) fs.writeFileSync(path.join(out, name, "same-direct.js"), withoutReact(fs.readFileSync(direct, "utf8")));
   }
 }
 

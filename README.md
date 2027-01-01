@@ -119,7 +119,11 @@ function List({items}) {
 | a component that tells *0* and *-0* apart | **not the same** | the same |
 | an assignment that throws and is caught | **not the same** | the same |
 
-[tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them. This works for small pages. The real React isn't among them yet, and neither is a page that gets something from outside. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+[tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them. **The same with the real React DOM 19.3.1 in the page:** 710 KB of script, and the same answers, also for an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). That was tried with a check that has one guard loosened, and the public one stops there for now. An app takes it 5 to 30 minutes. A page that gets something from outside, such as an answer of a server, isn't possible yet. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+
+## Without React
+
+The parts of a component that depend on a value are known, so the page could be changed directly, and React left out of it. [Spec 003](specs/003-without-react/spec.md) is the plan, and nothing of it is built yet. But it can be proved: [an app written so by hand](tests/page/tea.direct.js) shows the same as with the real React for any number of clicks, says the check. The page has 6.6 KB in place of 711, and a click takes a twenty-fifth of the steps.
 
 ## What is proved of what
 

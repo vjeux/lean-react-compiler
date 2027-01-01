@@ -81,10 +81,12 @@ For a whole page one can. Tried on Jan 1 2027 with the check that lean-js-minifi
 | tells *0* and *-0* apart | not the same | the same |
 | has an assignment that throws and is caught | not the same | the same |
 
+With the real React DOM 19.3.1 in the page the answers are the same. `tests/page/build.js` makes these pages, with 90 lines of JavaScript in them that play the browser (`browser.js`). The app of `hooks.jsx`, with context, `memo`, a reducer, refs and two kinds of effects, shows the same compiled here and compiled by React Compiler 1.0.0. Loading such a page takes the machine 77 million steps and a click 5 million, and the check 5 to 30 minutes. It was built with one guard loosened for that: a name that no engine has on a built-in object is missing there. The public one stops at such a name.
+
 What is missing for a real app:
-- **The real React on the page.** React DOM 19.3.1 runs there for 62 million steps and then asks for `setTimeout`, which the page doesn't have yet. It asks for little: 12 global names and 40 members of web interfaces, in an app with state, context, effects, refs and a form.
-- **What comes from outside:** a text that the visitor types, an answer from a server, the clock.
-- **States without an end,** such as a list that gets longer with each click. Then one object in the check has to stand for many.
+- **A page that lean-web makes itself,** in place of the 90 lines (lean-web-facts spec 027). Of 66 things that React and its apps ask of a browser lean-web has 34 on Jan 1 2027.
+- **What comes from outside:** timers, a text that the visitor types, an answer from a server, the clock (the same spec).
+- **States without an end,** such as a list that gets longer with each click. Then one object in the check has to stand for many (lean-web-facts spec 028).
 
 For a page that is too large for that, the rules themselves can be proved from the places in the program that change an object. What a module needs of the others was counted: of the 2,203 blocks that are remembered in React Compiler's own test inputs, 1,433 need nothing but that nobody changes the objects that they made, and that React is the one who calls the component. 526 call a function of which nothing is known. Coordinator's decision, Jan 1 2027.
 
