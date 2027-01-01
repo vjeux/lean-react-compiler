@@ -4,15 +4,17 @@ The passes of [React Compiler](https://react.dev/learn/react-compiler), written 
 
 React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when a theorem says that the change is safe for it. Otherwise it comes out as it is. What the theorem takes for granted of the rest of the program, such as that nobody changes an object that went into JSX, is written down as [statements about its runs](lean/ReactCompiler/Rules.lean), each with the rule of React that it stands for.
 
-**Status: started on Dec 31 2026. It compiles, but remembers nothing yet:** a component goes through the passes and comes out with the same meaning. What to remember is chosen and checked already, but not written into the text yet. The [specs](specs) say what has to be proved.
+**Status: started on Dec 31 2026. It compiles, and what comes out remembers:** of the 1,850 functions in React Compiler's own test inputs that get this far, 1,849 come out, and 1,282 of them remember something, 2,102 blocks in all. What is proved is the way between the compiler's two forms of a function. That a function gets into the first form right is tested and not proved yet. The [specs](specs) say what has to be proved.
 
 What there is so far:
 
-- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean), and none of them can go: for each there is [a program](lean/ReactCompiler/Small/Examples.lean) that breaks only this one, and that comes out wrong. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The [passes that choose the blocks](lean/ReactCompiler/Choose) follow the original and need no proof, since the check decides. Of the 2,672 blocks that they choose in React Compiler's own test inputs it accepts 2,323. It's enough that the function as it was read keeps the rules, since the passes keep them. `theorem ReactCompiler.Code.Compiled.safe` says all of this at once, for everything between the two ends.
+- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean), and none of them can go: for each there is [a program](lean/ReactCompiler/Small/Examples.lean) that breaks only this one, and that comes out wrong. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The [passes that choose the blocks](lean/ReactCompiler/Choose) follow the original and need no proof, since the check decides. Of the 2,676 blocks that they choose in React Compiler's own test inputs it accepts 2,324. It's enough that the function as it was read keeps the rules, since the passes keep them. `theorem ReactCompiler.Code.Compiled.safe` says all of this at once, for everything between the two ends.
 - **Thirteen passes that change a function keep what it does**, also when objects are reused: `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.DeadCodeElimination.correct` and the others in [Flow](lean/ReactCompiler/Flow). One check goes through a function before and after a pass at once and accepts only what does the same (`theorem ReactCompiler.Plan.simulates`). Where it refuses, the function stays as it was. What these theorems ask of the instructions holds for those of JavaScript (`theorem ReactCompiler.Code.Setting.known_right`).
 - **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
-- **From the compiler's form to text** is checked for each function: the text is read again, and the check of the passes compares what came of it with the form that it was made from (`theorem ReactCompiler.Graph.agreesApart_agrees`).
+- **From the compiler's form to text** nothing has to be trusted: the text is read again, and what came of it is the last version of the function that all checks look at, with its blocks (`theorem ReactCompiler.Tree.agreesApart_agrees`). So `theorem ReactCompiler.Code.Compiled.safe` is about the text that comes out. [Texts that are wrong in one place](lean/Tests/Text.lean) are refused, one that forgets a dependency among them.
 - **From the source to the compiler's form.** Tested, not proved: scripts and random functions run as their source, as the compiler's form, as the text that comes out, and compiled, and the four are compared. That has found more than ten mistakes so far, each a wrong graph without a word (`tests/runs/found.js`). Until this part has a theorem, it's the weakest one, and everything rests on it.
+
+- **A component with a mistake is left alone**, and the compiler says what is wrong and where, with React Compiler's own text. It says the same as the original for each of the [mistakes](lean/ReactCompiler/Validate) that both look for, in all of the original's test inputs but one.
 
 ## Why a proof
 
@@ -49,6 +51,46 @@ In three renders the effect runs three times. Compiled, it runs once. This one i
 
 In a small language that has just enough for them, all three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
 
+Compiled here and rendered with the same React:
+
+| | As it's written | React Compiler | Here |
+|---|---|---|---|
+| `Zero` with `0`, `-0` and `-0` | `Infinity`, `-Infinity`, `-Infinity` | `Infinity`, `Infinity`, `Infinity` | `Infinity`, `-Infinity`, `-Infinity`, and the third render makes nothing new |
+| `Same`, twice | `true`, `false` | `true`, `true` | `true`, `true` |
+| `Effect`, three times | the effect runs three times | once | once |
+
+[Spec 002](specs/002-passes/spec.md) has six more components for which the original shows something else than the source. Here all six show what the source shows.
+
+This is what comes out for `Zero`, with the lines broken:
+
+```js
+import { c as _c } from "react/compiler-runtime";
+import { jsx } from "react/jsx-runtime";
+
+function Zero(t0) {
+  const $ = _c(6);
+  const { x } = t0;
+  if ($[1] === $[0] || _changed($[1], x)) {
+    const box = { x };
+    $[1] = x;
+    $[2] = box;
+  }
+  const box = $[2];
+  const t2 = jsx;
+  const t3 = String(1 / box.x);
+  if ($[3] === $[0] || _changed($[3], t3) || _changed($[4], t2)) {
+    const t4 = t2("p", { children: t3 });
+    $[3] = t3;
+    $[4] = t2;
+    $[5] = t4;
+  }
+  const t4 = $[5];
+  return t4;
+}
+
+function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
+```
+
 ## What is proved of what
 
 - JavaScript is what [lean-web](https://github.com/vjeux/lean-web) runs: the steps of ECMA-262 themselves.
@@ -77,6 +119,6 @@ To compile a module in which JSX is calls of `react/jsx-runtime` already:
 lake build react-compiler && lake exe react-compiler in.js -o out.js
 ```
 
-It says of each component and hook what came of it: `exact` when it does the same as before, or why it's left alone.
+It says of each component and hook how many blocks it remembers, or why it remembers none, or why it's left alone.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

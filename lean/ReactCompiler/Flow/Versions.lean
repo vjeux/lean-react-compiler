@@ -1,11 +1,11 @@
-import ReactCompiler.Flow.Trees
+import ReactCompiler.Flow.Apart
 
 /-!
 # A function on its way through all passes
 
-`Version` is what a function was at some point, first as a graph and later as a tree. Whoever runs the passes keeps all versions of a function, and `finish` goes through them and sees that
-each one does the same as the one before. What comes out is a `Done`: a graph, and a tree that does the same. When one version doesn't pass, nothing comes out, and the function stays as it is
-in the source.
+`Version` is what a function was at some point, first as a graph and later as a tree. At the end the text that was written from the tree is read, and becomes a graph and a tree again. Whoever
+runs the passes keeps all versions of a function, and `finish` goes through them and sees that each one does the same as the one before. What comes out is a `Done`: a graph, and a tree that does
+the same. When one version doesn't pass, nothing comes out, and the function stays as it is in the source.
 
 `Done.through` says that what every single step keeps, a whole program keeps on its way through all passes. `Done.correct` is that for what the program does, whatever the passes have done.
 -/
@@ -18,10 +18,13 @@ open Rules (Role)
 inductive Version (Op Ask : Type) where
   | graph (pass : String) (drops : Bool) (f : Graph.Function Op Ask)
   | tree (pass : String) (f : Tree.Function Op Ask)
+  /-- The graph of the text that was written from the tree before. -/
+  | again (f : Graph.Function Op Ask)
 
 /-- The name of the pass that made it. -/
 def Version.pass {Op Ask : Type} : Version Op Ask → String
   | .graph pass .. | .tree pass _ => pass
+  | .again _ => "the text"
 
 section
 variable {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask) (role : Action Op → Role)
@@ -31,13 +34,15 @@ def Version.follows (v w : Version Op Ask) : Bool := match v, w with
   | .graph _ _ f, .graph _ drops g => Graph.agrees N drops f g role
   | .graph _ _ f, .tree _ t => Tree.agreesWith N f t role
   | .tree _ t, .tree _ u => Tree.agrees N t u role
-  | .tree .., .graph .. => false
+  | .tree _ t, .again g => Tree.agreesApart N t g role
+  | .again f, .tree _ t => Tree.agreesWith N f t role
+  | _, _ => false
 
 /-- The last version, when each one does the same as the one before, and when it is a tree. -/
 def Version.last (v : Version Op Ask) : List (Version Op Ask) → Option (Tree.Function Op Ask)
   | [] => match v with
-    | .graph .. => none
     | .tree _ t => some t
+    | _ => none
   | w :: ws => if v.follows N role w then w.last ws else none
 
 /-- The pass that made the first version that doesn't pass. -/
@@ -68,7 +73,7 @@ variable {M : Meaning}
 abbrev Mixed (M : Meaning) : Form M := (Graph.form M).either (Tree.form M)
 
 def Version.body : Version M.Op M.Ask → (Mixed M).Body
-  | .graph _ _ f => .inl f
+  | .graph _ _ f | .again f => .inl f
   | .tree _ t => .inr t
 
 /-- Every function does the same as itself. -/
@@ -82,9 +87,14 @@ theorem Version.follows_agrees [DecidableEq M.Op] [DecidableEq M.Ask] {N : Known
   | graph _ _ f => cases w with
     | graph _ drops g => exact (Graph.agrees_agrees N drops h).inl_inl
     | tree _ t => exact (Tree.agreesWith_agrees N h).inl_inr
+    | again => cases h
   | tree _ t => cases w with
     | graph => cases h
     | tree _ u => exact (Tree.agrees_agrees N h).inr_inr
+    | again g => exact (Tree.agreesApart_agrees h).inr_inl
+  | again f => cases w with
+    | tree _ t => exact (Tree.agreesWith_agrees N h).inl_inr
+    | _ => cases h
 
 /-! ## All steps of one function -/
 
@@ -117,8 +127,8 @@ variable [DecidableEq M.Op] [DecidableEq M.Ask]
 theorem Version.last_line : ∀ {vs : List (Version M.Op M.Ask)} {v : Version M.Op M.Ask} {t}, v.last N.toKnows role vs = some t → Line N role vs.length v.body (.inr t)
   | [], v, t, h => by
     cases v with
-    | graph => cases h
     | tree => cases h; exact .here
+    | _ => cases h
   | w :: vs, v, t, h => by
     unfold last at h
     split at h

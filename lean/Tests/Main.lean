@@ -37,7 +37,9 @@ def main (args : List String) : IO UInt32 := do
       match all.map (·.2.toOption) with
       | some a :: others =>
         if others.all fun b => b == some a then
-          IO.println s!"{file}: the same, {a.printed.length} lines, {a.ended}"
+          let blocks := remembered script
+          let blocks := if blocks.isEmpty then "" else s!", remembering {(blocks.map (·.2)).sum} blocks of {blocks.length} functions"
+          IO.println s!"{file}: the same, {a.printed.length} lines, {a.ended}{blocks}"
           continue
       | _ => pure ()
       bad := bad + 1

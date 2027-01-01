@@ -41,6 +41,14 @@ def isJsx (t : Types) (x : Place) : Bool := t.hasShape x "BuiltInJsx"
 
 def isArray (t : Types) (x : Place) : Bool := t.hasShape x "BuiltInArray"
 
+/-- A function that is known by this name. -/
+def isFunction (t : Types) (x : Place) (s : String) : Bool := match t.get x with
+  | .function (some s') _ _ => s == s'
+  | _ => false
+
+/-- What one gets from `useState` to write the state. -/
+def isSetState (t : Types) (x : Place) : Bool := t.isFunction x "BuiltInSetState"
+
 /-- Going over it changes nothing. -/
 def isCollection (t : Types) (x : Place) : Bool := t.isArray x || t.hasShape x "BuiltInSet" || t.hasShape x "BuiltInMap"
 
@@ -221,7 +229,7 @@ partial def instr (names : TreeMap Nat String) (i : Graph.Instr Op) : M (TreeMap
     is callee (.function shape r isConstructor)
     unify config left r
   match C.look i with
-  | .template _ | .jsxText | .primitive _ | .unary _ | .deleteProperty .. | .deleteElement .. | .nextPropertyOf _ => unify config left .primitive
+  | .template _ | .jsxText | .primitive .. | .unary .. | .deleteProperty .. | .deleteElement .. | .nextPropertyOf _ => unify config left .primitive
   | .load x =>
     unify config left (typeOf x)
     return match C.name x.decl with

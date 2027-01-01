@@ -50,6 +50,9 @@ structure Outcome where
   unprinted : Option String := none
   /-- Why it is left alone by the whole compiler. -/
   refused : Option String := none
+  /-- How many blocks it remembers, and why it remembers none. -/
+  blocks : Nat := 0
+  forgets : Option String := none
 
 def reason {α : Type} : Except String α → Option String
   | .ok _ => none
@@ -63,7 +66,13 @@ def outcomes (source : String) : Except String (List Outcome) := do
       let name := t.name.getD ""
       modify ((match lower t.func t.isExpr outside with
         | .error e => { name, why := some e }
-        | .ok l => { name, why := none, functions := l.functions.length, faults := faults l, unprinted := reason (again name l), refused := reason (compileFunction outside true t) }) :: ·)
+        | .ok l =>
+          let f := (compileFunction outside true t (some { cache := "_c", changed := "_changed" })).mapError ReactCompiler.Refusal.reasons
+          let (blocks, forgets) := match f.toOption.map (·.verdict) with
+            | some (.remembers n) => (n, none)
+            | some (.exact why) => (0, why)
+            | _ => (0, none)
+          { name, why := none, functions := l.functions.length, faults := faults l, unprinted := reason (again name l), refused := reason f, blocks, forgets }) :: ·)
     return t.func
   return ((eachTop compile m).run []).2.reverse
 
@@ -74,7 +83,7 @@ def refused (dir : String) : IO UInt32 := do
     if let .ok (_, said) := compileText (mode source) source then
       if said.any fun (_, v) => v matches .alone "the module that comes out can't be read again" then IO.println s!"{f.fileName.getD ""} can't be read again"
     let .ok os := outcomes source | continue
-    for o in os do if let some why := o.refused then IO.println s!"{f.fileName.getD ""} {o.name}: {why}"
+    for o in os do if let some why := o.refused <|> o.forgets then IO.println s!"{f.fileName.getD ""} {o.name}: {why}"
   return 0
 
 /-- How often each thing occurs, the most frequent first. -/
@@ -94,6 +103,8 @@ def main (dir : String) : IO UInt32 := do
     let mut unprinted := []
     let mut refused := []
     let mut wrong := #[]
+    let mut blocks := (0, 0)
+    let mut forgets := []
     for f in here do
       match outcomes (← IO.FS.readFile f) with
       | .error e => unread := unread.push s!"{f}: {e}"
@@ -101,6 +112,8 @@ def main (dir : String) : IO UInt32 := do
         for w in o.faults do wrong := wrong.push s!"{f}: {o.name}: {w}"
         if let some why := o.unprinted then unprinted := why :: unprinted
         if let some why := o.refused then refused := why :: refused
+        if o.blocks != 0 then blocks := (blocks.1 + 1, blocks.2 + o.blocks)
+        if let some why := o.forgets then forgets := why :: forgets
         match o.why with
         | none => compiled := compiled + 1; inner := inner + o.functions
         | some why => alone := why :: alone
@@ -110,6 +123,8 @@ def main (dir : String) : IO UInt32 := do
     for (why, n) in counted unprinted do IO.println s!"  {n}  {why}"
     IO.println s!"  {compiled - refused.length} go through the compiler"
     for (why, n) in counted refused do IO.println s!"  {n}  {why}"
+    IO.println s!"  {blocks.1} of these remember something, {blocks.2} blocks in all"
+    for (why, n) in counted forgets do IO.println s!"  {n}  {why}"
     for b in unread ++ wrong do IO.println s!"  {b}"
     bad := bad + wrong.size
   return if bad == 0 then 0 else 1

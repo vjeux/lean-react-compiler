@@ -357,14 +357,19 @@ def Points.table (F : Points Op Ask) : Table Op Ask :=
   let places : Std.HashMap UInt64 (List Nat) := chosen.zipIdx.foldl (fun m ((_, p, _), i) => let k := pointMark p; m.insert k (i :: m.getD k [])) {}
   { entries := (chosen.map fun (_, p, fs, _) => (p, fs)).toArray, find := fun p => places.getD (pointMark p) [], fuel := F.all.size + 1 }
 
-/-- The same function, where each block says all that it depends on and all that it gives, and each read whether React has got the objects by then, and the guide for it. Blocks in loops and in
-others have to be given up before. -/
-def complete [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (f : Function Op Ask) : Function Op Ask × Guide Op Ask :=
+section
+variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (f : Function Op Ask)
+
+/-- The same function, where each read says whether React has got the objects by then, and the guide for it. -/
+def withMarks : Function Op Ask × Guide Op Ask :=
   let G₀ := propose role f
   let f := { f with body := f.body.map (flagStmt G₀ (pointsOf role G₀ f).givens) }
-  let G := propose role f
-  let f := { f with body := completeStmts G.home [] f.body }
-  -- the marked reads have no objects for `G`
-  (f, { G with known := (pointsOf role G₀ f).table })
+  -- for the new guide the marked reads have no objects, so the first one says what is worth it
+  (f, { propose role f with known := (pointsOf role G₀ f).table })
+
+/-- The same function, where each block says all that it depends on and all that it gives, and has these marks, and the guide for it. Blocks in loops and in others have to be given up before. -/
+def complete : Function Op Ask × Guide Op Ask := withMarks role { f with body := completeStmts (propose role f).home [] f.body }
+
+end
 
 end ReactCompiler.Blocks

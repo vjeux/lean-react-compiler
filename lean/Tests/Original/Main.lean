@@ -1,4 +1,4 @@
-import Tests.Original.Look
+import Tests.Original.Says
 import ReactCompiler.Choose.InferReactivePlaces
 import ReactCompiler.Choose.MemoizeFbtAndMacroOperandsInSameScope
 import ReactCompiler.Choose.PropagateScopeDependenciesHIR
@@ -17,18 +17,6 @@ spec 002 FR1. Each pass gets what the original has before it, and its result is 
 namespace Tests.Original
 
 open ReactCompiler ReactCompiler.Choose
-
-structure Count where
-  inputs : Nat := 0
-  same : Nat := 0
-  /-- What is different, and where. -/
-  others : List (String × String) := []
-
-abbrev Counts := Std.TreeMap String Count
-
-def Counts.note (c : Counts) (pass file : String) (result : Except String Unit) : Counts :=
-  let n := c.getD pass {}
-  c.insert pass { inputs := n.inputs + 1, same := n.same + (if result.isOk then 1 else 0), others := match result with | .ok _ => n.others | .error e => (e, file) :: n.others }
 
 def samePlaces (ours theirs : List Place) : Except String Unit := do
   for (x, y) in ours.zip theirs do if x.id != y.id || x.effect != y.effect then throw s!"{x.id} {effectText x.effect}, and {y.id} {effectText y.effect} there"
@@ -68,23 +56,6 @@ def sameReactive (C : Context Op Ask) (theirs : Function) (ours : Std.TreeSet Na
     for x in b.instrs.flatMap (reads C {}) ++ b.last.operands do
       if x.reactive != ours.contains x.id then throw s!"{x.id} {if x.reactive then "can change there" else "can change"}"
 
-/-- The same variables are in the same scopes, whatever numbers these have, and with the same instructions. -/
-def sameScopes (s : Stage) (theirs : Function) (ours : Scopes) : Except String Unit := do
-  let ranges : Std.TreeMap Nat Range := .ofList (s.scopes.map fun (c, a, b) => (c, (⟨a, b⟩ : Range)))
-  let mut names : Std.TreeMap Nat Nat := {}
-  let mut back : Std.TreeMap Nat Nat := {}
-  for x in theirs.places do
-    match (s.vars[x.id]?).bind Variable.scope, ours.of[x.id]? with
-    | none, none => pure ()
-    | some c, none => throw s!"{x.id} is in the scope {c} there"
-    | none, some d => throw s!"{x.id} is in the scope {d}"
-    | some c, some d =>
-      if names.getD c d != d || back.getD d c != c then throw s!"{x.id} is in the scope {d}, and {c} there"
-      names := names.insert c d
-      back := back.insert d c
-      let (r, q) := (ours.ranges.getD d ⟨0, 0⟩, ranges.getD c ⟨0, 0⟩)
-      if r != q then throw s!"the scope of {x.id} goes from {r.first} to {r.stop}, and from {q.first} to {q.stop} there"
-
 def scopeText (s : Scope Ask) : String :=
   let path (d : Dependency) : String := s!"{d.place.id}" ++ String.join (d.path.map fun p => (if p.optional then "?." else ".") ++ match p.property with | .name n => n | .index n => toString n)
   s!"scope {s.id} reads {" ".intercalate (s.dependencies.map path)} makes {" ".intercalate (s.declarations.map fun (x, c) => s!"{x.id}@{c}")} writes {" ".intercalate (s.reassignments.map fun x => toString x.id)}"
@@ -98,12 +69,6 @@ partial def treeText (ss : List (Tree.Stmt Op Ask)) : List String := ss.flatMap 
       modify (· ++ treeText b)
       return b) t : StateM (List String) _).run []).2 ++ [")"]
 
-def difference : List String → List String → String
-  | a :: as, b :: bs => if a = b then difference as bs else s!"{a}, and {b} there"
-  | [], b :: _ => s!"nothing, and {b} there"
-  | a :: _, [] => s!"{a}, and nothing there"
-  | [], [] => ""
-
 /-- The passes on trees. -/
 def trees (config : Config) (types : Types) : List (String × String × (Stage → TreeFunction → TreeFunction)) := [
   ("pruneNonEscapingScopes", "PruneNonEscapingScopes", fun s f => pruneNonEscapingScopes config s.context types s.scopeTable f),
@@ -113,7 +78,11 @@ def trees (config : Config) (types : Types) : List (String × String × (Stage �
   ("pruneAlwaysInvalidatingScopes", "PruneAlwaysInvalidatingScopes", fun s f => pruneAlwaysInvalidatingScopes s.context f)]
 where treeReactive (f : TreeFunction) : Std.TreeSet Nat := .ofList ((Tree.Stmt.allPlaces f.body).filterMap fun x => if x.reactive then some x.id else none)
 
-def all (config : Config) (file : String) (stages : List Stage) (c : Counts) : Counts := Id.run do
+/-- A result without the places of what went wrong. -/
+def said {α : Type} (r : Except Refusal α) : Except String α := r.mapError fun cs => "; ".intercalate (cs.map complaintText)
+
+/-- `says` is what the original says of the function, and `isLint` that it gives advice, too. -/
+def all (config : Config) (isLint : Bool) (file : String) (stages : List Stage) (says : List Complaint) (c : Counts) : Counts := Id.run do
   let mut c := c
   let stage (name : String) : Option Stage := stages.find? (·.name == name)
   let pair (name : String) : Option (Stage × Stage) := (stages.zip stages.tail).find? (·.2.name == name)
@@ -128,7 +97,13 @@ def all (config : Config) (file : String) (stages : List Stage) (c : Counts) : C
         let ours := typeText t (t.get x)
         let theirs := (after.vars[x.id]?.map Variable.type).getD ""
         if ours != theirs then throw s!"{x.id} is {ours}, and {theirs} there"
+  c := flow (types.map fun t x => (t.hook? x).isSome || t.isUse x) file stages c
   let some types := types | return c
+  let sayings (names : List String) (ours : List Complaint) (c : Counts) : Counts := if isStopped says then c else sayings file names ours says c
+  if let some (_, after) := pair "InferTypes" then if let some f := after.functions[after.main]? then
+    c := sayings ["validateHooksUsage", "validateNoCapitalizedCalls"] (Validate.early config after.context types f) c
+  if isLint then if let some (_, after) := pair "InferMutationAliasingRanges" then if let some f := after.functions[after.main]? then
+    c := sayings ["validateNoJSXInTryStatement", "validateStaticComponents"] (Validate.advice config after.context f) c
   for (pass, name, run) in trees config types do
     if let some (before, after) := pair name then if let some f := before.tree then if let some theirs := after.tree then
       c := c.note pass file do
@@ -143,7 +118,7 @@ def all (config : Config) (file : String) (stages : List Stage) (c : Counts) : C
   if let some (before, after) := pair "AnalyseFunctions" then if let some f := before.functions[before.main]? then
     let inners := analyseFunctions config before.context types f {} before.next
     c := c.note "analyseFunctions" file do
-      let (inners, _) ← inners
+      let (inners, _) ← said inners
       for (n, theirs) in after.functions.toList do
         if n = after.main then continue
         let some ours := inners[n]? | throw s!"{n} isn't there"
@@ -158,18 +133,25 @@ def all (config : Config) (file : String) (stages : List Stage) (c : Counts) : C
         let (inners, next) ← inners
         inferMutationAliasingEffects config before.context types false next inners f
       c := c.note "inferMutationAliasingEffects" file do
-        let (effects, _) ← effects
+        let (effects, _) ← said effects
         sameEffects after f (after.effects.getD after.main {}) effects
       if let some (before, after) := pair "InferMutationAliasingRanges" then if let some g := before.functions[before.main]? then if let some theirs := after.functions[after.main]? then
         c := c.note "inferMutationAliasingRanges" file do
-          let (effects, inners, _) ← effects
-          let (g, ranges, _) ← inferMutationAliasingRanges before.context types inners false effects {} g
-          sameRanges after theirs ranges
-          sameFunction g theirs
+          let (effects, inners, _) ← said effects
+          let r := inferMutationAliasingRanges before.context types inners false effects {} g
+          sameRanges after theirs r.ranges
+          sameFunction r.graph theirs
+        if let .ok (effects, inners, _) := effects then
+          let r := inferMutationAliasingRanges before.context types inners false effects {} g
+          match Validate.late { config, context := before.context, types, inners } r.graph effects with
+          | .ok more =>
+            c := sayings ["inferMutationAliasingRanges", "validateLocalsNotReassignedAfterRender", "validateNoRefAccessInRender", "validateNoSetStateInRender", "validateNoFreezingKnownMutableFunctions"]
+              (r.complaints ++ more) c
+          | .error e => c := c.note "the validations" file (said (.error e))
         let ranged := do
-          let (effects, inners, _) ← effects
-          let (g, ranges, _) ← inferMutationAliasingRanges before.context types inners false effects {} g
-          return (inners, g, ranges)
+          let (effects, inners, _) ← said effects
+          let r := inferMutationAliasingRanges before.context types inners false effects {} g
+          return (inners, r.graph, r.ranges)
         if let some (before, after) := pair "InferReactivePlaces" then if let some theirs := after.functions[after.main]? then
           c := c.note "inferReactivePlaces" file do
             let (inners, g, ranges) ← ranged
@@ -192,9 +174,11 @@ def main (dir : String) (only : Option String) (most : Nat) : IO UInt32 := do
     if let some o := only then if !name.startsWith o then continue
     match file (← IO.FS.readFile (System.FilePath.mk dir / name)) with
     | .error e => IO.println s!"{name}: {e}"
-    | .ok (functions, options) => for stages in functions do counts := all (configOf options) name stages counts
+    | .ok f =>
+      for (stages, says) in f.functions do counts := all (configOf f.options) (f.options.contains "lint") name stages says counts
+      counts := printed name f counts
   for (pass, c) in counts.toList do
-    IO.println s!"{pass}: {c.inputs} inputs, {c.same} the same"
+    IO.println s!"{pass}: {c.inputs} inputs, {c.same} the same{if c.refused = 0 then "" else s!", {c.refused} refused by the check"}"
     for (why, file) in c.others.reverse.take most do IO.println s!"  {file}: {why}"
   return 0
 
