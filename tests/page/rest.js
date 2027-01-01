@@ -49,9 +49,12 @@ const mistakes = {
   "`createElement` takes what is for React": ["const { key, __self, __source, ...given } = config ?? {}, props", "const { key, ...given } = config ?? {}, props"],
 };
 
+const both = async (runtime) => (await scripts(withoutJsx(fs.readFileSync(path.join(__dirname, "rest.jsx"), "utf8")), runtime)).map((script) => "var SET = {};\n" + script);
+
+module.exports = { both, steps, look };
+
 async function main(what) {
-  const written = withoutJsx(fs.readFileSync(path.join(__dirname, "rest.jsx"), "utf8")), withSet = (all) => all.map((script) => "var SET = {};\n" + script);
-  const compare = async (runtime) => beside(withSet(await scripts(written, runtime)), steps, look);
+  const compare = async (runtime) => beside(await both(runtime), steps, look);
   if (what === "wrong") return beside.tryMistakes(mistakes, compare);
   const { difference, lines, states } = await compare();
   if (difference) console.log(difference);
@@ -59,4 +62,4 @@ async function main(what) {
   process.exitCode = difference ? 1 : 0;
 }
 
-main(process.argv[2]);
+if (require.main === module) main(process.argv[2]);

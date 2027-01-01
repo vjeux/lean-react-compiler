@@ -35,11 +35,19 @@ function look() {
   };
 }
 
-async function compare({ app, steps }) {
+// The app as a script with React and as one without, or nothing when it needs React.
+async function both(app) {
   const code = withoutJsx(app), module_ = await bundle(code, {}, reactOutside);
   let converted;
-  try { converted = compiledHere(module_, "--direct"); } catch { return { said: "needs React" }; }
-  const scripts = [await bundle(show("react-dom/client"), { app: code }, script), await bundle(show("react-compiler/direct"), { app: converted, "react-compiler/direct": runtime }, script)];
+  try { converted = compiledHere(module_, "--direct"); } catch { return; }
+  return [await bundle(show("react-dom/client"), { app: code }, script), await bundle(show("react-compiler/direct"), { app: converted, "react-compiler/direct": runtime }, script)];
+}
+
+module.exports = { both, look };
+
+async function compare({ app, steps }) {
+  const scripts = await both(app);
+  if (!scripts) return { said: "needs React" };
   const { difference, states } = await beside(scripts, steps, look, 80);
   const [withReact, without] = scripts.map((script) => (script.length / 1000).toFixed(0) + " KB");
   return { isSame: !difference, said: `${difference ? "different" : "the same"} after ${steps.length} steps, ${states} states, ${withReact} with React, ${without} without`, difference };
@@ -58,4 +66,4 @@ async function main(names) {
   process.exitCode = same === all.length ? 0 : 1;
 }
 
-main(process.argv.slice(2));
+if (require.main === module) main(process.argv.slice(2));
