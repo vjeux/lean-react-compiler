@@ -74,7 +74,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 - **When it changes nothing.** Where a script asks for something that the page of the check doesn't have, such as `fetch`, a timer or what somebody types, the check can't follow it, and the page comes out as it was. The program says so.
 - **Who keeps the cache.** React does, when the page has its `c` of `react/compiler-runtime` somewhere. Otherwise a state has it: `useState(() => …)[0]`.
 - **How a component is found.** A minifier gives most names another one, but not those of properties. So a component is what `jsx` gets as its type, and a function that calls hooks and is called itself is a hook. Functions within React's own modules are left alone: these are the blocks of statements that touch its `__CLIENT_INTERNALS_…`.
-- **What it costs,** measured on Jan 1 2027: with a React of 50 lines 3 to 13 seconds, with React DOM 19.3.1 in the page 6 minutes and 9 GB for `zero.jsx`, and 12 minutes and 13 GB for `hooks.jsx`, each with one question. `pushes.jsx` takes 7 questions and 22 minutes.
+- **What it costs,** measured on Jan 1 2027: with a React of 50 lines 3 to 13 seconds, with React DOM 19.3.1 in the page 3 minutes and 9 GB for `zero.jsx`, and 9 minutes and 15 GB for `hooks.jsx` (5 minutes and 6 GB when the page is minified), each with one question. `pushes.jsx` takes 7 questions and 12 minutes.
 - **Given up first** are blocks by halves, and not by what the check has seen. A search that goes by the first thing that is different would ask less often. Coordinator's decision, Jan 1 2027, to begin with the simple one.
 
 ### DEC-6 — With the whole page, the rules go

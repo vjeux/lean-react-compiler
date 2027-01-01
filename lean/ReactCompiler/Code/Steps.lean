@@ -426,7 +426,7 @@ def getProperties : Alg := algorithm n%"React.GetProperties" [n%"value"] [
 /-! ## Functions
 
 A function object of the program doesn't have the text of its function: the compiler changes that. Its [[ECMAScriptCode]] says which function it is and what it captured, and the slots
-that only the text has are `~hidden~`. -/
+that only the text has are `~hidden~`. [[ECMAScriptCode]] comes last: from then on it's a function of the program, and nobody may look at these slots any more (`isOwn`). MakeConstructor does. -/
 
 /-- As OrdinaryFunctionCreate (§10.2.3), SetFunctionName and MakeConstructor. `name` is ~empty~ for a method. -/
 def function : Alg :=
@@ -437,11 +437,10 @@ def function : Alg :=
     (fun p => .act p .setInternalMethod [.var n%"F", .lit (.field n%"Call"), .lit (.algorithm n%"ECMAScript function object.[[Call]]")]),
     slot n%"SourceText" (enum n%"hidden"),
     slot n%"FormalParameters" (enum n%"hidden"),
-    slot n%"ECMAScriptCode" (.var n%"code"),
+    slot n%"Environment" (enum n%"hidden"),
     slot n%"Strict" (.var n%"strict"),
     slot n%"ThisMode" (.var n%"thisMode"),
     slot n%"IsClassConstructor" (bool false),
-    slot n%"Environment" (enum n%"hidden"),
     slot n%"PrivateEnvironment" (.lit .null),
     slot n%"ScriptOrModule" (call n%"GetActiveScriptOrModule" []),
     slot n%"Realm" (.prim .currentRealm []),
@@ -452,6 +451,7 @@ def function : Alg :=
     perform (call n%"SetFunctionLength" [.var n%"F", .var n%"length"]),
     when (.not (isEnum n%"name" n%"empty")) [perform (call n%"SetFunctionName" [.var n%"F", .var n%"name"])],
     when (isTrue (.var n%"constructs")) [perform (call n%"MakeConstructor" [.var n%"F"])],
+    slot n%"ECMAScriptCode" (.var n%"code"),
     returns (.var n%"F")]
 
 /-- What runs in the place of OrdinaryCallEvaluateBody for a function of the program: it takes the arguments as the function has its parameters, `count` of them and an array of the others

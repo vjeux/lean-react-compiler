@@ -53,6 +53,10 @@ function unusedConstant(p) { let r; if (p) { r = 1; } else { const n = -0; r = 2
 // The value of a template is text. What is text becomes no other one in the next template, and everything else becomes text once for each place.
 function textOnce(p, q) { const a = `${p}-`; return [`${a}${q}`, `${`${p}`}`, `${p}${q}${p}`, `${a}${q}${a}`]; }
 
+// What a part of an object does before the method after it.
+function beforeMethod(p, q) { return [{ b: see(1), ...{ m: q, k: p } = { m: q, k: 3 }, k(x) { return p; } }, { [(ga = p, "n")]() { return q; } }, p, q]; }
+// The value of an assignment is read after the assignment, also where the next value is done right after that.
+function beforeName(p) { let a; return [see(1), { k: a = 2 } = p, gb, a]; }
 // A function in the same declaration sees the variables before and after it.
 function togetherEarly(p) { const a = see(p), f = () => [a, b], b = f.length; let c = f(), g = () => c; c = [g()[1], b]; return [f(), g()]; }
 function togetherTooEarly() { const f = () => a, g = f(), a = 1; return g; }
@@ -68,6 +72,6 @@ attempt(writtenEarly); attempt(updatedEarly); attempt(() => loopsEarly({ a: 1 })
 attempt(() => keyThenPattern({ m: 4 }, 5)); attempt(() => readEarly()); attempt(() => outsideAlone()); attempt(() => namedByKey());
 attempt(() => nameInCatch({})); attempt(() => nameInCatch({ m: 1 })); attempt(() => unusedFunctions(1)); attempt(() => unusedParts(1));
 attempt(() => defaultBeforeRest(1, { k: 2 })); attempt(() => defaultBeforeCopy({ get k() { return see(2); } }));
-attempt(() => togetherEarly(4)); attempt(togetherTooEarly);
+attempt(() => beforeMethod(1, 2)); attempt(() => beforeName({ k: 3 })); attempt(() => beforeName({})); attempt(() => togetherEarly(4)); attempt(togetherTooEarly);
 attempt(() => unusedConstant(1)); attempt(() => unusedConstant(0)); attempt(() => textOnce(K("p"), K("q"))); attempt(() => textOnce(1, null)); attempt(() => textOnce(1, Symbol()));
 attempt(() => writtenFunction({ m: 1, n: 2 })); attempt(() => inTry(3)); attempt(() => { ga = { m(x) { return see(x); } }; return inTry(3); });

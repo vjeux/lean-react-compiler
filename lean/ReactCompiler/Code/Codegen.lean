@@ -330,7 +330,7 @@ def take (xs : List Nat) (bound : Bool := false) : M (List Waiting) := do
   let first := xs.length - (xs.reverse.takeWhile (!waits ·)).length
   let fits := last.map (·.id) == here && (here.isEmpty || s.pending.isEmpty || first < xs.length)
   if !fits then flush else if let w :: _ := last then set { s with waiting := others, pending := w.before }
-  xs.zipIdx.mapM fun (x, i) => do
+  let ws ← xs.zipIdx.mapM fun (x, i) => do
     let t ← get
     let w : Waiting ← match if fits then last.find? (·.id == x) else none, t.known[x]?, t.names[x]? with
       | some w, _, _ => pure (if here.head? == some x then { w with before := [] } else w)
@@ -339,6 +339,20 @@ def take (xs : List Nat) (bound : Bool := false) : M (List Waiting) := do
       | none, none, none => refuse "a value that isn't there"
     if !bound then if let some why := w.bound then refuse why
     return if fits && !here.isEmpty && i == first then { w with before := s.pending } else w
+  -- An operand that doesn't wait is a name or a constant. What is done before the one after it can write that name, so it's done before both.
+  let isMethod (x : Nat) : Bool := s.counts.defs[x]? matches some (.op (.objectMethod ..) ..)
+  let attach (before : List Expr) : List Waiting → M (List Waiting)
+    | w :: ws => if !before.isEmpty && isMethod w.id then refuse "something that is done right before a method" else return { w with before } :: ws
+    | [] => return []
+  let mut done : List Waiting := []
+  let mut before : List Expr := []
+  for (w, x) in (ws.zip xs).reverse do
+    if waits x then
+      done ← attach before done
+      before := w.before
+    else before := w.before ++ before
+    done := { w with before := [] } :: done
+  attach before done
 
 def takeOne (x : Nat) (bound : Bool := false) : M Waiting := do
   match ← take [x] bound with
@@ -430,15 +444,15 @@ def items : List Code.Item → List Waiting → List Facts.Syntax.Item
   | _, _ => []
 
 /-- The members of an object literal. -/
-def members : List Member → List Waiting → List Facts.Syntax.Property
-  | .named p :: ms, w :: ws => .value (.name (propertyName p)) (w.here (propertyName p)) :: members ms ws
-  | .plain p :: ms, w :: ws => .value (literalKey (propertyName p)) (w.here (propertyName p)) :: members ms ws
-  | .computed :: ms, k :: w :: ws => .value (.computed k.here) (w.here none) :: members ms ws
-  | .method p :: ms, { expr := .func f, .. } :: ws => .method (literalKey (propertyName p)) .method f :: members ms ws
-  -- What is done before the function can't stand there. It never comes from the source.
-  | .computedMethod :: ms, k :: { expr := .func f, .. } :: ws => .method (.computed k.here) .method f :: members ms ws
-  | .spread :: ms, w :: ws => .spread w.here :: members ms ws
-  | _, _ => []
+def members : List Member → List Waiting → M (List Facts.Syntax.Property)
+  | .named p :: ms, w :: ws => return .value (.name (propertyName p)) (w.here (propertyName p)) :: (← members ms ws)
+  | .plain p :: ms, w :: ws => return .value (literalKey (propertyName p)) (w.here (propertyName p)) :: (← members ms ws)
+  | .computed :: ms, k :: w :: ws => return .value (.computed k.here) (w.here none) :: (← members ms ws)
+  | .method p :: ms, { expr := .func f, .. } :: ws => return .method (literalKey (propertyName p)) .method f :: (← members ms ws)
+  | .computedMethod :: ms, k :: { expr := .func f, .. } :: ws => return .method (.computed k.here) .method f :: (← members ms ws)
+  | .spread :: ms, w :: ws => return .spread w.here :: (← members ms ws)
+  | [], _ => return []
+  | _, _ => refuse "a member without its value"
 
 /-- How many operands a member has. -/
 def width : Member → Nat
@@ -570,11 +584,11 @@ partial def op (x : Option Place) (o : Op) (args : List Place) (kind : Kind) (ta
     | t :: ws => gives x (← jsx via t.here ms ws)
     | _ => wrong
   | .jsxFragment via fragment ms _, _ => do gives x (← jsx via (.name fragment.name) (some ms) (← all))
-  | .object ms, _ => gives x (.object (members ms (← all)))
+  | .object ms, _ => gives x (.object (← members ms (← all)))
   | .extend ms, _ => match ← all with
     | { expr := .object ps, .. } :: ws =>
       if ws.any fun w => w.expr matches .func _ && !w.before.isEmpty then refuse "something that is done before a method"
-      gives x (.object (ps ++ members ms ws))
+      gives x (.object (ps ++ (← members ms ws)))
     | _ => refuse "an object literal in two parts"
   | .array is, _ => gives x (.array (items is (← all)))
   | .propertyLoad p, [o] =>
@@ -654,7 +668,7 @@ where
 
 partial def jsx (via : Global) (tag : Expr) (ms : Option (List Member)) (ws : List Waiting) : M Expr := do
   let (props, ws) ← match ms, ws with
-    | some ms, ws => pure (Expr.object (members ms ws), ws.drop ((ms.map width).sum))
+    | some ms, ws => pure (Expr.object (← members ms ws), ws.drop ((ms.map width).sum))
     | none, o :: ws => pure (o.here, ws)
     | none, [] => refuse "jsx without props"
   return .call (.name via.name) false ([.expr tag, .expr props] ++ ws.map (.expr ·.here))

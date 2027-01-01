@@ -47,7 +47,7 @@ def test (files : List String) : IO UInt32 := do
     (← IO.getStdout).flush
   return if bad == 0 then 0 else 1
 
-def main (args : List String) : IO UInt32 := do
+def run (args : List String) : IO UInt32 := do
   if let "test" :: files := args then return ← test files
   let some { input := some input, output, page := W, most } := parse args {} | IO.eprintln usage; return 2
   let source ← IO.FS.readFile input
@@ -65,3 +65,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"{name}: {match said with | .ok (kept, all) => s!"remembers {kept} of {all} blocks" | .error why => s!"as it was: {why}"}"
   if o.functions.isEmpty then IO.eprintln s!"{input} has no component and no hook"
   return 0
+
+/-- The program ends as soon as it has its answer. A check can have tasks left that nobody waits for, and Lean's runtime would wait for them when `main` returns, sometimes for ever. -/
+def main (args : List String) : IO UInt32 := do
+  let code ← run args
+  (← IO.getStdout).flush
+  (← IO.getStderr).flush
+  IO.Process.exit code.toUInt8
