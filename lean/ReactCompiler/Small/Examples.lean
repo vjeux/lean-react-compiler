@@ -50,13 +50,13 @@ def usual : Op → Role
   | .put _ => .stores
   | .call _ | .print | .name | .react _ => .calls
   | .state | .effect => .hook
-  | .lit _ | .get _ | .is | .over | .who | .ask => .reads
+  | .get _ | .who | .ask => .reads
+  | .lit _ | .is | .over => .computes
 
-/-- What the guide of a small function says: which regions one can reach from a variable, which regions have objects that hold others, of the same one or an earlier one in this list, which
-variables belong to a block, and all regions. -/
-def knows (reach : List (Nat × List Nat)) (holds : List Nat) (home : List (Nat × Nat)) (all : List Nat) : Guide where
+/-- The guide of a small function: which regions one can reach from a variable, of which regions the objects of one can hold some, which variables belong to a block, and all regions. -/
+def knows (reach holds : List (Nat × List Nat)) (home : List (Nat × Nat)) (all : List Nat) : Guide where
   reach x := (reach.lookup x).getD []
-  holds b := if b = 1 then all else if holds.contains b then holds.filter (Nat.ble · b) else []
+  holds b := if b = 1 then all else (holds.lookup b).getD []
   home x := home.lookup x
 
 /-- There are no objects, and variable 1 belongs to block 2. -/
@@ -94,7 +94,7 @@ def user : Going := ⟨.run (.call 0) [], .empty⟩
 
 /-! ## What one can compute of them -/
 
-def rules : List Rule := [.looks, .quiet, .reads, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
+def rules : List Rule := [.looks, .quiet, .reads, .computes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
 
 theorem mem_rules (r : Rule) : r ∈ rules := by cases r <;> simp [rules]
 
@@ -223,7 +223,7 @@ def quiet : Example where
     fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 (.call 2) [1], ret 2],
     fn [0] [set 1 (.lit .one) [], set 2 (.put 0) [0, 1]]]
   role | .call 2 => .reads | o => usual o
-  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [2] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem quiet_needed : Needs quiet .quiet := needs_of (by decide +kernel)
@@ -239,10 +239,26 @@ def reads : Example where
     fn [] [block 2 [] [1] [set 1 (.call 2) []], set 2 (.get 0) [1], set 3 (.lit .one) [], set 4 (.put 0) [1, 3], ret 2],
     fn [] [set 0 (.lit .zero) [], set 1 .make [0], ret 1]]
   role | .call 2 => .reads | o => usual o
-  guide _ := knows [(4, [0])] [0] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(4, [0])] [(0, [0])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem reads_needed : Needs reads .reads := needs_of (by decide +kernel)
+
+/-- `f` looks as if it computed something, but it gives back its operand.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); b = f(a); y = b[0]; b[0] = 1; return y
+f(a): return a
+``` -/
+def computes : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.call 2) [1], set 3 (.get 0) [2], set 4 (.lit .one) [], set 5 (.put 0) [2, 4], ret 3],
+    fn [0] [ret 0]]
+  role | .call 2 => .computes | o => usual o
+  guide _ := knows [(1, [2]), (5, [0])] [(0, [0]), (2, [2])] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem computes_needed : Needs computes .computes := needs_of (by decide +kernel)
 
 /-- It changes an object that it has given to `useState`.
 ```
@@ -252,7 +268,7 @@ C(): a = {0: 0}; s = useState(a)[0]; y = cached([s], s[0]); a[0] = 1; return y
 def given : Example where
   functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
     fn [] [together 3 [set 0 (.lit .zero) [], set 1 .make [0], set 2 .state [1]], block 2 [2] [3] [set 3 (.get 0) [2]], together 3 [set 4 (.lit .one) [], set 5 (.put 0) [1, 4]], ret 3]]
-  guide _ := knows [(1, [3]), (5, [3])] [3] [(3, 2)] [0, 1, 2, 3]
+  guide _ := knows [(1, [3]), (5, [3])] [(3, [3])] [(3, 2)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .one]]
 
 theorem given_needed : Needs given .given := needs_of (by decide +kernel)
@@ -265,7 +281,7 @@ C(x): e = cached([x], <p>{x}</p>); y = e[0]; e[0] = 1; return y
 def elements : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
     fn [0] [block 2 [0] [1] [set 1 .jsx [0]], set 2 (.get 0) [1], set 3 (.lit .one) [], set 4 (.put 0) [1, 3], ret 2]]
-  guide _ := knows [(4, [0])] [0] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(4, [0])] [(0, [0])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem elements_needed : Needs elements .elements := needs_of (by decide +kernel)
@@ -279,7 +295,7 @@ def ended : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.get 0) [1], set 3 .print [2], set 4 (.lit .one) [], set 5 (.put 0) [1, 4]] ++ rendering 6 [0] ++
       [set 7 (.get 0) [6], set 8 .print [7]]),
     fn [0] [block 2 [0] [1] [set 1 .make [0]], ret 1]]
-  guide _ := knows [(1, [2])] [2] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem ended_needed : Needs ended .ended := needs_of (by decide +kernel)
@@ -297,7 +313,7 @@ def alone : Example where
     fn [0] [block 2 [0] [1] [set 1 .over [0]], ret 1],
     fn [0] [block 2 [0] [1] [set 1 .is [0, 0]], ret 1]]
   renders := [1, 2, 3]
-  guide | 1 => knows [(2, [2]), (3, [3])] [2, 3] [(2, 2), (3, 3), (4, 4)] [0, 1, 2, 3, 4] | _ => plainly
+  guide | 1 => knows [(2, [2]), (3, [3])] [(2, [2]), (3, [3])] [(2, 2), (3, 3), (4, 4)] [0, 1, 2, 3, 4] | _ => plainly
   logs _ := [[.bool true, .bool true]]
 
 theorem alone_needed : Needs alone .alone := needs_of (by decide +kernel)
@@ -351,7 +367,7 @@ C(): cached([], print(1))
 ``` -/
 def rest : Example where
   functions := [fn [] (rendering 1 [] ++ rendering 2 []), fn [] [block 2 [] [] [set 1 (.lit .one) [], set 2 .print [1]]]]
-  guide _ := knows [(2, [2])] [2] [(1, 2), (2, 2)] [0, 1, 2]
+  guide _ := knows [(2, [2])] [(2, [2])] [(1, 2), (2, 2)] [0, 1, 2]
   logs _ := [[.num .one, .num .one]]
 
 theorem rest_needed : Needs rest .rest := needs_of (by decide +kernel)
@@ -373,6 +389,7 @@ theorem all_needed (r : Rule) : ∃ E, Needs E r := by
   | looks => exact ⟨_, looks_needed⟩
   | quiet => exact ⟨_, quiet_needed⟩
   | reads => exact ⟨_, reads_needed⟩
+  | computes => exact ⟨_, computes_needed⟩
   | given => exact ⟨_, given_needed⟩
   | elements => exact ⟨_, elements_needed⟩
   | ended => exact ⟨_, ended_needed⟩
@@ -539,7 +556,7 @@ C(x): box = cached([x], {0: x}); return 1 / box[0]
 def zero : Example where
   functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .negZero) []] ++ rendering 2 [0] ++ [set 3 .print [2]] ++ rendering 4 [1] ++ [set 5 .print [4]]),
     fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 .over [2], ret 3]]
-  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [2] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .inf, .num .negInf]]
 
 /-- ```
@@ -549,7 +566,7 @@ C(): box = cached([], {0: 1}); first = useState(box)[0]; return first === box
 def same : Example where
   functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
     fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .state [1], set 3 .is [2, 1], ret 3]]
-  guide _ := knows [(1, [2]), (3, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2]), (3, [2])] [(2, [2])] [(0, 2), (1, 2)] [0, 1, 2]
   logs _ := [[.bool true, .bool true], [.bool true, .bool false]]
 
 /-- ```
@@ -558,7 +575,7 @@ C(): box = cached([], {0: 1}); useEffect(() => print(1), [box])
 ``` -/
 def effect : Example where
   functions := [fn [] (rendering 1 [] ++ rendering 2 []), fn [] [block 2 [] [1] [set 0 (.lit .one) [], set 1 .make [0]], set 2 .effect [1]]]
-  guide _ := knows [(1, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2])] [(2, [2])] [(0, 2), (1, 2)] [0, 1, 2]
   logs _ := [[.num .one], [.num .one, .num .one]]
 
 /-- It gives back a function that has an object of this render. `f` is what that function does.
@@ -571,7 +588,7 @@ def handler : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.call 2) [1]] ++ rendering 3 [0] ++ [set 4 (.call 2) [3]]),
     fn [0] [block 2 [0] [1] [set 1 .make [0]], block 3 [1] [2] [set 2 .closure [1]], ret 2],
     fn [0] [set 1 (.get 0) [0], set 2 (.get 0) [1], set 3 .print [2]]]
-  guide _ := knows [(1, [2]), (2, [2, 3])] [2, 3] [(1, 2), (2, 3)] [0, 1, 2, 3]
+  guide _ := knows [(1, [2]), (2, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .zero]]
 
 /-- It keeps all rules, and the check accepts it. -/

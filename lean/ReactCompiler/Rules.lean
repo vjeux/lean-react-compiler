@@ -16,8 +16,10 @@ namespace ReactCompiler.Rules
 
 /-- What an instruction is. The compiler reads that off the source: `useState` is a hook since its name begins with *use*. -/
 inductive Role where
-  /-- It looks at something: `a.b`, `a + b`, a variable of the module. -/
+  /-- It looks at something: `a.b`, a variable of the module. -/
   | reads
+  /-- It computes something that is no object: `a + b`, `typeof a`, `1`. -/
+  | computes
   /-- It makes something that has its operands in it: `[a]`, `{ a }`. -/
   | makes
   /-- It makes a function. -/
@@ -179,6 +181,8 @@ inductive Rule where
   | quiet
   /-- What one reads was there before. -/
   | reads
+  /-- What one computes is no object. That's a fact about the language. -/
+  | computes
   /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
   | given
   /-- Nobody changes an element, or a function that a render has made. -/
@@ -208,6 +212,8 @@ def Rule.Says (A : Footing mem) (render : M.Fn → Bool) (R : React M) (g : M.Go
       role n.fn p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v r
   | .reads => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
     Only mem.onValue (mem.Has (y.1.world mem)) v
+  | .computes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .computes → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
+    Only mem.onValue (fun _ => False) v
   | .given => ∀ {f p w b o ns n op vs}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → ∀ r, n.own r → Reach mem w vs r → Fixed P (⟨.function f p w, b⟩, o) r
   | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →

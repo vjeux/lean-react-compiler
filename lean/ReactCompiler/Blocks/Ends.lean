@@ -105,6 +105,7 @@ include hF top hruns E hG
 /-- After the instruction the guide is right again, with the new marks. -/
 theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
     (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀) (hreads : roleAt role f p = .reads → ∀ v, e = .value v → Only mem.onValue (mem.Has w₀) v)
+    (hcomputes : roleAt role f p = .computes → ∀ v, e = .value v → Only mem.onValue (fun _ => False) v)
     (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x') :
     ∃ here' sites', TopAt P G role render (marked κ here.region (roleAt role f p) vs w₀ w') here' sites' (n.done (roleAt role) x') f (after p e) w' x' ∧
       (∀ σ ∈ here' :: sites', σ ∈ here :: sites) ∧ ∀ b ∈ placeRegions here' sites' (after p e), b ∈ placeRegions here sites p := by
@@ -132,21 +133,24 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       refine (hF.value_only x).mono fun t ho => ⟨hev.occurs ho, fun b hb => ?_⟩
       have hg := E.value.occurs ho
       have hthere : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .reads → mem.Has w₀ t := fun h => (hreads h x rfl).occurs ho
+      have hnone : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) ≠ .computes := fun h => (hcomputes h x rfl).occurs ho
       have hrole : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = role f (.op op args k targets) := rfl
-      rw [hrole] at hthere hb
+      rw [hrole] at hthere hnone hb
       show b ∈ actionReach (G f) (role f) here (.op op args k targets)
       simp only [actionReach]
-      generalize role f (.op op args k targets) = r at hfit hthere hb
+      generalize role f (.op op args k targets) = r at hfit hthere hnone hb
       by_cases hn : mem.New w₀ w' t
       · rw [marked_new hn] at hb
         cases r <;> simp only [newMark] at hb ⊢ <;> first
           | (cases hb; done)
+          | exact absurd rfl hnone
           | exact absurd (hthere rfl) hn.1
           | (cases hb; exact List.mem_cons_self)
       · obtain ⟨hk, hfree⟩ := marked_some hn hb
         have hreach : Reach mem w₀ vs t := hg.resolve_right hn |>.resolve_left fun h => by rw [hk] at h; cases h
         have hin := hr t hreach b hk
         cases r <;> simp only <;> first
+          | exact absurd rfl hnone
           | exact hin
           | exact List.mem_cons_of_mem _ hin
           | exact absurd ⟨rfl, hreach⟩ hfree
