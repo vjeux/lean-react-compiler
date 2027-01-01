@@ -119,6 +119,7 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   cell_comp : ∀ s t x, mem.onCell s (mem.onCell t x) = mem.onCell (s ∘ t) x
   rest_id : ∀ x, mem.onRest id x = x
   waiting_id : ∀ g, mem.onWaiting id g = g
+  waiting_comp : ∀ s t g, mem.onWaiting s (mem.onWaiting t g) = mem.onWaiting (s ∘ t) g
   /-- What is in something are single objects. -/
   value_only : ∀ v, Only mem.onValue (Occurs mem.onValue v) v
   cell_only : ∀ x, Only mem.onCell (Occurs mem.onCell x) x
@@ -168,6 +169,14 @@ namespace Only
 variable {Ref X : Type} {on : (Ref → Ref) → X → X} {S T : Ref → Prop} {x : X}
 
 theorem mono (h : Only on S x) (hs : ∀ r, S r → T r) : Only on T x := fun s t hst => h s t fun r hr => hst r (hs r hr)
+
+open Classical in
+/-- Only these, and only those. -/
+theorem both (h : Only on S x) (h' : Only on T x) : Only on (fun r => S r ∧ T r) x := fun s t hst => by
+  refine (h s (fun r => if S r then s r else t r) fun r hr => (ite_eq_left hr).symm).trans (h' _ t fun r hr => ?_)
+  by_cases hs : S r
+  · exact (ite_eq_left hs).trans (hst r ⟨hs, hr⟩)
+  · exact ite_eq_right hs
 
 theorem occurs (h : Only on S x) {r : Ref} (hr : Occurs on x r) : S r := Classical.byContradiction fun hn => hr (h.mono fun _ ht e => hn (e ▸ ht))
 
@@ -234,6 +243,9 @@ theorem parts_only {S : mem.Ref → Prop} {v : M.Value} (h : Only mem.onValue S 
 /-- What is replaced by a replacement has only objects that are replaced by it. -/
 theorem value_image {S T : mem.Ref → Prop} {s : mem.Ref → mem.Ref} {v : M.Value} (h : Only mem.onValue S v) (hs : ∀ r, S r → T (s r)) : Only mem.onValue T (mem.onValue s v) :=
   fun t t' htt => by rw [hF.value_comp, hF.value_comp]; exact h _ _ fun r hr => htt _ (hs r hr)
+
+theorem waiting_image {S T : mem.Ref → Prop} {s : mem.Ref → mem.Ref} {g : M.Going} (h : Only mem.onWaiting S g) (hs : ∀ r, S r → T (s r)) : Only mem.onWaiting T (mem.onWaiting s g) :=
+  fun t t' htt => by rw [hF.waiting_comp, hF.waiting_comp]; exact h _ _ fun r hr => htt _ (hs r hr)
 
 end Footing.Lawful
 

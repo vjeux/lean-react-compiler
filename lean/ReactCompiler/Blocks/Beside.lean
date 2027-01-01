@@ -40,7 +40,7 @@ theorem gets_has {c c' : Conf (Tree.form M)} {g : M.Going} {k : M.Choice → Opt
       obtain ⟨g'', hx', rfl⟩ := Option.map_eq_some_iff.1 hx
       exact hF.needs_has hg hx' ht
 
-theorem goes_has {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P x y) {t : mem.Ref} (ht : mem.Has (x.1.world mem) t) : mem.Has (y.1.world mem) t := by
+theorem goes_has {n : Nat} {x y : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y) {t : mem.Ref} (ht : mem.Has (x.1.world mem) t) : mem.Has (y.1.world mem) t := by
   induction h with
   | here => exact ht
   | next h _ ih => exact ih (step_has hF h ht)
@@ -105,7 +105,7 @@ structure Common (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) 
 inductive InBlock (F : Footing mem) (P : Program (Tree.form M)) (g₀ : M.Going) : Track mem → Prop where
   | mk {f s body rest around vars w below o₀ ℓ c cs k cb d o} (reach : Later P (first mem g₀) ((begins f s body rest around vars w below, o₀), ℓ)) (hc : o₀.calls = c :: cs)
       (runs : ∀ r ∈ ℓ, RunOK P F ((begins f s body rest around vars w below, o₀), ℓ) r)
-      (steps : Steps P k (bodyStart f body vars w) cb) (goes : Goes mem P (begins f s body rest around vars w below, o₀) (d, o))
+      (steps : Steps P k (bodyStart f body vars w) cb) (goes : Goes mem P (k + 1) (begins f s body rest around vars w below, o₀) (d, o))
       (plugged : Plugged (frames s rest around) below f cb d) (free : Free cb)
       (code : ((s, body) :: (stmtsBlocks rest ++ framesBlocks around)).Sublist (stmtsBlocks (P f).body)) (flat : stmtsFlat rest = true ∧ framesFlat around = true)
       (outside : openBlocks around = []) (below_ : ∀ fp ∈ layerFns below, openAt fp.2 = [] ∧ Code P fp.1 fp.2) (whole : mem.Whole w)
@@ -120,8 +120,8 @@ structure Beside (L : Likeness M) (F : Footing mem) (P : Program (Tree.form M)) 
 
 /-! ## Steps in a block -/
 
-theorem Goes.snoc {x : Conf (Tree.form M) × Past mem} {c c' : Conf (Tree.form M)} {o : Past mem} (h : Goes mem P x (c, o)) (hs : step P c = .next c') :
-    Goes mem P x (c', o.after P c) := by
+theorem Goes.snoc {n : Nat} {x : Conf (Tree.form M) × Past mem} {c c' : Conf (Tree.form M)} {o : Past mem} (h : Goes mem P n x (c, o)) (hs : step P c = .next c') :
+    Goes mem P (n + 1) x (c', o.after P c) := by
   generalize hy : (c, o) = y at h
   induction h with
   | here => cases hy; exact .next hs .here
@@ -233,7 +233,7 @@ theorem InBlock.top {f : M.Fn} {p : At M} {u : M.World} {b : List (Layer (Tree.f
     (∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v) ∧
       ∀ s v, leaves p = some (s, v) → ∃ body rest around vars w o₀ c cs k, p = .inside (.stmts []) (frames s rest around) v ∧
         Later P (first mem g₀) ((begins f s body rest around vars w b, o₀), ℓ) ∧ o₀.calls = c :: cs ∧ (∀ r ∈ ℓ, RunOK P F ((begins f s body rest around vars w b, o₀), ℓ) r) ∧
-        Steps P k (bodyStart f body vars w) (bodyEnd f v u) ∧ Goes mem P (begins f s body rest around vars w b, o₀) (ends f s rest around v u b, o) ∧
+        Steps P k (bodyStart f body vars w) (bodyEnd f v u) ∧ Goes mem P (k + 1) (begins f s body rest around vars w b, o₀) (ends f s rest around v u b, o) ∧
         ((s, body) :: (stmtsBlocks rest ++ framesBlocks around)).Sublist (stmtsBlocks (P f).body) ∧ (stmtsFlat rest = true ∧ framesFlat around = true) ∧
         openBlocks around = [] ∧ (∀ fp ∈ layerFns b, openAt fp.2 = [] ∧ Code P fp.1 fp.2) ∧ mem.Whole w ∧
         (∀ y ∈ blockReads s body, ∀ v, vars y = some v → Only mem.onValue (mem.Has w) v) ∧ (∀ t, mem.Has c.began t → mem.Has w t) ∧

@@ -81,7 +81,7 @@ omit hL hP in
 theorem ran_ok {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {vars v : Vars M} {w u : M.World}
     {b : List (Layer (Tree.form M))} {o₀ o : Past mem} {ℓ : List (Ran M)} {c : Call mem} {cs : List (Call mem)} {n : Nat}
     (reach : Later P (first mem g₀) ((begins f s body rest around vars w b, o₀), ℓ)) (hc : o₀.calls = c :: cs) (hs : Steps P n (bodyStart f body vars w) (bodyEnd f v u))
-    (hg : Goes mem P (begins f s body rest around vars w b, o₀) (ends f s rest around v u b, o)) (hcode : (s, body) ∈ stmtsBlocks (P f).body) (hwhole : mem.Whole w)
+    (hg : Goes mem P (n + 1) (begins f s body rest around vars w b, o₀) (ends f s rest around v u b, o)) (hcode : (s, body) ∈ stmtsBlocks (P f).body) (hwhole : mem.Whole w)
     (honly : ∀ y ∈ blockReads s body, ∀ v, vars y = some v → Only mem.onValue (mem.Has w) v) :
     RunOK P F ((ends f s rest around v u b, o), ℓ ++ [⟨f, s, body, c.began, vars, w, v, u⟩]) ⟨f, s, body, c.began, vars, w, v, u⟩ where
   code := hcode
