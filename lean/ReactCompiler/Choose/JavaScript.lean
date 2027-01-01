@@ -65,16 +65,12 @@ structure Sources where
   strings : TreeMap Nat String := {}
   /-- What an iterator goes over. -/
   collections : TreeMap Nat Place := {}
-  /-- The functions of React that make elements. -/
-  runtime : TreeMap Nat Unit := {}
 
 def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (init := {}) fun s f => f.blocks.foldl (init := s) fun s b => b.instrs.foldl (init := s) fun s i => match i.action with
   | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
   | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
   | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
   | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
-  | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
-    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
   | _ => s
 
 /-- `jsx(tag, { … }, key)`: the children are a property there, and an array when there are several. -/
@@ -82,20 +78,6 @@ def Sources.jsx (s : Sources) (tag : Option Place) (name : String) (members : Li
   let children := (members.filter (·.1 = some "children")).map Prod.snd
   let attributes := members.filter (·.1 ≠ some "children") ++ object.toList.map (none, ·) ++ key.toList.map (some "key", ·)
   .jsx tag name attributes (children.flatMap fun x => (s.arrays.getD x.decl []) ++ [x]) (object.toList ++ children.filter fun x => s.arrays.contains x.decl)
-
-/-- `jsxDEV(tag, { … }, key, …)`, which `lower` leaves as a call. The object is made before it, and only for it. -/
-def Sources.element (s : Sources) (tag props : Place) (more : List Arg) : Look :=
-  let key := match more with
-    | .one x :: _ => some x
-    | _ => none
-  let (tag, name) := match s.strings[tag.decl]? with
-    | some n => (none, n)
-    | none => (some tag, "")
-  match s.objects[props.decl]? with
-  | some ms => match s.jsx tag name ms none key with
-    | .jsx tag name as children parts => .jsx tag name as (children ++ [props]) (props :: parts)
-    | look => look
-  | none => s.jsx tag name [] (some props) key
 
 def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action with
   | .load x => .load x
@@ -108,23 +90,19 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .binary o, [x, y], _ => .binary o.text x y
     | .unary _, [x], _ | .toText, [x], _ | .toKey, [x], _ => .unary x
     | .typeCast, [x], _ => .typeCast x
-    | .call is, f :: xs, _ => match s.runtime[f.decl]?, Item.args is xs with
-      | some _, .one tag :: .one props :: more => s.element tag props more
-      | _, args => .call f args
+    | .call is, f :: xs, _ => .call f (Item.args is xs)
     | .methodCall is, x :: f :: xs, _ => .callMethod x f (Item.args is xs)
     | .new is, f :: xs, _ => .new f (Item.args is xs)
-    | .jsx tag props hasKey, _ :: xs, _ =>
+    | .jsx _ tag props more, xs, _ =>
       let (tag, name, xs) := match tag, xs with
         | .value, x :: xs => (some x, "", xs)
         | .builtin n, xs => (none, n, xs)
         | _, xs => (none, "", xs)
-      let (xs, key) := if hasKey then (xs.dropLast, xs.getLast?) else (xs, none)
+      let (xs, key) := (xs.take (xs.length - more), xs[xs.length - more]?)
       match props with
       | some ms => s.jsx tag name (Member.split ms xs).2 none key
       | none => s.jsx tag name [] xs.head? key
-    | .jsxFragment ms hasKey, _ :: tag :: xs, _ =>
-      let (xs, key) := if hasKey then (xs.dropLast, xs.getLast?) else (xs, none)
-      s.jsx (some tag) "" (Member.split ms xs).2 none key
+    | .jsxFragment _ _ ms more, xs, _ => s.jsx none "" (Member.split ms (xs.take (xs.length - more))).2 none xs[xs.length - more]?
     | .object ms, xs, _ => let (ks, vs) := Member.split ms xs; .object ks (vs.map Prod.snd)
     | .extend ms, x :: xs, _ => let (ks, vs) := Member.split ms xs; .extend x ks (vs.map Prod.snd)
     | .array is, xs, _ => .array (Item.args is xs)

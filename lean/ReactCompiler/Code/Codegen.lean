@@ -565,15 +565,11 @@ partial def op (x : Option Place) (o : Op) (args : List Place) (kind : Kind) (ta
   | .new is, _ => match ← all with
     | c :: ws => gives x (.new c.here (items is ws))
     | _ => wrong
-  | .jsx (.builtin tag) ms key, _ => match ← all with
-    | f :: ws => gives x (← jsx f (.text tag) ms key ws)
+  | .jsx via (.builtin tag) ms _, _ => do gives x (← jsx via (.text tag) ms (← all))
+  | .jsx via .value ms _, _ => match ← all with
+    | t :: ws => gives x (← jsx via t.here ms ws)
     | _ => wrong
-  | .jsx .value ms key, _ => match ← all with
-    | f :: t :: ws => gives x (← jsx f t.here ms key ws)
-    | _ => wrong
-  | .jsxFragment ms key, _ => match ← all with
-    | f :: t :: ws => gives x (← jsx f t.here (some ms) key ws)
-    | _ => wrong
+  | .jsxFragment via fragment ms _, _ => do gives x (← jsx via (.name fragment.name) (some ms) (← all))
   | .object ms, _ => gives x (.object (members ms (← all)))
   | .extend ms, _ => match ← all with
     | { expr := .object ps, .. } :: ws =>
@@ -656,12 +652,12 @@ where
     | .member .. | .name "eval" | .chain _ => .seq [.num 0, f]
     | f => f
 
-partial def jsx (f : Waiting) (tag : Expr) (ms : Option (List Member)) (key : Bool) (ws : List Waiting) : M Expr := do
+partial def jsx (via : Global) (tag : Expr) (ms : Option (List Member)) (ws : List Waiting) : M Expr := do
   let (props, ws) ← match ms, ws with
     | some ms, ws => pure (Expr.object (members ms ws), ws.drop ((ms.map width).sum))
     | none, o :: ws => pure (o.here, ws)
     | none, [] => refuse "jsx without props"
-  return .call f.here false ([.expr tag, .expr props] ++ if key then ws.map (.expr ·.here) else [])
+  return .call (.name via.name) false ([.expr tag, .expr props] ++ ws.map (.expr ·.here))
 
 /-- A function expression. What the function captures has the names within it that it has here. -/
 partial def function (fn : Fn) (shape : FunctionShape) (captured : List Nat) : M Expr := do
@@ -1124,7 +1120,8 @@ end Codegen
 /-- The names of the variables that are declared outside and that the functions use. -/
 def globalsOf (fs : List (Tree.Function Op Ask)) : List String :=
   fs.flatMap fun f => f.body.foldl (init := []) <| Codegen.eachStmt (fun xs _ v => match v with
-    | .action (.op (.loadGlobal g _) _ _ _) => g.name :: xs
+    | .action (.op (.loadGlobal g _) _ _ _) | .action (.op (.jsx g ..) _ _ _) => g.name :: xs
+    | .action (.op (.jsxFragment g h ..) _ _ _) => g.name :: h.name :: xs
     | .action (.op (.storeGlobal x) _ _ _) => x :: xs
     | _ => xs) fun xs _ => xs
 

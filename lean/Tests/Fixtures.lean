@@ -67,7 +67,7 @@ def outcomes (source : String) : Except String (List Outcome) := do
       modify ((match lower t.func t.isExpr outside with
         | .error e => { name, why := some e }
         | .ok l =>
-          let f := compileFunction outside true t (some { cache := "_c", changed := "_changed" })
+          let f := compileFunction outside true t (.ok { cache := "_c", changed := "_changed" })
           let (blocks, forgets) := match f.toOption.map (·.verdict) with
             | some (.remembers n) => (n, none)
             | some (.exact why) => (0, why)

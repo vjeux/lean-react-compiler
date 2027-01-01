@@ -26,7 +26,7 @@ def tools : Memo.Tools := { cache := "_c", changed := "_changed" }
 def said (source text : String) : Except String Nat := do
   let f ← parse source
   let g ← ReactCompiler.Code.read outside true 0 { func := f, isExpr := false, name := f.name }
-  let (_, c) ← g.accept (← g.pass true) (← parse text) (some tools)
+  let (_, c) ← g.accept (← g.pass (some tools)) (← parse text) (some tools)
   return ((c.functions.lookup c.main).map fun d => (Blocks.stmtsBlocks d.tree.body).length).getD 0
 
 def source : String := "function Box({ a, b }) { const box = [a, b]; return jsx('p', { children: box }); }"
