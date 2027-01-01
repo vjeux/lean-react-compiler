@@ -19,6 +19,11 @@ inductive End (Value : Type) where
   | thrown (v : Value)
 deriving DecidableEq, Repr
 
+/-- With its value changed. -/
+def End.map {V W : Type} (k : V → W) : End V → End W
+  | .value v => .value (k v)
+  | .thrown v => .thrown (k v)
+
 /-- What one step of an instruction comes to. -/
 inductive Progress (Going Value World Choice Fn : Type) where
   /-- It goes on. -/

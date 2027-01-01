@@ -248,6 +248,9 @@ def setAll (vars : Vars M) : List Nat → List M.Value → Vars M
   | [], _ => vars
   | x :: xs, vs => (vars.set x vs.head?).setAll xs vs.tail
 
+/-- With each value changed. -/
+def map (k : M.Value → M.Value) (vars : Vars M) : Vars M := fun x => (vars x).map k
+
 /-- The values of some variables, if they all have one. -/
 def read (vars : Vars M) : List Nat → Option (List M.Value)
   | [] => some []
@@ -412,6 +415,11 @@ def after : At M → End M.Value → At M
 
 end Function
 
+def At.map (k : M.Value → M.Value) : At M → At M
+  | .block b rest last vars => .block b rest last (vars.map k)
+  | .ends e => .ends (e.map k)
+  | .stops => .stops
+
 /-- What a function that is written as a graph does. -/
 def form (M : Meaning) : Form M where
   Body := Function M.Op M.Ask
@@ -419,6 +427,7 @@ def form (M : Meaning) : Form M where
   enter f := f.enter
   turn f := f.turn
   after f := f.after
+  map := At.map
 
 end Graph
 

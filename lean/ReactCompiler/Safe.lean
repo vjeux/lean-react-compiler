@@ -8,6 +8,9 @@ what the output does with the runs of the source *in which objects may be reused
 objects that an earlier call of the same function has made, when there is the same in them. None of these is changed from then on.
 
 "Exact" compares with the runs of the source as they are (spec 001 FR3).
+
+Both are about one user of the functions, `g`: whoever calls them, in whatever order. A rule of React is a statement about what this user and the functions do together
+(`ReactCompiler.Rules`), so a theorem says for which users the output is safe.
 -/
 
 namespace ReactCompiler
@@ -46,6 +49,9 @@ inductive Shows : R.State → Seen M → Prop where
 /-- From here it can go on for ever, and waits for nothing. -/
 def Forever (s : R.State) : Prop := ∃ f : Nat → R.State, f 0 = s ∧ ∀ n, R.next (f n) (f (n + 1))
 
+/-- It never just stands still. -/
+def Moves : Prop := ∀ s, (∃ t, R.next s t) ∨ (∃ x, R.Shows s x) ∨ R.stops s
+
 end Runs
 
 section
@@ -56,23 +62,16 @@ abbrev Heard (L : Likeness M) : List (M.Going × M.Choice) → List (M.Going × 
   Pairs fun a b => (∃ m, L.going m a.1 b.1) ∧ a.2 = b.2
 
 /-- With what was heard, or with the first part of it, the run can come to a point where nothing is known. -/
-def Runs.Unknown (L : Likeness M) (R : Runs M) (g : M.Going) (t : List (M.Going × M.Choice)) : Prop :=
+def Runs.Unknown (L : Likeness M) (g : M.Going) (R : Runs M) (t : List (M.Going × M.Choice)) : Prop :=
   ∃ t₁ t₂ t' s, t = t₁ ++ t₂ ∧ Heard L t' t₁ ∧ R.To (R.start g) t' s ∧ R.stops s
 
-/-- Whatever the second one does, the first one can do, as far as anybody sees. Whoever uses the functions is the same, and the same comes from outside. Where nothing is known
-of the first one, nothing is claimed. -/
-structure Covers (L : Likeness M) (A B : Runs M) : Prop where
-  shows : ∀ {g t b s}, B.To (B.start g) t b → B.Shows b s →
+/-- Whatever the second one does, the first one can do, as far as anybody sees. `g` uses both, and the same comes from outside. Where nothing is known of the first one, nothing
+is claimed. -/
+structure Covers (L : Likeness M) (g : M.Going) (A B : Runs M) : Prop where
+  shows : ∀ {t b s}, B.To (B.start g) t b → B.Shows b s →
     (∃ t' a m s', Heard L t' t ∧ A.To (A.start g) t' a ∧ A.Shows a s' ∧ L.Sees m s' s) ∨ A.Unknown L g t
-  forever : ∀ {g t b}, B.To (B.start g) t b → B.Forever b → (∃ t' a, Heard L t' t ∧ A.To (A.start g) t' a ∧ A.Forever a) ∨ A.Unknown L g t
-  stops : ∀ {g t b}, B.To (B.start g) t b → B.stops b → A.Unknown L g t
-  /-- The second one doesn't just stand still. -/
-  goes : ∀ {g t b}, B.To (B.start g) t b → (∃ b', B.next b b') ∨ (∃ s, B.Shows b s) ∨ B.stops b
-
-end
-
-section
-variable {M : Meaning}
+  forever : ∀ {t b}, B.To (B.start g) t b → B.Forever b → (∃ t' a, Heard L t' t ∧ A.To (A.start g) t' a ∧ A.Forever a) ∨ A.Unknown L g t
+  stops : ∀ {t b}, B.To (B.start g) t b → B.stops b → A.Unknown L g t
 
 /-! ## Lists that go together -/
 
@@ -87,13 +86,6 @@ theorem Pairs.trans {α β γ : Type} {R : α → β → Prop} {S : β → γ �
   induction h₁ generalizing cs with
   | nil => cases h₂; exact .nil
   | cons ha _ ih => cases h₂ with | cons hb hs => exact .cons (h _ _ _ ha hb) (ih hs)
-
-/-- Where the second list ends in two parts, the first one does. -/
-theorem Pairs.split {α β : Type} {R : α → β → Prop} : ∀ {as : List α} (bs bs' : List β), Pairs R as (bs ++ bs') → ∃ as₁ as₂, as = as₁ ++ as₂ ∧ Pairs R as₁ bs ∧ Pairs R as₂ bs'
-  | _, [], _, h => ⟨[], _, rfl, .nil, h⟩
-  | _, b :: bs, bs', .cons ha hs => by
-    obtain ⟨as₁, as₂, rfl, h₁, h₂⟩ := Pairs.split bs bs' hs
-    exact ⟨_ :: as₁, as₂, rfl, .cons ha h₁, h₂⟩
 
 theorem Runs.To.trans {R : Runs M} {s u v : R.State} {t t' : List (M.Going × M.Choice)} (h : R.To s t u) (h' : R.To u t' v) : R.To s (t ++ t') v := by
   induction h with
@@ -113,7 +105,7 @@ theorem Heard.trans {L : Likeness M} (hL : L.Lawful) {t u v : List (M.Going × M
 theorem Runs.Unknown.heard {L : Likeness M} (hL : L.Lawful) {R : Runs M} {g : M.Going} {t t' : List (M.Going × M.Choice)} (h : R.Unknown L g t') (ht : Heard L t' t) :
     R.Unknown L g t := by
   obtain ⟨t₁, t₂, u, s, rfl, hu, hr, hs⟩ := h
-  have : ∃ v₁ v₂, t = v₁ ++ v₂ ∧ Pairs (fun a b : M.Going × M.Choice => (∃ m, L.going m a.1 b.1) ∧ a.2 = b.2) t₁ v₁ := by
+  have : ∃ v₁ v₂, t = v₁ ++ v₂ ∧ Heard L t₁ v₁ := by
     clear hu
     induction t₁ generalizing t with
     | nil => exact ⟨[], t, rfl, .nil⟩
@@ -131,11 +123,11 @@ theorem Runs.Unknown.more {L : Likeness M} {R : Runs M} {g : M.Going} {t : List 
   exact ⟨t₁, t₂ ++ u, t', s, List.append_assoc .., hu, hr, hs⟩
 
 /-- What covers something that covers a third one covers that, too. -/
-theorem Covers.trans {L : Likeness M} (hL : L.Lawful) {A B C : Runs M} (h : Covers L A B) (h' : Covers L B C) : Covers L A C := by
-  have unknown {g t} (hu : B.Unknown L g t) : A.Unknown L g t := by
+theorem Covers.trans {L : Likeness M} (hL : L.Lawful) {g : M.Going} {A B C : Runs M} (h : Covers L g A B) (h' : Covers L g B C) : Covers L g A C := by
+  have unknown {t} (hu : B.Unknown L g t) : A.Unknown L g t := by
     obtain ⟨t₁, t₂, t', s, rfl, ht, hr, hs⟩ := hu
     exact ((h.stops hr hs).heard hL ht).more t₂
-  refine ⟨fun hr hs => ?_, fun hr hf => ?_, fun hr hs => unknown (h'.stops hr hs), h'.goes⟩
+  refine ⟨fun hr hs => ?_, fun hr hf => ?_, fun hr hs => unknown (h'.stops hr hs)⟩
   · rcases h'.shows hr hs with ⟨t', b, m, s', ht, hb, hs', hm⟩ | hu
     · rcases h.shows hb hs' with ⟨t'', a, n, s'', ht', ha, hs'', hn⟩ | hu
       · obtain ⟨o, ho⟩ := hL.comp hn hm
@@ -165,11 +157,18 @@ def plain (P : Program F) : Runs M where
   ends c e w := step P c = .ended e w
   stops c := step P c = .stopped
 
+theorem plain_moves (P : Program F) : (plain P).Moves := fun c => by
+  cases h : step P c with
+  | next c' => exact .inl ⟨c', h⟩
+  | needs g k => exact .inr (.inl ⟨_, .waits ⟨k, h⟩⟩)
+  | ended e w => exact .inr (.inl ⟨_, .ended h⟩)
+  | stopped => exact .inr (.inr h)
+
 end
 
 /-! ## Objects -/
 
-/-- The objects of a program: where each of them is, and what is in it. The last five say what comes of something when other objects take the place of those in it. -/
+/-- The objects of a program: where each of them is, and what is in it. The last four say what comes of something when other objects take the place of those in it. -/
 structure Memory (M : Meaning) where
   /-- Where an object is. -/
   Ref : Type
@@ -232,8 +231,9 @@ def Past.after (P : Program F) (o : Past mem) : Conf F → Past mem
     | .ends _, c :: calls => { o with calls, made := fun h r => o.made h r ∨ h = f ∧ mem.cell c.began r = .none ∧ mem.cell w r ≠ .none }
     | _, _ => o
 
-/-- The objects that `s` replaces (those that it doesn't leave as they are) and those that it puts in their place, in a call `c` of `f` that is the innermost one. -/
-structure Past.Replaces (o : Past mem) (s : mem.Ref → mem.Ref) (c : Call mem) (f : M.Fn) (w : M.World) (below : List (Layer F)) : Prop where
+/-- The objects that `s` replaces (those that it doesn't leave as they are) and those that it puts in their place, in a call `c` of `f` that is the innermost one. `w'` is the world
+after it. -/
+structure Past.Replaces (o : Past mem) (s : mem.Ref → mem.Ref) (c : Call mem) (f : M.Fn) (w w' : M.World) : Prop where
   /-- This call has made what is replaced. -/
   new : ∀ r, s r ≠ r → mem.cell c.began r = .none ∧ mem.cell w r ≠ .none
   /-- An earlier call of the same function has made what comes in its place. -/
@@ -243,21 +243,27 @@ structure Past.Replaces (o : Past mem) (s : mem.Ref → mem.Ref) (c : Call mem) 
   /-- Two objects stay two. -/
   two : ∀ r t, s r ≠ r → s t ≠ t → s r = s t → r = t
   once : ∀ r, s r ≠ r → ¬c.reused (s r)
-  /-- Nobody else has seen what is replaced: it is in no other object, -/
-  objects : ∀ r x, s r = r → mem.cell w r = some x → mem.onCell s x = x
-  /-- nothing else in the world has it, -/
+  /-- Nobody else has seen what is replaced: it is in no object that was there before this call, -/
+  objects : ∀ r x, mem.cell c.began r ≠ .none → mem.cell w r = some x → mem.onCell s x = x
+  /-- and nothing else in the world has it. -/
   rest : mem.onRest s (mem.rest w) = mem.rest w
-  /-- and nobody who waits for this call. -/
-  below : ∀ l ∈ below, l.on mem s = l
+  /-- It is replaced in all other objects of this call, -/
+  others : ∀ r, s r = r → mem.cell w' r = (mem.cell w r).map (mem.onCell s)
+  /-- and nothing else happens. -/
+  replaced : ∀ r, s r ≠ r → mem.cell w' r = mem.cell w r
+  still : mem.rest w' = mem.rest w
 
-/-- Objects are replaced, or none. They are only in the variables of the function that is running, so nothing else changes. -/
+/-- What is remembered when `s` has replaced some objects. -/
+def Past.with (o : Past mem) (s : mem.Ref → mem.Ref) (c : Call mem) (calls : List (Call mem)) : Past mem where
+  calls := { c with reused := fun t => c.reused t ∨ ∃ r, s r ≠ r ∧ s r = t } :: calls
+  made := o.made
+  kept t := o.kept t ∨ ∃ r, s r ≠ r ∧ s r = t
+
+/-- Objects are replaced, as often as one likes. -/
 inductive Past.Reuses : Conf F × Past mem → Conf F × Past mem → Prop where
   | nothing {c} : Past.Reuses c c
-  | objects {f p w below o c calls s} (hc : o.calls = c :: calls) (h : o.Replaces s c f w below) :
-      Past.Reuses (⟨.function f p w, below⟩, o) (⟨.function f (F.map (mem.onValue s) p) w, below⟩,
-        { o with
-          calls := { c with reused := fun t => c.reused t ∨ ∃ r, s r ≠ r ∧ s r = t } :: calls
-          kept := fun t => o.kept t ∨ ∃ r, s r ≠ r ∧ s r = t })
+  | objects {f p w w' below o c calls s d} (hc : o.calls = c :: calls) (h : o.Replaces s c f w w')
+      (hr : Past.Reuses (⟨.function f (F.map (mem.onValue s) p) w', below.map (·.on mem s)⟩, o.with s c calls) d) : Past.Reuses (⟨.function f p w, below⟩, o) d
 
 /-- What stands for something else is not changed. -/
 def Past.Leaves (o : Past mem) (c c' : Conf F) : Prop := ∀ r, o.kept r → mem.cell (c'.world mem) r = mem.cell (c.world mem) r
@@ -271,35 +277,40 @@ def reusing (P : Program F) : Runs M where
   next c c' := ∃ d, Past.Reuses c d ∧ step P d.1 = .next c'.1 ∧ d.2.Leaves d.1 c'.1 ∧ c'.2 = d.2.after P d.1
   waits c g := ∃ k, step P c.1 = .needs g k
   gets c x c' := ∃ g k, step P c.1 = .needs g k ∧ k x = some c'.1 ∧ c.2.Leaves c.1 c'.1 ∧ c'.2 = c.2
-  ends c e w := step P c.1 = .ended e w
-  stops c := step P c.1 = .stopped
+  ends c e w := ∃ d, Past.Reuses c d ∧ step P d.1 = .ended e w
+  stops c := ∃ d, Past.Reuses c d ∧ step P d.1 = .stopped
 
 /-! ## Safe and exact -/
 
-variable (L : Likeness M)
+variable (L : Likeness M) (g : M.Going)
 
-/-- spec 001 FR2: whoever uses the functions, and whatever comes from outside, what `out` does is what the program can do when objects may be reused. -/
-def Safe (P : Program F) (out : Runs M) : Prop := Covers L (reusing mem P) out
+/-- spec 001 FR2: with `g` as their user, and whatever comes from outside, what `out` does is what the functions of the program can do when objects may be reused.
+
+It wouldn't do to say that `out` is covered by *some* program that nobody can tell from this one. That one can notice that an object was reused, and do anything then:
+`a = {}; if (a === old) erase()`, where `old` is from an earlier render. As it is written, `a` is always another object, so nobody can tell it from a program without `erase`. So a
+pass has to keep the runs with reuse, too, and not only the others (`Safe.before`). -/
+def Safe (P : Program F) (out : Runs M) : Prop := Covers L g (reusing mem P) out ∧ out.Moves
 
 /-- spec 001 FR3: what `out` does is what the program does. -/
-def Exact (P : Program F) (out : Runs M) : Prop := Covers L (plain P) out
+def Exact (P : Program F) (out : Runs M) : Prop := Covers L g (plain P) out ∧ out.Moves
 
 end
 
 section
 variable {M : Meaning} {F : Form M} {mem : Memory M}
 
+theorem Past.kept_after (P : Program F) (o : Past mem) (c : Conf F) : (o.after P c).kept = o.kept := by
+  unfold Past.after
+  split <;> split <;> rfl
+
 /-- A run of the program as it is written is one in which nothing is reused. -/
 theorem To.nothing {P : Program F} {c d : (plain P).State} {t : List (M.Going × M.Choice)} (h : (plain P).To c t d) :
     ∀ o : Past mem, (∀ r, ¬o.kept r) → ∃ o' : Past mem, (∀ r, ¬o'.kept r) ∧ (reusing mem P).To (c, o) t (d, o') := by
-  have kept (o : Past mem) (c : Conf F) (ho : ∀ r, ¬o.kept r) : ∀ r, ¬(o.after P c).kept r := by
-    unfold Past.after
-    split <;> split <;> exact ho
   induction h with
   | here => exact fun o ho => ⟨o, ho, .here⟩
   | @next s s' t u h _ ih =>
     intro o ho
-    obtain ⟨o', ho', hr⟩ := ih (o.after P s) (kept o s ho)
+    obtain ⟨o', ho', hr⟩ := ih (o.after P s) (fun r => by rw [Past.kept_after P o s]; exact ho r)
     exact ⟨o', ho', .next (R := reusing mem P) (s' := (s', o.after P s)) ⟨(s, o), .nothing, h, fun r hr => absurd hr (ho r), rfl⟩ hr⟩
   | @gets s g x s' t u hw h _ ih =>
     intro o ho
@@ -307,40 +318,38 @@ theorem To.nothing {P : Program F} {c d : (plain P).State} {t : List (M.Going ×
     obtain ⟨g', k, hk, hx⟩ := h
     exact ⟨o', ho', .gets (R := reusing mem P) (s' := (s', o)) hw ⟨g', k, hk, hx, fun r hr => absurd hr (ho r), rfl⟩ hr⟩
 
-theorem plain_goes (P : Program F) (c : Conf F) : (∃ c', (plain P).next c c') ∨ (∃ s, (plain P).Shows c s) ∨ (plain P).stops c := by
-  cases h : step P c with
-  | next c' => exact .inl ⟨c', h⟩
-  | needs g k => exact .inr (.inl ⟨_, .waits ⟨k, h⟩⟩)
-  | ended e w => exact .inr (.inl ⟨_, .ended h⟩)
-  | stopped => exact .inr (.inr h)
-
-theorem reusing_plain {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) (P : Program F) : Covers L (reusing mem P) (plain P) := by
-  have start {g t b} (h : (plain P).To ((plain P).start g) t b) := To.nothing (mem := mem) h (.none mem) fun _ h => h
-  refine ⟨fun h hs => .inl ?_, fun h hf => .inl ?_, fun h hs => ?_, fun _ => plain_goes P _⟩
-  · rename_i g t b s
+theorem reusing_plain {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) {g : M.Going} (P : Program F) :
+    Covers L g (reusing mem P) (plain P) := by
+  have start {t b} (h : (plain P).To ((plain P).start g) t b) := To.nothing (mem := mem) h (.none mem) fun _ h => h
+  refine ⟨fun h hs => .inl ?_, fun h hf => .inl ?_, fun h hs => ?_⟩
+  · rename_i t b s
     obtain ⟨o, _, hr⟩ := start h
     cases hs with
     | waits hw => obtain ⟨m, hm⟩ := hL.self _; exact ⟨t, _, m, _, .refl hL t, hr, .waits (R := reusing mem P) hw, .waits hm⟩
-    | ended he => obtain ⟨m, hm⟩ := hv _ _; exact ⟨t, _, m, _, .refl hL t, hr, .ended (R := reusing mem P) he, hm⟩
-  · rename_i g t b
+    | ended he => obtain ⟨m, hm⟩ := hv _ _; exact ⟨t, _, m, _, .refl hL t, hr, .ended (R := reusing mem P) ⟨_, .nothing, he⟩, hm⟩
+  · rename_i t b
     obtain ⟨o, ho, hr⟩ := start h
     obtain ⟨f, rfl, hf⟩ := hf
-    have kept (o : Past mem) (c : Conf F) (ho : ∀ r, ¬o.kept r) : ∀ r, ¬(o.after P c).kept r := by
-      unfold Past.after
-      split <;> split <;> exact ho
     let past : Nat → Past mem := fun n => n.rec o fun n o => o.after P (f n)
     have hp : ∀ n r, ¬(past n).kept r := fun n => by
       induction n with
       | zero => exact ho
-      | succ n ih => exact kept _ _ ih
+      | succ n ih => exact fun r h => ih r (congrFun (Past.kept_after P (past n) (f n)) r ▸ h)
     exact ⟨t, _, .refl hL t, hr, fun n => (f n, past n), rfl, fun n => ⟨(f n, past n), .nothing, hf n, fun r hr => absurd hr (hp n r), rfl⟩⟩
-  · rename_i g t b
+  · rename_i t b
     obtain ⟨o, _, hr⟩ := start h
-    exact ⟨t, [], t, _, (List.append_nil t).symm, .refl hL t, hr, hs⟩
+    exact ⟨t, [], t, _, (List.append_nil t).symm, .refl hL t, hr, _, .nothing, hs⟩
 
 /-- What is exact is safe. -/
-theorem Exact.safe {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) {P : Program F} {out : Runs M} (h : Exact L P out) :
-    Safe mem L P out := (reusing_plain hL hv P).trans hL h
+theorem Exact.safe {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.Sees m (.ended e w) (.ended e w)) {g : M.Going} {P : Program F} {out : Runs M} (h : Exact L g P out) :
+    Safe mem L g P out := ⟨(reusing_plain hL hv P).trans hL h.1, h.2⟩
+
+/-- Passes come before the blocks are remembered, and after it. -/
+theorem Safe.before {L : Likeness M} (hL : L.Lawful) {g : M.Going} {G : Form M} {P : Program F} {Q : Program G} {out : Runs M} (h : Covers L g (reusing mem P) (reusing mem Q))
+    (h' : Safe mem L g Q out) : Safe mem L g P out := ⟨h.trans hL h'.1, h'.2⟩
+
+theorem Safe.after {L : Likeness M} (hL : L.Lawful) {g : M.Going} {P : Program F} {out out' : Runs M} (h : Safe mem L g P out) (h' : Covers L g out out') (hm : out'.Moves) :
+    Safe mem L g P out' := ⟨h.1.trans hL h', hm⟩
 
 end
 

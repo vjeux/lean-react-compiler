@@ -286,6 +286,11 @@ def after : At M → End M.Value → At M
 def Function.enter (f : Function M.Op M.Ask) (args : List M.Value) : At M :=
   .inside (.stmts f.body) [] (Vars.empty.setAll (f.context.map Place.decl ++ f.params.map (·.place.decl)) args)
 
+def At.map (k : M.Value → M.Value) : At M → At M
+  | .inside now around vars => .inside now around (vars.map k)
+  | .ends e => .ends (e.map k)
+  | .stops => .stops
+
 /-- What a function that is written as a tree does. -/
 def form (M : Meaning) : Form M where
   Body := Function M.Op M.Ask
@@ -293,5 +298,6 @@ def form (M : Meaning) : Form M where
   enter := Function.enter
   turn _ := turn
   after _ := after
+  map := At.map
 
 end ReactCompiler.Tree

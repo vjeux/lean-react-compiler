@@ -16,7 +16,7 @@ Each pass is one of three kinds:
 
 ## Requirements
 
-- **FR1 — One theorem for each pass that changes the function.** `theorem ReactCompiler.<Pass>.correct` MUST say `ReactCompiler.Same` of the program before and after the pass, for every function that satisfies the pass's input conditions. These are checked by a function with a theorem, or proved of the pass before. When a check says no, the function is left as it was.
+- **FR1 — One theorem for each pass that changes the function.** `theorem ReactCompiler.<Pass>.correct` MUST say, for every function that satisfies the pass's input conditions, that the two programs are the same (`ReactCompiler.Same`), and that what the new one does when objects are reused, the old one can do when objects are reused (`ReactCompiler.Covers`). For a pass that changes only where a function goes and what its variables are, both follow from one relation between the places of the two (`ReactCompiler.Follows`). These are checked by a function with a theorem, or proved of the pass before. When a check says no, the function is left as it was.
 - **FR2 — One check for the blocks.** `def ReactCompiler.Blocks.check` MUST decide of a tree with its blocks: each block only reads its dependencies and what never changes; it changes only what it makes; what it makes is changed by nobody after the block; it calls no hook; it asks nothing of the outside; and whatever is used of it later is in the cache. `theorem ReactCompiler.Blocks.check_sound` MUST say that such a block can be skipped when its dependencies are the same. Then none of the passes that decide needs a theorem of its own.
 - **FR3 — Both ends.** `theorem ReactCompiler.lower_correct` and `theorem ReactCompiler.codegen_correct` MUST tie the meaning of the graph and of the tree to the machine: for every function, or by a check that runs for each function that is compiled and has a theorem. A function that the check refuses is left alone.
 - **FR4 — Order.** The compiler runs the passes in React Compiler's order, with the same options. Where a pass is left out or done in another way, this spec says why.
@@ -45,7 +45,7 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | TODO one theorem for each pass under "changes" | proof |
+| FR1 | `theorem ReactCompiler.Follows.same`, `theorem ReactCompiler.Follows.covers`; TODO one theorem for each pass under "changes" | proof |
 | FR2 | TODO `theorem ReactCompiler.Blocks.check_sound` | proof |
 | FR3 | TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |
