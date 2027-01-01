@@ -161,9 +161,18 @@ example : Hides (keptBy ours) ours.2.2 where
 
 example : ¬Hides (keptBy other) other.2.2 := fun h => absurd (h.own other.1 rfl) (by decide)
 
--- Nor is it about what waits below an operator of the text: whoever computes with a BigInt asks for that.
-#guard !quietAbout (M := Js) es2026 [.alg n%"ApplyStringOrNumericBinaryOperator" 0 #[] 0] .operator
-#guard quietAbout (M := Js) es2026 [.alg n%"OrdinaryCallEvaluateBody" 1 #[] 0] .operator
+/-! What the activations of an instruction settle, and what they don't. -/
+
+def frame (a : AlgId) : Frame Js.toSorts := .alg a 0 #[] 0
+
+-- An operator of the text can wait below an instruction, and a step with a BigInt asks for that. With an activation of its own below the step there's nothing to ask.
+#guard !settles [] (M := Js) .operator && settles [frame n%"React.Numeric"] .operator
+#guard !quietAbout (M := Js) es2026 [frame n%"ApplyStringOrNumericBinaryOperator"] .operator
+-- A sort is settled when whoever began it is there, too, and not otherwise.
+#guard settles [frame n%"SortIndexedProperties", frame n%"%TypedArray.prototype.sort%"] .sorted && !settles [frame n%"SortIndexedProperties"] .sorted
+#guard isSortingTypedArray [frame n%"SortIndexedProperties", frame n%"%TypedArray.prototype.sort%"] && !isSortingTypedArray [frame n%"SortIndexedProperties"]
+-- Nobody knows of an array that it isn't being joined further down.
+#guard !settles [frame n%"%Array.prototype.join%"] .joined
 
 end Own
 

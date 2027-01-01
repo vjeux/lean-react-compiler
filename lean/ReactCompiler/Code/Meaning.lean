@@ -1,3 +1,4 @@
+import Facts.Asking
 import Facts.Step
 import ReactCompiler.Code.Chains
 import Facts.Memory.Inside
@@ -9,7 +10,7 @@ import ReactCompiler.Code.Steps
 `meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. An instruction on its way is a configuration of the machine in which only the algorithms of that
 instruction are active: one of `Steps`, and what it has called. A world is all there is beside them, such as the store.
 
-Six things are not the machine's own:
+Seven things are not the machine's own:
 
 - **A function of the program** has no text here. When the machine comes to run the body of one (OrdinaryCallEvaluateBody), that is `Progress.calls`, and its graph or its tree says what
   happens. What it captured is in the function object, where the machine finds the text of other functions. `Function.prototype.toString` shows the text of a function, which the compiler
@@ -20,6 +21,7 @@ Six things are not the machine's own:
   since a question about a value is asked without the store.
 - **It stops when a step looks at what belongs to a function of the program alone** (`isOwn`), such as the variables of its call. Nothing of that is here, and in the text it's something else.
   No algorithm of the standard that a built-in function or another function runs does that, as far as a program can tell that looked at all of them (spec 002 FR3).
+- **It stops when a step asks which algorithms are running and only those below the instruction could say** (`isSettled`), and when JSON.parse would call a function.
 - **It stops when something wouldn't belong to a function of the program alone any more** that did before. No algorithm gives a context or a function object another function.
 - **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Facts.Memory.came`), so this is only about worlds that no program comes to.
 
@@ -365,11 +367,34 @@ def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq
     | false, false, true => .text
     | false, false, false => .other
 
+/-! ## What only those below could say
+
+Some steps ask which algorithms are running: whether this array is being joined already, say. An instruction has only its own activations, and in a run of the text there are others below. -/
+
+/-- Whether the innermost call of SortIndexedProperties is one of these, and its caller, too. -/
+def hasSort : List (Frame M.toSorts) → Bool
+  | .alg a _ _ _ :: .alg b pc L d :: fs => Nat.beq a n%"SortIndexedProperties" || hasSort (.alg b pc L d :: fs)
+  | _ :: fs => hasSort fs
+  | [] => false
+
+/-- Whether the activations of an instruction settle a question, so that nothing below them makes a difference. Below them nobody is in JSON.parse: it calls no function (`go`). -/
+def settles (fs : List (Frame M.toSorts)) : Asked → Bool
+  | .node | .json => true
+  | .operator | .strictEval => !fs.isEmpty
+  | .directEval => Nat.ble 2 fs.length
+  | .sorted | .copied => hasSort fs
+  | .joined | .caught | .garbage => false
+
+def questions : List Asked := [.node, .operator, .strictEval, .directEval, .json, .joined, .sorted, .copied, .caught, .garbage]
+
+/-- Whether that's so for all that the next step asks. -/
+def isSettled (P : Machine.Program) (c : Config M H) : Bool := questions.all fun q => !nextAsks P c q || settles (c.frames.drop 1) q
+
 /-- Whether there is no room for one more execution context. -/
 def isFull (c : Config M H) : Bool := Nat.ble M.limits.callDepth (Act.contextDepth c.store c.context)
 
 /-- One step of an instruction, where nothing else is known than `K`. -/
-def goOn (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c with
+def goOn (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c || !isSettled P c with
   | true => .stops
   | false => ofStep (K.step P H c)
 
@@ -388,7 +413,7 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
         | none => .stops
       | none => goOn (keeping c.store) P c
     | .body => match functionOf c.store (local? L 0), local? L 1 with
-      | some f, .list l => match (f.captured ++ M.elems c.store l).any (isOdd c.store) with
+      | some f, .list l => match (f.captured ++ M.elems c.store l).any (isOdd c.store) || isRunning n%"ParseJSON" c.frames with
         | true => .stops
         | false => .calls f.fn (f.captured ++ M.elems c.store l) (world c)
       | _, _ => .stops
