@@ -830,7 +830,8 @@ inductive Waiting (m : L.Match) (calm : Bool) : Chart.At M P → Chart.At M Q �
 
 /-- The check has gone on from here, so both do the same from here on. -/
 def Good (K : Recalls L mem) (n : Nat) (turned : Bool) (s : State N P Q) : Prop := ∀ {m vars vars' u w o o'}, Holds L N m s.facts vars vars' → K.World m u w o o' →
-  Answers K (F := Chart.form M P) (G := Chart.form M Q) c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel n turned) (.inside s.left vars) u (.inside s.right vars') w o o'
+  Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel n turned) (.inside s.left vars) u
+    (.inside s.right vars') w o o'
 
 variable {c d entries next fuel}
 
@@ -846,8 +847,8 @@ omit [DecidableEq P] [DecidableEq M.Op] [DecidableEq M.Ask] in
 /-- The first function runs an instruction by itself. -/
 theorem alone_moves {c : Chart M.Op M.Ask P} {p : P} {vars : Vars M} {op args x xs after caught vs g v u u'} {o : Past mem} (ha : c.act p = .runs op args x xs after caught)
     (ht : c.turn (.inside p vars) = .runs op vs) (hp : Path o (M.start op vs u) g) (hs : M.step g = .ends (.value v) u') (hk : o.Keeps (mem.world g) u') :
-    Moves (F := Chart.form M P) c o 1 (.inside p vars) u (.inside after ((vars.finish v xs).2.set x (vars.finish v xs).1)) u' :=
-  .runs ht hp hs hk (by rw [after_value ha v]; exact .here)
+    Moves (F := Chart.form M P) (fun _ _ _ => True) c o 1 (.inside p vars) u (.inside after ((vars.finish v xs).2.set x (vars.finish v xs).1)) u' :=
+  .runs ht trivial hp hs hk (by rw [after_value ha v]; exact .here)
 
 omit [DecidableEq M.Op] [DecidableEq M.Ask] in
 theorem finish_forgets {vars : Vars M} {v : M.Value} {x : Nat} {xs : List Nat} {z : Nat} (hz : z ∉ x :: xs) : (vars.finish v xs).2.set x (vars.finish v xs).1 z = vars z := by
@@ -935,18 +936,18 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         obtain ⟨ws, hws, hf⟩ := h.constants hr
         have ht : d.turn (.inside s.right vars') = .runs op ws := by simp only [Chart.turn, ha, hws]
         obtain ⟨k, g, _, hh, hs, _⟩ := (hN.gives hb hf (w := w)).path o'
-        refine .alone ht hh hs .here (.inr less) (hL.refl m) hw ?_
+        refine .alone ht trivial hh hs .here (.inr less) (hL.refl m) hw ?_
         rw [after_value ha]
         exact .inside hc (h.constRight rfl)
       · cases hc
     · cases hc
   · -- both
     have halt {t} (ht : c.turn (.inside s.left vars) = t) (hs : t = .stops) :
-        Answers K (F := Chart.form M P) (G := Chart.form M Q) c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
+        Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
           (.inside s.right vars') w o o' := .stops .here (.inl (ht.trans hs))
     have go {e : Chart.Edge P} {e' : Chart.Edge Q} (ht : c.turn (.inside s.left vars) = .goes (e.enter vars)) (ht' : d.turn (.inside s.right vars') = .goes (e'.enter vars'))
         (hc : check c d entries next n true true (.follow s.facts e e') = true) :
-        Answers K (F := Chart.form M P) (G := Chart.form M Q) c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
+        Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
           (.inside s.right vars') w o o' := .goes ht' (.goes ht .here) (.inl (by omega)) (hL.refl m) hw (.inside hc (h.follow hN e e'))
     split at hc
     · rename_i ha
@@ -997,7 +998,7 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
       | some vs =>
         obtain ⟨ws, m', g, k, g', hws, hm, hp, hn, hg⟩ := h.fitting hL hN hf hv hw
         refine .runs (op := op) (vs := vs) (op' := op') (ws := ws) (calm := N.calm op) (by simp only [Chart.form, Chart.turn, hb, hws]) .here (by simp only [Chart.form, Chart.turn, ha, hv])
-          hp hn hm hg (fun h => (hN.calm h vs u).path hp) (.inside ha hb (h.later hL hm) hl hx hy hc ?_)
+          trivial hp hn hm hg (fun h => (hN.calm h vs u).path hp) (.inside ha hb (h.later hL hm) hl hx hy hc ?_)
         simp only [Bool.or_eq_true] at hh
         cases hh with
         | inl hh => exact .inl hh
@@ -1072,7 +1073,7 @@ theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : 
 open Check in
 /-- Two charts that pass the check do the same. -/
 def simulates [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hL : L.Lawful) (hN : N.Lawful K)
-    {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N P Q} (h : plan.holds c d = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) c d where
+    {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N P Q} (h : plan.holds c d = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) .any c d where
   At := Reached c d plan.entries plan.next plan.fuel
   Waits := Waiting c d plan.entries plan.next
   enter {m vs ws} hp := by

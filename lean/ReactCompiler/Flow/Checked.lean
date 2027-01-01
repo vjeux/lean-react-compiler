@@ -81,7 +81,7 @@ inductive Agrees (N : Known M) {F G : Form M} (a : F.Body) (b : G.Body) : Prop w
   | itself {P : Type} {c : Chart M.Op M.Ask P} (ha : c.Draws a) (hb : c.Draws b)
 
 theorem Agrees.simulates {N : Known M} {F G : Form M} {a : F.Body} {b : G.Body} (h : Agrees N a b) {L : Likeness M} (hL : L.Lawful) {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) :
-    Nonempty (Simulates K a b) := by
+    Nonempty (Simulates K .any a b) := by
   cases h with
   | checked ha hb plan h => exact ⟨ha.simulates hb (Plan.simulates hL hN h)⟩
   | itself ha hb => exact ⟨ha.simulates hb (Chart.itself hL _)⟩
