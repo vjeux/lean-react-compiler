@@ -130,8 +130,8 @@ def Gone (T : Ref → Prop) (c : Config M H) : Comes M H → Prop
 theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hA : AnswersInside M) (hH : Reach.HostKeeps H) {c : Config M H} (hf : ∀ r ∈ Holds.refs c.frames, T r) (hs : Shut T c.store) (hw : (world c).Has T) :
     Gone T c (go P c) := by
   have self : Stays T (world c) (world c) := .of_store hw (.refl hs) rfl rfl rfl
-  have machine : Gone T c (goOn .nothing P c) := by
-    unfold goOn
+  have real : Gone T c (machine P c) := by
+    unfold machine
     split
     · trivial
     · rw [step_nothing plain c]
@@ -143,13 +143,13 @@ theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (h
   have other : Gone T c (goOn (keeping c.store) P c) := by
     by_cases h : goOn (keeping c.store) P c = .stops
     · rw [h]; trivial
-    · rw [goOn_keeping plain h]; exact machine
+    · rw [goOn_machine plain h]; exact real
   have own {T' : Ref → Prop} {σ : M.Store} (e : AndNew T σ σ = T') (t : Ref) (h : T t) : T' t := e ▸ .inl h
   obtain ⟨fs, cx, ag, σ, s, k⟩ := c
   rcases fs with _ | ⟨f, fs⟩
-  · exact other
+  · exact real
   · cases f with
-    | resumed => exact other
+    | resumed => exact real
     | alg a pc L n =>
       have hL : ∀ t ∈ Holds.refs L.toList, T t := fun t ht => hf t (List.mem_append_left _ (mem_refs_vals.1 ht))
       have hfs : ∀ t ∈ Holds.refs fs, T t := fun t ht => hf t (List.mem_append_right _ ht)
@@ -202,8 +202,10 @@ theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (h
         split
         · trivial
         · exact other
-      · exact machine
-      · exact other
+      · exact real
+      · split
+        · exact real
+        · exact other
 
 /-- No object goes away. -/
 theorem go_has {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hA : AnswersInside M) (hH : Reach.HostKeeps H) (c : Config M H) : match go P c with

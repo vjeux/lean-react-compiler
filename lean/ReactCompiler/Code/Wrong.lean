@@ -161,12 +161,12 @@ example : Hides (keptBy ours) ours.2.2 where
 
 example : ¬Hides (keptBy other) other.2.2 := fun h => absurd (h.own other.1 rfl) (by decide)
 
-/-! What the activations of an instruction settle, and what they don't. -/
+/-! What the activations outside settle, and what they don't. -/
 
 def frame (a : AlgId) : Frame Js.toSorts := .alg a 0 #[] 0
 
--- An operator of the text can wait below an instruction, and a step with a BigInt asks for that. With an activation of its own below the step there's nothing to ask.
-#guard !settles [] (M := Js) .operator && settles [frame n%"React.Numeric"] .operator
+-- A step with a BigInt asks whether an operator of the script waits for it. So nothing is said of a text in which one waits right below.
+#guard isCalm (M := Js) [frame n%"EvaluateCall"] && !isCalm (M := Js) [frame n%"ApplyStringOrNumericBinaryOperator"] && !isCalm (M := Js) [frame n%"EvaluateCall", frame n%"ParseJSON"]
 #guard !quietAbout (M := Js) es2026 [frame n%"ApplyStringOrNumericBinaryOperator"] .operator
 -- A sort is settled when whoever began it is there, too, and not otherwise.
 #guard settles [frame n%"SortIndexedProperties", frame n%"%TypedArray.prototype.sort%"] .sorted && !settles [frame n%"SortIndexedProperties"] .sorted
