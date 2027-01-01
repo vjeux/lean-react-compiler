@@ -7,6 +7,7 @@ With objects, state, effects and an outside, as small as it can be, so that one 
 (`Small.likeness_lawful`, `Small.footing_lawful`, `Small.sweeps`), and for each rule there is a program that comes out wrong without it (`ReactCompiler.Small.Rules`).
 
 There are five numbers, objects with numbered fields, and functions without closures. React is a part of the host: `state` is its `useState`, and `effect` its `useEffect`, for one component.
+Somebody else has to call the component (`react`).
 -/
 
 namespace ReactCompiler.Small
@@ -71,6 +72,8 @@ end Value
 structure Rest where
   /-- Something that the host tells everybody who asks, as `location.href`. -/
   who : Num := .zero
+  /-- The instance of a component that React renders. -/
+  react : Option Nat := none
   /-- What `state` has kept. -/
   kept : List Value := []
   /-- What `effect` had the last time. -/
@@ -79,7 +82,7 @@ structure Rest where
 deriving DecidableEq, Repr
 
 instance : Holds Rest where
-  on s a := ⟨a.who, Holds.on s a.kept, Holds.on s a.deps, Holds.on s a.log⟩
+  on s a := ⟨a.who, a.react, Holds.on s a.kept, Holds.on s a.deps, Holds.on s a.log⟩
   refs a := Holds.refs a.kept ++ (Holds.refs a.deps ++ Holds.refs a.log)
   on_id a := by simp only [Holds.on_id]
   on_on s t a := by simp only [Holds.on_on]
@@ -141,6 +144,8 @@ inductive Op where
   | name
   /-- What the host says. -/
   | who
+  /-- React renders this instance from now on, or nothing. -/
+  | react (i : Option Nat)
   /-- Waits for a number from outside. -/
   | ask
   /-- `useState(a)[0]` -/
@@ -208,6 +213,7 @@ def act (w : World) : Op → List Value → Did
   | .print, vs => .gives .undef { w.rest with log := w.rest.log ++ vs }
   | .name, [.num n] => .gives .undef { w.rest with who := n }
   | .who, [] => .gives (.num w.rest.who) w.rest
+  | .react i, [] => .gives .undef { w.rest with react := i }
   | .ask, [] => .asks
   | .state, [v] => match w.rest.kept with
     | [] => .gives v { w.rest with kept := [v] }

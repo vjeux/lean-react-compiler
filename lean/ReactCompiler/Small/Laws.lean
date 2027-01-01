@@ -99,6 +99,7 @@ theorem act_inside {S : Nat → Prop} {w : World} (hc : ∀ (r : Nat) (xs : List
       · exact hvs t (List.mem_flatMap.2 ⟨u, hu, ht⟩)
   · exact ⟨fun _ h => (by cases h), fun t ht => hr t ht⟩
   · exact ⟨fun _ h => (by cases h), hr⟩
+  · exact ⟨fun _ h => (by cases h), fun t ht => hr t ht⟩
   · trivial
   · next v =>
     split
@@ -269,6 +270,10 @@ theorem act_goes {s : Nat → Nat} {V : Nat → Prop} {u w : World} {op : Op} {v
   | who =>
     match vs with
     | [] => refine ⟨_, ?_, hw⟩; show Did.gives (.num w.rest.who) _ = Did.gives (.num u.rest.who) _; rw [hw]
+    | _ :: _ => trivial
+  | react i =>
+    match vs with
+    | [] => exact ⟨_, rfl, hw⟩
     | _ :: _ => trivial
   | ask => cases vs <;> first | rfl | trivial
   | state => exact hV.elim

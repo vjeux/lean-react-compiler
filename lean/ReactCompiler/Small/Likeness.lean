@@ -25,6 +25,7 @@ inductive Like (m : Nat → Nat → Prop) : Value → Value → Prop where
 
 structure LikeRest (m : Nat → Nat → Prop) (a b : Rest) : Prop where
   who : b.who = a.who
+  react : b.react = a.react
   kept : Pairs (Like m) a.kept b.kept
   deps : Pairs (Pairs (Like m)) a.deps b.deps
   log : Pairs (Like m) a.log b.log
@@ -61,10 +62,10 @@ theorem likes_refl {vs : List Value} (h : ∀ t ∈ Holds.refs vs, m t t) : Pair
   | cons v vs ih => exact .cons (Like.refl fun t ht => h t (refs_cons.2 (.inl ht))) (ih fun t ht => h t (refs_cons.2 (.inr ht)))
 
 theorem LikeRest.mono (h : ∀ r t, m r t → n r t) {a b : Rest} (hr : LikeRest m a b) : LikeRest n a b :=
-  ⟨hr.who, hr.kept.mono fun _ _ => .mono h, hr.deps.mono fun _ _ hp => hp.mono fun _ _ => .mono h, hr.log.mono fun _ _ => .mono h⟩
+  ⟨hr.who, hr.react, hr.kept.mono fun _ _ => .mono h, hr.deps.mono fun _ _ hp => hp.mono fun _ _ => .mono h, hr.log.mono fun _ _ => .mono h⟩
 
 theorem LikeRest.refl {a : Rest} (h : ∀ t ∈ Holds.refs a, m t t) : LikeRest m a a := by
-  refine ⟨rfl, likes_refl fun t ht => h t (refs_rest.2 (.inl ht)), ?_, likes_refl fun t ht => h t (refs_rest.2 (.inr (.inr ht)))⟩
+  refine ⟨rfl, rfl, likes_refl fun t ht => h t (refs_rest.2 (.inl ht)), ?_, likes_refl fun t ht => h t (refs_rest.2 (.inr (.inr ht)))⟩
   have h : ∀ t ∈ Holds.refs a.deps, m t t := fun t ht => h t (refs_rest.2 (.inr (.inl ht)))
   generalize a.deps = ds at h
   induction ds with
@@ -92,7 +93,7 @@ theorem likes_after {us vs ws : List Value} (h : Pairs (Like m) us vs) (h' : Pai
   Pairs.trans (R := Like m) (S := Like n) (T := Like (Small.after m n)) (fun _ _ _ h h' => Like.after h h') h h'
 
 theorem LikeRest.after {a b c : Rest} (h : LikeRest m a b) (h' : LikeRest n b c) : LikeRest (after m n) a c :=
-  ⟨h'.who.trans h.who, likes_after h.kept h'.kept, Pairs.trans (R := Pairs (Like m)) (S := Pairs (Like n)) (T := Pairs (Like (Small.after m n))) (fun _ _ _ h h' => likes_after h h') h.deps h'.deps, likes_after h.log h'.log⟩
+  ⟨h'.who.trans h.who, h'.react.trans h.react, likes_after h.kept h'.kept, Pairs.trans (R := Pairs (Like m)) (S := Pairs (Like n)) (T := Pairs (Like (Small.after m n))) (fun _ _ _ h h' => likes_after h h') h.deps h'.deps, likes_after h.log h'.log⟩
 
 theorem ends_after {d e f : End Value} (h : End.Alike (Like m) d e) (h' : End.Alike (Like n) e f) : End.Alike (Like (after m n)) d f := by
   cases h with
@@ -245,7 +246,7 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
         | ref => trivial
         | same h => cases v <;> first | trivial | exact ⟨_, _, rfl, .same rfl, hr⟩
   | call f => exact ⟨_, rfl, h⟩
-  | print => exact ⟨_, _, rfl, .same rfl, hr.who, hr.kept, hr.deps, hr.log.append h⟩
+  | print => exact ⟨_, _, rfl, .same rfl, hr.who, hr.react, hr.kept, hr.deps, hr.log.append h⟩
   | name =>
     cases h with
     | nil => trivial
@@ -253,12 +254,16 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
       | cons => cases v <;> trivial
       | nil => cases h with
         | ref => trivial
-        | same h => cases v <;> first | trivial | exact ⟨_, _, rfl, .same rfl, rfl, hr.kept, hr.deps, hr.log⟩
+        | same h => cases v <;> first | trivial | exact ⟨_, _, rfl, .same rfl, rfl, hr.react, hr.kept, hr.deps, hr.log⟩
   | who =>
     cases h with
     | nil =>
       refine ⟨_, _, rfl, ?_, hr⟩
       rw [hr.who]; exact .same rfl
+    | cons => trivial
+  | react =>
+    cases h with
+    | nil => exact ⟨_, _, rfl, .same rfl, hr.who, rfl, hr.kept, hr.deps, hr.log⟩
     | cons => trivial
   | ask => cases h <;> first | rfl | trivial
   | state =>
@@ -272,7 +277,7 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
         generalize hu : u.rest.kept = ks at hk
         generalize hv : w.rest.kept = ks' at hk
         cases hk with
-        | nil => exact ⟨_, _, rfl, h, hr.who, .cons h .nil, hr.deps, hr.log⟩
+        | nil => exact ⟨_, _, rfl, h, hr.who, hr.react, .cons h .nil, hr.deps, hr.log⟩
         | cons h' => exact ⟨_, _, rfl, h', hr⟩
   | effect =>
     have hd : u.rest.deps = [vs] ↔ w.rest.deps = [ws] := by
@@ -288,7 +293,7 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
     by_cases he : u.rest.deps = [vs]
     · rw [ite_eq_left he, ite_eq_left (hd.1 he)]; exact ⟨_, _, rfl, .same rfl, hr⟩
     · rw [ite_eq_right he, ite_eq_right fun h => he (hd.2 h)]
-      exact ⟨_, _, rfl, .same rfl, hr.who, hr.kept, .cons h .nil, hr.log.append (.cons (.same rfl) .nil)⟩
+      exact ⟨_, _, rfl, .same rfl, hr.who, hr.react, hr.kept, .cons h .nil, hr.log.append (.cons (.same rfl) .nil)⟩
 
 /-! ## The laws -/
 
