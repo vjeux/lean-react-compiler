@@ -1,4 +1,5 @@
 import Facts.Syntax.Print
+import ReactCompiler.Flow.Order
 import ReactCompiler.Code.Scopes
 import ReactCompiler.Code.Instruction
 
@@ -875,21 +876,7 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
     continueWith (.doWhile loop test.id next.id) test
     let v ← expr c
     continueWith (.branch .truth v loop next.id test.id) next
-  | .forOf isAwait start e body =>
-    if isAwait then unsupported "for await"
-    let next ← reserve .block
-    let init ← reserve .loop
-    let test ← reserve .loop
-    let loop ← enter .block do
-      within { label, breaks := next.id, continues := some test.id } (stmt body)
-      return .goto .continue test.id
-    let v ← expr e
-    continueWith (.forOf init.id test.id loop next.id) init
-    let iterator ← run .getIterator [v]
-    continueWith (.goto .break test.id) test
-    let x ← temporary
-    let isOne ← give (.op .iteratorNext [iterator] .const [x])
-    loopVariable start x isOne loop next
+  | .forOf isAwait _ _ _ => unsupported (if isAwait then "for await" else "for-of, whose iterator has to be closed when the loop is left early")
   | .forIn start e body =>
     let next ← reserve .block
     let init ← reserve .loop
@@ -1003,46 +990,6 @@ partial def loopVariable (start : ForStart) (x isOne : Place) (loop : Nat) (next
 
 end
 
-/-! ## The order of the blocks -/
-
-structure Visited where
-  visited : HashSet Nat := {}
-  used : HashSet Nat := {}
-  /-- Blocks that come after a statement that is reached. -/
-  fallthroughs : HashSet Nat := {}
-  order : List Nat := []
-
-partial def visit (blocks : HashMap Nat (Block Op Ask)) (id : Nat) (isUsed : Bool) (v : Visited) : Visited := Id.run do
-  let wasUsed := v.used.contains id
-  let wasVisited := v.visited.contains id
-  let mut v := { v with visited := v.visited.insert id, used := if isUsed then v.used.insert id else v.used }
-  if wasVisited && (wasUsed || !isUsed) then return v
-  let some b := blocks[id]? | return v
-  if let some f := b.last.fallthrough then
-    if isUsed then v := { v with fallthroughs := v.fallthroughs.insert f }
-    v := visit blocks f false v
-  for s in b.last.successors.reverse do v := visit blocks s isUsed v
-  if !wasVisited then v := { v with order := id :: v.order }
-  return v
-
-/-- spec 002 FR4: the blocks that a run can come to, each before those that it goes to, but for loops. A block after a statement stays as the end of it also when no run comes there. -/
-def ordered (f : Function Op Ask) : Function Op Ask :=
-  let all : HashMap Nat (Block Op Ask) := .ofList (f.blocks.map fun b => (b.id, b))
-  let v := visit all f.entry true {}
-  let blocks := v.order.filterMap fun id => (all[id]?).bind fun b =>
-    if v.used.contains id then some b else if v.fallthroughs.contains id then some { b with instrs := [], last := .unreachable } else none
-  let has (id : Nat) := blocks.any (·.id == id)
-  let blocks := blocks.map fun b => { b with last := match b.last with
-    | .for init test (some u) loop next => .for init test (if has u then some u else none) loop next
-    | .doWhile loop test next => if has test then b.last else .goto .break loop
-    | .try block x handler next => if has handler then .try block x handler next else .goto .break block
-    | t => t }
-  -- The numbers of the instructions.
-  let blocks := (blocks.foldl (init := (1, [])) fun (n, done) b =>
-    let instrs := b.instrs.zipIdx.map fun (i, k) => { i with id := n + k }
-    (n + instrs.length + 1, { b with instrs, lastId := n + instrs.length } :: done)).2.reverse
-  { f with blocks }
-
 end Lower
 
 /-- The graph of a function of the source and of those within it. `first` is the first number that isn't used yet. -/
@@ -1052,6 +999,6 @@ def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Boo
   if f.async then throw "an async function"
   if f.generator then throw "a generator"
   let (main, s) ← ((Lower.body f [] (strict || Lower.hasUseStrict f.body)).run outside).run { variables, shared, strict, nextFn := first }
-  return { main, functions := s.functions.reverse.map fun (n, g) => (n, Lower.ordered g), names := s.ids.toList.map fun (x, i) => (i, x), variables }
+  return { main, functions := s.functions.reverse.map fun (n, g) => (n, g.cleanUp.markPredecessors), names := s.ids.toList.map fun (x, i) => (i, x), variables }
 
 end ReactCompiler.Code
