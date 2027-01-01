@@ -85,6 +85,12 @@ def load : Alg := algorithm n%"React.Load" [n%"object", n%"key"] [
   lets n%"ref" (reference (.var n%"object") (.var n%"key")),
   returns (try_ n%"GetValue" [.var n%"ref"])]
 
+/-- GetValue writes the key into the Reference Record, and PutValue takes it from there. -/
+def loadForUpdate : Alg := algorithm n%"React.LoadForUpdate" [n%"object", n%"key"] [
+  lets n%"ref" (reference (.var n%"object") (.var n%"key")),
+  lets n%"value" (try_ n%"GetValue" [.var n%"ref"]),
+  returns (.list [.var n%"value", .field (.var n%"ref") n%"ReferencedName"])]
+
 def store : Alg := algorithm n%"React.Store" [n%"object", n%"key", n%"value"] [
   lets n%"ref" (reference (.var n%"object") (.var n%"key")),
   perform (try_ n%"PutValue" [.var n%"ref", .var n%"value"]),
@@ -467,7 +473,7 @@ def body : Alg := { algorithm n%"React.Body" [n%"F", n%"values"] [] with body :=
 
 They are linked with ECMA-262 (`Notation.Program.link`) to one program. -/
 
-def all : List Alg := [outside, load, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, extend, array, jsx, jsxCall, template, toText, toKey, regExp, apply,
+def all : List Alg := [outside, load, loadForUpdate, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, extend, array, jsx, jsxCall, template, toText, toKey, regExp, apply,
   less, notLess, equal, same, isIn, instanceOf, plus, numeric, minus, complement, negate, typeof, update, declareContext, loadContext, storeContext, updateContext, arrayPattern, objectPattern,
   getIterator, iteratorNext, iteratorClose, getProperties, function, evaluateBody, body]
 

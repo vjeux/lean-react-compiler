@@ -62,8 +62,9 @@ You need [elan](https://github.com/leanprover/elan), which brings Lean.
 git clone https://github.com/vjeux/lean-react-compiler && cd lean-react-compiler
 lake build
 lake build react-compiler-check && lake exe react-compiler-check runs tests/runs/*.js
+lake exe react-compiler-check fixtures <directory>
 ```
 
-The second line runs whole scripts twice, as lean-web runs their source and with their functions in the compiler's form, and compares what they print.
+The second line runs whole scripts twice, as lean-web runs their source and with their functions in the compiler's form, and compares what they print. The third one counts how many functions of some modules get that form, and says why the others don't.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

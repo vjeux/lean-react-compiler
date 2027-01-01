@@ -43,6 +43,11 @@ def Variable.isShared (v : Variable) : Bool := v.isReassigned && v.isCaptured
 /-- What is known of the variables, by their new names. -/
 abbrev Variables := HashMap String Variable
 
+/-- An object literal. Its methods go to `func`, since each of them is a function of its own. -/
+def _root_.Facts.Syntax.Visit.objectWith {m : Type → Type} [Monad m] (v : Visit m) (func : Func → m Func) (ps : List Property) : m Expr := .object <$> ps.mapM fun
+  | .method k kind f => return .method (← v.key k) kind (← func f)
+  | p => v.property p
+
 namespace Scopes
 
 /-! ## The names that are declared -/
@@ -116,6 +121,8 @@ structure State where
   variables : Variables := {}
   /-- The names that occur somewhere. -/
   names : HashSet String
+  /-- Those that stand for a variable that is declared outside, at least once. None of them can be the new name of another variable. -/
+  outside : HashSet String := {}
 
 abbrev M := ReaderT Context (StateM State)
 
@@ -123,7 +130,7 @@ def find (x : String) : M (Option (String × Nat)) := return (← read).scopes.f
 
 partial def fresh (x : String) (i : Nat := 0) : M String := do
   let s ← get
-  if !s.variables.contains x then return x
+  if !s.variables.contains x && !s.outside.contains x then return x
   let y := s!"{x}_{i}"
   if s.variables.contains y || s.names.contains y then fresh x (i + 1) else return y
 
@@ -141,7 +148,7 @@ def declaring {α : Type} (names : List (String × Declared)) (m : M α) (isOfLo
 /-- The name of a variable that is used here. -/
 def use (x : String) (writes : Bool := false) : M String := do
   match ← find x with
-  | none => return x
+  | none => modify fun s => { s with outside := s.outside.insert x }; return x
   | some (y, depth) =>
     let inside := decide (depth < (← read).depth)
     modify fun s => { s with variables := s.variables.modify y fun v => { v with isReassigned := v.isReassigned || writes, isCaptured := v.isCaptured || inside } }
@@ -173,6 +180,7 @@ partial def declV (_ : Unit) : Visit M := { exprV () with
 partial def expr (e : Expr) : M Expr := match e with
   | .name x => .name <$> use x
   | .func f => .func <$> func f (isExpr := true)
+  | .object ps => (exprV ()).objectWith (func · (isExpr := false)) ps
   | e => (exprV ()).inExpr e
 
 partial def func (f : Func) (isExpr : Bool) : M Func := do
@@ -234,7 +242,9 @@ end Scopes
 /-- A function with a name of its own for each variable, and what is known of them. -/
 def resolve (f : Func) (isExpr : Bool) : Func × Variables :=
   let names := (((Scopes.namesVisit ()).func f).run {}).2
-  let (f, s) := ((Scopes.func f isExpr).run {}).run { names }
+  -- The first time shows which names stand for something outside.
+  let (_, s) := ((Scopes.func f isExpr).run {}).run { names }
+  let (f, s) := ((Scopes.func f isExpr).run {}).run { names, outside := s.outside }
   (f, s.variables)
 
 end ReactCompiler.Code

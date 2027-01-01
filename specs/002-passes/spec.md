@@ -39,6 +39,17 @@ Each pass is one of three kinds:
 - changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `rewriteInstructionKindsBasedOnReassignment`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `pruneUnusedLValues`, `promoteUsedTemporaries`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
 - refuses: `validateContextVariableLValues`, `validateUseMemo`, `validatePreservedManualMemoization`; only for tests `validateSourceLocations`
 
+`lower` makes the same blocks as React Compiler's `BuildHIR.ts`. Where the instructions there come in another order than JavaScript runs them, or do something else, these are different:
+
+- `a.b = c`: `a` is evaluated before `c`, not after it.
+- `o[k] += c` and `o[k]++`: one instruction reads the property and gives the key (`loadForUpdate`), so that `k` becomes text once, and only after `o` was looked at.
+- `o.k++`: an instruction of its own makes a Number or a BigInt of the old value (`update`). React Compiler adds 1 with `+`, which makes `"31"` of `"3"`.
+- `{ ...a, b: f() }`: the properties of `a` are copied before `f` is called (`extend`). There, one instruction makes the whole object when all values are there. In `{ [k]: f() }` the key becomes one before `f` is called (`toKey`), and in a template each value becomes text before the next one is evaluated (`toText`).
+- `{ a: { b }, c } = o`: `o.c` is read after `b`. The same goes for a part that is written to a variable which somebody else can see, and for a default that does something.
+- `a?.b.c`: only the part with the question mark can end the chain.
+
+These can't be written in the right order yet, and the function is left alone: an array pattern with a part that somebody can see before the next one is there, something that does anything after a spread among arguments or elements, and a `case` that isn't a plain value. The others that are left alone: functions that are `async` or generators, `this`, `arguments`, a direct call of `eval`, classes, getters and setters in a literal, `finally`, a `throw` within `try`, tagged templates, `import.meta`, `new.target`, patterns with computed names, a function that captures the variable of a `for`, a function expression that uses its own name, and function declarations within a block of sloppy code.
+
 Some of these change what a program can observe, and need a fact or stay off: `optimizePropsMethodCalls` calls a method without its receiver, `nameAnonymousFunctions` changes the `name` of a function, `outlineFunctions` makes one function of many, and `dropManualMemoization` drops a guarantee that somebody asked for.
 
 ## Verification plan
