@@ -196,7 +196,7 @@ end
 
 section
 variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {f : M.Fn} (hf : render f)
+  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {f : M.Fn} (hf : render f)
 include hF K hcheck hplain hf
 
 section

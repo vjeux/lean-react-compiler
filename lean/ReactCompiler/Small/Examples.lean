@@ -46,16 +46,17 @@ def rendering (x : Nat) (args : List Nat) : List (Stmt Op Unit) := [set 90 (.rea
 def usual : Op → Role
   | .make => .makes
   | .jsx => .shows
+  | .closure => .closes
   | .put _ => .stores
   | .call _ | .print | .name | .react _ => .calls
   | .state | .effect => .hook
   | .lit _ | .get _ | .is | .over | .who | .ask => .reads
 
-/-- What the guide of a small function says: which regions one can reach from a variable, which regions have objects that hold others of the same one, which variables belong to a block, and
-all regions. -/
+/-- What the guide of a small function says: which regions one can reach from a variable, which regions have objects that hold others, of the same one or an earlier one in this list, which
+variables belong to a block, and all regions. -/
 def knows (reach : List (Nat × List Nat)) (holds : List Nat) (home : List (Nat × Nat)) (all : List Nat) : Guide where
   reach x := (reach.lookup x).getD []
-  holds b := if b = 1 then all else if holds.contains b then [b] else []
+  holds b := if b = 1 then all else if holds.contains b then holds.filter (Nat.ble · b) else []
   home x := home.lookup x
 
 /-- There are no objects, and variable 1 belongs to block 2. -/
@@ -560,6 +561,19 @@ def effect : Example where
   guide _ := knows [(1, [2])] [2] [(0, 2), (1, 2)] [0, 1, 2]
   logs _ := [[.num .one], [.num .one, .num .one]]
 
+/-- It gives back a function that has an object of this render. `f` is what that function does.
+```
+main: g = C(0); g(); g = C(0); g()
+C(x): a = cached([x], {0: x}); g = cached([a], () => f(a)); return g
+f(a): print(a[0])
+``` -/
+def handler : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.call 2) [1]] ++ rendering 3 [0] ++ [set 4 (.call 2) [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], block 3 [1] [2] [set 2 .closure [1]], ret 2],
+    fn [0] [set 1 (.get 0) [0], set 2 (.get 0) [1], set 3 .print [2]]]
+  guide _ := knows [(1, [2]), (2, [2, 3])] [2, 3] [(1, 2), (2, 3)] [0, 1, 2, 3]
+  logs _ := [[.num .zero, .num .zero]]
+
 /-- It keeps all rules, and the check accepts it. -/
 theorem right_of {E : Example} (h : (E.keeps rules && E.checked && E.others) = true) :
     Kept E.program E.roleOf foot E.render E.react user ∧ Safe mem likeness user E.program (E.Remembered Eq) := by
@@ -577,6 +591,8 @@ theorem same_safe : Safe mem likeness user same.program (same.Remembered Eq) := 
 
 /-- spec 001 FR3: as it is written, it shows `true` and then `false`. -/
 theorem same_not_exact : ¬Exact likeness user same.program (same.Remembered Eq) := not_exact_of (logs := fun _ => [[.bool true, .bool false]]) (by decide +kernel)
+
+theorem handler_safe : Safe mem likeness user handler.program (handler.Remembered Eq) := (right_of (by decide +kernel)).2
 
 theorem effect_safe : Safe mem likeness user effect.program (effect.Remembered Eq) := (right_of (by decide +kernel)).2
 

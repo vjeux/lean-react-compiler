@@ -70,7 +70,7 @@ theorem RegionOver.place {here : Site} {sites : List Site} {p : At M} {b : Nat} 
 
 section
 variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true)
+  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true)
 include hF K hcheck
 
 omit hF K in
@@ -78,14 +78,14 @@ theorem check_holds {f : M.Fn} (hf : render f) : stmtsFlat (P f).body = true ∧
     (∀ x ∈ (P f).context ++ (P f).params.map (·.place), (G f).home x.decl = none) ∧
     (∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) ∧ stmtsOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) {} [] [] (P f).body = true := by
   have := hcheck f hf
-  simp only [check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, within_iff, Option.isNone_iff_eq_none] at this
+  simp only [agrees, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, within_iff, Option.isNone_iff_eq_none] at this
   exact ⟨this.1.1.1.1.1.1, ⟨this.1.1.1.1.1.2, fun b hb => Nat.blt_eq.mp (this.1.1.1.1.2 _ (List.mem_map.2 ⟨b, hb, rfl⟩))⟩, this.1.1.1.2, this.1.1.2, this.2⟩
 
 omit hF K in
 /-- No hook gets the objects of a block for anybody to change, and none of those that nobody changes. -/
 theorem check_lent {f : M.Fn} (hf : render f) : ∀ b ∈ (G f).lent, b ∉ blockIds (P f) ∧ b ≠ 1 := fun b hb => by
   have := hcheck f hf
-  simp only [check, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, beq_eq_false_iff_ne] at this
+  simp only [agrees, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, beq_eq_false_iff_ne] at this
   exact this.1.2 b hb
 
 omit hF K hcheck in
