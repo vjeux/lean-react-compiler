@@ -119,6 +119,7 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   cell_comp : ∀ s t x, mem.onCell s (mem.onCell t x) = mem.onCell (s ∘ t) x
   rest_id : ∀ x, mem.onRest id x = x
   waiting_id : ∀ g, mem.onWaiting id g = g
+  waiting_comp : ∀ s t g, mem.onWaiting s (mem.onWaiting t g) = mem.onWaiting (s ∘ t) g
   /-- What is in something are single objects. -/
   value_only : ∀ v, Only mem.onValue (Occurs mem.onValue v) v
   cell_only : ∀ x, Only mem.onCell (Occurs mem.onCell x) x
@@ -242,6 +243,9 @@ theorem parts_only {S : mem.Ref → Prop} {v : M.Value} (h : Only mem.onValue S 
 /-- What is replaced by a replacement has only objects that are replaced by it. -/
 theorem value_image {S T : mem.Ref → Prop} {s : mem.Ref → mem.Ref} {v : M.Value} (h : Only mem.onValue S v) (hs : ∀ r, S r → T (s r)) : Only mem.onValue T (mem.onValue s v) :=
   fun t t' htt => by rw [hF.value_comp, hF.value_comp]; exact h _ _ fun r hr => htt _ (hs r hr)
+
+theorem waiting_image {S T : mem.Ref → Prop} {s : mem.Ref → mem.Ref} {g : M.Going} (h : Only mem.onWaiting S g) (hs : ∀ r, S r → T (s r)) : Only mem.onWaiting T (mem.onWaiting s g) :=
+  fun t t' htt => by rw [hF.waiting_comp, hF.waiting_comp]; exact h _ _ fun r hr => htt _ (hs r hr)
 
 end Footing.Lawful
 
