@@ -156,14 +156,15 @@ mutual
 def stmtOK (here : Site) (later reads : List Nat) : Stmt Op Ask → Bool
   | .instr i => instrOK G role here blocks i
   | .terminal t _ _ _ => terminalOK here later reads t
-  | .scope s body => !here.block && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
+  | .scope s body => !here.block && !later.contains s.id && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
   | .prunedScope s body => if here.block then stmtsOK here later reads body else Nat.blt 1 s.id && !blocks.contains s.id && all.contains s.id && stmtsOK { region := s.id } (here.region :: later) reads body
 def stmtsOK (here : Site) (later reads : List Nat) : List (Stmt Op Ask) → Bool
   | [] => true
   | s :: ss => stmtOK here (here.region :: stmtsRegions ss ++ later) (stmtsReads ss ++ reads) s && stmtsOK here later reads ss
 /-- No block is in a loop, so what comes after makes no difference there. -/
 def terminalOK (here : Site) (later reads : List Nat) : Terminal Op Ask → Bool
-  | .break _ _ | .continue _ _ | .return _ | .throw _ => true
+  | .break _ _ | .continue _ _ | .return _ => true
+  | .throw x => within (G.reach x.decl) all
   | .switch _ _ cases => casesOK here later reads cases
   | .doWhile b _ t | .while _ t b => valueOK G role here blocks t && stmtsOK here [] [] b
   | .for i _ t u b => valueOK G role here blocks i && valueOK G role here blocks t && (match u with | some u => valueOK G role here blocks u | none => true) && stmtsOK here [] [] b
