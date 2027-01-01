@@ -58,7 +58,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 | FR5 | TODO `theorem ReactCompiler.same_dependency` | proof |
 | FR6, FR7 | TODO spec 002 | proof |
 | FR8 | TODO `lean/ReactCompiler/Rules.lean`; TODO a program for each rule that breaks it | proof, conformance |
-| FR9 | TODO the match on instructions has no default case | proof |
+| FR9 | `def ReactCompiler.Graph.Terminal.exit` has a case for each terminal; TODO the match on instructions has no default case | proof |
 | FR10 | TODO `lake exe react-compiler-check fixtures` | conformance |
 
 ## Decision log
