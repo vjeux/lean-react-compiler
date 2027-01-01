@@ -105,7 +105,7 @@ structure Rerun (P : Program (Tree.form M)) (mem : Memory M) (r : Ran M) (v : Va
 
 theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (hflat : stmtsFlat r.body = true) (hnil : stmtsBlocks r.body = []) {v : Vars M}
     (hv : ∀ y ∈ blockReads r.scope r.body, r.vars y = v y)
-    (hm : F.meets (mem.rest r.world) (mem.rest x.world))
+    (hm : F.meets id (mem.rest r.world) (mem.rest x.world))
     (later : ∀ {n v' u'}, Steps P n (bodyStart r.f r.body v x.world) (bodyEnd r.f v' u') → ∀ t, Steady P x t → mem.cell u' t = mem.cell x.world t) :
     ∃ v' u' s, Rerun P mem r v x.world v' u' s := by
   obtain ⟨n, hn⟩ := hr.runs

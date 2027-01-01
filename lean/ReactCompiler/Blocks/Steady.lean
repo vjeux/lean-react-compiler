@@ -125,7 +125,7 @@ structure Fine (F : Footing mem) (near : M.World → M.World → Prop) (g : M.Go
   /-- What a block reads and didn't get as a dependency is the same each time, and so is who is running. -/
   same : ∀ {f s body rest around vars w below o ℓ c cs r}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) → o.calls = c :: cs →
     r ∈ ℓ → r.f = f → r.scope = s → (near r.call c.began ∨ r.call = c.began) → (∀ x ∈ dependsOn s, r.vars x = vars x) →
-    (∀ x ∈ blockReads s body, r.vars x = vars x) ∧ F.meets (mem.rest r.world) (mem.rest w)
+    (∀ x ∈ blockReads s body, r.vars x = vars x) ∧ F.meets id (mem.rest r.world) (mem.rest w)
   /-- Its dependencies are variables that it doesn't write, and the variables that it writes and that are read after it are its outputs. -/
   code : ∀ {f s body rest around vars w below o ℓ}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
     (∀ d ∈ s.dependencies, d.path = [] ∧ d.place.decl ∉ stmtsWrites body) ∧ ∀ x ∈ framesReads (frames s rest around), x ∈ stmtsWrites body → x ∈ outputs s

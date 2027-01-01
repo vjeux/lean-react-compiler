@@ -1,13 +1,15 @@
 import Facts.Step
+import ReactCompiler.Code.Chains
+import ReactCompiler.Code.Inside
 import ReactCompiler.Code.Steps
 
 /-!
 # What the instructions mean
 
-`meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. A world is a configuration of the machine whose activations all wait, and an instruction on
-its way is one that has an algorithm of `Steps` above them.
+`meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. An instruction on its way is a configuration of the machine in which only the algorithms of that
+instruction are active: one of `Steps`, and what it has called. A world is all there is beside them, such as the store.
 
-Three things are not the machine's own:
+Four things are not the machine's own:
 
 - **A function of the program** has no text here. When the machine comes to run the body of one (OrdinaryCallEvaluateBody), that is `Progress.calls`, and its graph or its tree says what
   happens. What it captured is in the function object, where the machine finds the text of other functions. `Function.prototype.toString` shows the text of a function, which the compiler
@@ -16,8 +18,9 @@ Three things are not the machine's own:
   that nobody can tell from this one. No such configuration is known, and there is none when the facts say that the two do the same in both directions.
 - **It stops when the stack of execution contexts is full**, since the compiler can make it less deep, and when a value says that it is *undefined* although it is an object (Annex B.3.6),
   since a question about a value is asked without the store.
+- **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Setting.inside`), so this is only about worlds that no program comes to.
 
-`running` is the same without the second condition, so that it can be computed.
+`running` is the same without the second and the fourth condition, so that it can be computed.
 -/
 
 namespace ReactCompiler.Code
@@ -30,12 +33,22 @@ structure Setting where
   M : Model
   P : Machine.Program
   H : HostOps M
+  /-- The objects that the host keeps. -/
+  [holds : Holds H.State]
   /-- `moved F σ τ`: the store `τ` has the cells of `σ`, each where `F` says, and maybe others. -/
   moved : Filling M.toSorts → M.Store → M.Store → Prop
   fills : ∀ F, Fills M F (moved F)
   /-- The same for the host's own state. -/
   hostMoved : Filling M.toSorts → H.State → H.State → Prop
+  hostMoved_on : ∀ {F : Filling M.toSorts} (h : H.State), F.Pure → hostMoved F h (Holds.on F.addr h)
   blind : ∀ F, F.Pure → HostGoes H H (fun _ _ => Eq) F (moved F) fun _ _ => hostMoved F
+  cells : CellLaws M
+  inside : Inside H P
+  /-- A store with more in it has the same cells where they were, when nothing leads out of the first one. -/
+  more : ∀ {σ τ : M.Store}, (∀ r x, cellAt σ r = some x → ∀ t ∈ Holds.refs x, Has σ t) → (∀ r, Has σ r → cellAt τ r = cellAt σ r) →
+    ∃ F : Filling M.toSorts, F.Pure ∧ moved F σ τ ∧ ∀ r, Has σ r → F.addr r = r
+
+attribute [instance] Setting.holds
 
 section
 variable {M : Model}
@@ -270,14 +283,11 @@ def activation (P : Machine.Program) (alg : AlgId) (args : List (Value M)) (d : 
 
 variable {H : HostOps M}
 
-/-- A configuration that can't go on. -/
-def halted (c : Config M H) : Config M H := { c with frames := [] }
-
-/-- Nothing in the store changes yet. -/
-def Plan.start (w : Config M H) : Plan M → Config M H
-  | .gives v => { w with frames := .alg instruction 0 #[v] 0 :: w.frames }
-  | .runs alg args => { w with frames := .alg beginning alg ⟨args⟩ 0 :: .alg instruction 0 #[.absent] 0 :: w.frames }
-  | .stops => halted w
+/-- The activations that an instruction begins with. Nothing in the world changes yet. -/
+def Plan.frames : Plan M → List (Frame M.toSorts)
+  | .gives v => [.alg instruction 0 #[v] 0]
+  | .runs alg args => [.alg beginning alg ⟨args⟩ 0, .alg instruction 0 #[.absent] 0]
+  | .stops => []
 
 /-! ## How it goes on -/
 
@@ -300,13 +310,13 @@ def result (σ : M.Store) (v : Value M) : Option (End (Value M)) :=
     | false => value (together σ v)
   | v => value (together σ v)
 
-abbrev Comes (M : Model) (H : HostOps M) := Progress (Config M H) (Value M) (Config M H) H.Choice Fn
+abbrev Comes (M : Model) (H : HostOps M) := Progress (Config M H) (Value M) (World M H) H.Choice Fn
 
 /-- A step of the machine. -/
 def ofStep : StepResult M H → Comes M H
   | .next c => .next c
   | .needs _ k => .needs k
-  | .done v c => .ends (.value v) c
+  | .done v c => .ends (.value v) (world c)
   | .stop _ _ => .stops
 
 /-- What is different at a place from what the machine does by itself. -/
@@ -347,7 +357,7 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
       | some f => .next { c with frames := f :: below, store := (made L.toList c.store).2 }
       | none => .stops
     | .ended => match result c.store (local? L 0) with
-      | some e => .ends e { c with frames := below }
+      | some e => .ends e (world c)
       | none => .stops
     | .entering => match functionOf c.store (local? L 0) with
       | some f => match activation P n%"React.EvaluateBody" [local? L 0, local? L 1, .math (.int (.ofNat f.count)), .bool f.rest] d with
@@ -357,7 +367,7 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
     | .body => match functionOf c.store (local? L 0), local? L 1 with
       | some f, .list l => match (f.captured ++ M.elems c.store l).any (isOdd c.store) with
         | true => .stops
-        | false => .calls f.fn (f.captured ++ M.elems c.store l) c
+        | false => .calls f.fn (f.captured ++ M.elems c.store l) (world c)
       | _, _ => .stops
     | .text => match functionOf c.store (local? L 0) with
       | some _ => .stops
@@ -370,11 +380,10 @@ def completion : End (Value M) → Value M
   | .value v => .completion n%"return" v (.enum n%"empty")
   | .thrown v => .completion n%"throw" v (.enum n%"empty")
 
-def comeBack (e : End (Value M)) (w : Config M H) : Config M H := match w.frames with
-  | .alg _ _ _ d :: below => match deliver below d (completion e) with
-    | some frames => { w with frames }
-    | none => halted w
-  | _ => halted w
+/-- The activations of an instruction that waited, when the function that it called has ended. -/
+def comeBack (e : End (Value M)) : List (Frame M.toSorts) → List (Frame M.toSorts)
+  | .alg _ _ _ d :: below => (deliver below d (completion e)).getD []
+  | _ => []
 
 /-! ## Questions -/
 
@@ -408,7 +417,7 @@ end
 def running (M : Model) (P : Machine.Program) (H : HostOps M) : Meaning where
   Op := Op
   Value := Value M
-  World := Config M H
+  World := World M H
   Going := Config M H
   Choice := H.Choice
   Fn := Fn
@@ -416,36 +425,32 @@ def running (M : Model) (P : Machine.Program) (H : HostOps M) : Meaning where
   answer := Ask.answer
   undefined := .undefined
   parts := parts
-  start op vs w := (op.plan vs).start w
+  start op vs w := w.running (op.plan vs).frames
   step := go P
-  back _ e w := comeBack e w
-
-/-- All the objects of something are elsewhere. One of the two things has them where the other one says, and maybe more in its store. -/
-structure Link (M : Model) where
-  to : Filling M.toSorts
-  pure : to.Pure
-  /-- Whether `to` leads from the first one to the second one, or the other way round. -/
-  isForward : Bool
-
-/-- `R F a b` says that `b` is `a` with its objects where `F` says. -/
-def Link.Joins {M : Model} {α : Type} (R : Filling M.toSorts → α → α → Prop) (l : Link M) (a b : α) : Prop := match l.isForward with
-  | true => R l.to a b
-  | false => R l.to b a
-
-/-- From one thing to another one that nobody can tell from it, in some steps. -/
-def Chain {M : Model} {α : Type} (R : Filling M.toSorts → α → α → Prop) : List (Link M) → α → α → Prop
-  | [], a, b => a = b
-  | l :: ls, a, c => ∃ b, l.Joins R a b ∧ Chain R ls b c
+  back g e w := w.running (comeBack e g.frames)
 
 namespace Setting
 
 variable (S : Setting)
 
+/-- Two worlds with the objects elsewhere. -/
+structure Shifted (F : Filling S.M.toSorts) (u w : World S.M S.H) : Prop where
+  context : w.context = u.context.map F.addr
+  agent : w.agent = F.addr u.agent
+  store : S.moved F u.store w.store
+  host : S.hostMoved F u.host w.host
+
 /-- Two configurations with the objects elsewhere. -/
 def Moved (F : Filling S.M.toSorts) (c d : Config S.M S.H) : Prop := Under F (S.moved F) (fun _ _ => S.hostMoved F) c d
 
-/-- No configuration that nobody can tell from this one stops. -/
-def GoesOn (c : Config S.M S.H) : Prop := ∀ m d, Chain S.Moved m c d → go S.P d ≠ .stops
+/-- All the objects that an instruction gives to a function, keeps for when that has ended, or ends with, are there. -/
+def AreThere (c : Config S.M S.H) : Comes S.M S.H → Prop
+  | .calls _ vs w => (∀ r ∈ Holds.refs vs, Has w.store r) ∧ ∀ r ∈ Holds.refs c.frames, Has w.store r
+  | .ends e w => match e with | .value v | .thrown v => ∀ r ∈ v.refs, Has w.store r
+  | _ => True
+
+/-- No configuration that nobody can tell from this one stops, or gives away an object that isn't there. -/
+def GoesOn (c : Config S.M S.H) : Prop := ∀ m d, Chain S.Moved m c d → go S.P d ≠ .stops ∧ S.AreThere d (go S.P d)
 
 open Classical in
 /-- spec 001 FR9: the meaning of the instructions of JavaScript. -/
