@@ -105,7 +105,7 @@ def actionOK (blocks : List Nat) (a : Action Op) : Bool := match a with
     | .stores => within (reaches G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
     | .calls => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
-    | .lends => !here.block && within r G.lent && !G.lent.any fun b => blocks.contains b || b == 1
+    | .lends => !here.block && within r G.lent
 
 mutual
 def valueReach : Value Op Ask → List Nat
@@ -188,6 +188,6 @@ def regionIds (f : Function Op Ask) : List Nat := 0 :: 1 :: stmtsRegions f.body
 /-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
 def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
   stmtsFlat f.body && decide (blockIds f).Nodup && (blockIds f).all (Nat.blt 1 ·) && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
-    stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
+    G.lent.all (fun b => !(blockIds f).contains b && !(b == 1)) && stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
 
 end ReactCompiler.Blocks

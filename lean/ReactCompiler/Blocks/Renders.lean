@@ -79,7 +79,14 @@ theorem check_holds {f : M.Fn} (hf : render f) : stmtsFlat (P f).body = true ∧
     (∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) ∧ stmtsOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) {} [] [] (P f).body = true := by
   have := hcheck f hf
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, within_iff, Option.isNone_iff_eq_none] at this
-  exact ⟨this.1.1.1.1.1, ⟨this.1.1.1.1.2, fun b hb => Nat.blt_eq.mp (this.1.1.1.2 _ (List.mem_map.2 ⟨b, hb, rfl⟩))⟩, this.1.1.2, this.1.2, this.2⟩
+  exact ⟨this.1.1.1.1.1.1, ⟨this.1.1.1.1.1.2, fun b hb => Nat.blt_eq.mp (this.1.1.1.1.2 _ (List.mem_map.2 ⟨b, hb, rfl⟩))⟩, this.1.1.1.2, this.1.1.2, this.2⟩
+
+omit hF K in
+/-- No hook gets the objects of a block for anybody to change, and none of those that nobody changes. -/
+theorem check_lent {f : M.Fn} (hf : render f) : ∀ b ∈ (G f).lent, b ∉ blockIds (P f) ∧ b ≠ 1 := fun b hb => by
+  have := hcheck f hf
+  simp only [check, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, beq_eq_false_iff_ne] at this
+  exact this.1.2 b hb
 
 omit hF K hcheck in
 /-- Code that was given up is no block. -/
@@ -121,6 +128,63 @@ theorem newSites_block {here : Site} {now : Tree.Now M} : ∀ σ ∈ newSites he
   | _ => exact fun _ h => by cases h
 
 omit K in
+/-- A block of a render begins. Its site has the regions that aren't over then. -/
+theorem top_begins {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)}
+    {around : List (Frame M.Op M.Ask)} {v : Vars M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
+    (h : TopAt P G role render κ here sites n f (.inside (.stmts (.scope s body :: rest)) around v) w (⟨.function f (.inside (.stmts (.scope s body :: rest)) around v) w, b⟩, o))
+    (ha : After P (⟨.function f (.inside (.stmts (.scope s body :: rest)) around v) w, b⟩, o) (⟨.function f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w, b⟩, o)) :
+    ∃ later, TopAt P G role render κ { region := s.id, block := true, open_ := later } (here :: here :: sites) n f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w
+        (⟨.function f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w, b⟩, o) ∧
+      (∀ c ∈ placeRegions { region := s.id, block := true, open_ := later } (here :: here :: sites) (.inside (.stmts body) (.scope s :: .stmts rest :: around) v),
+        c ∈ leftRegions here sites (.inside (.stmts (.scope s body :: rest)) around v)) ∧
+      ∀ c ∈ leftRegions here sites (.inside (.stmts (.scope s body :: rest)) around v), c = s.id ∨ c ∈ later := by
+  obtain ⟨hnodup, hone⟩ := (check_holds hcheck hf).2.1
+  obtain ⟨hblock, later, reads, hl, ⟨hid, hin⟩, hr, hscope, hbody, haround⟩ := begin_ok h.seen
+  have hfl : ((stmtsBlocks body).isEmpty = true ∧ stmtsFlat body = true) ∧ stmtsFlat rest = true := by
+    have := h.code.2.1
+    simpa only [nowFlat, stmtsFlat, stmtFlat, Bool.and_eq_true] using this
+  have hnil : stmtsBlocks body = [] := List.isEmpty_iff.1 hfl.1.1
+  have hcode : Code P f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) := by
+    refine ⟨List.Sublist.trans ?_ h.code.1, hfl.1.2, framesFlat_cons.2 ⟨rfl, framesFlat_cons.2 ⟨hfl.2, h.code.2.2⟩⟩⟩
+    simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, stmtsBlocks, stmtBlocks, hnil, List.nil_append, List.cons_append]
+    exact List.sublist_cons_self _ _
+  have hblocks : blocksAt (.inside (.stmts (.scope s body :: rest)) around v) = (s, body) :: blocksAt (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) := by
+    simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, stmtsBlocks, stmtBlocks, hnil, List.nil_append, List.cons_append]
+  have hregions : ∀ c ∈ placeRegions { region := s.id, block := true, open_ := later } (here :: here :: sites) (.inside (.stmts body) (.scope s :: .stmts rest :: around) v),
+      c ∈ leftRegions here sites (.inside (.stmts (.scope s body :: rest)) around v) := fun c hc => by
+    simp only [leftRegions, placeRegions, nowRegions, laterRegions, frameRegions, stmtsRegions, stmtRegions, List.nil_append, List.cons_append, List.mem_cons, List.mem_append] at hc ⊢
+    rcases hc with hc | hc | hc | hc | hc | hc
+    · exact .inr (.inl hc)
+    · exact .inr (.inr (.inl (.inl hc)))
+    · exact .inl hc
+    · exact .inl hc
+    · exact .inr (.inr (.inl (.inr hc)))
+    · exact .inr (.inr (.inr hc))
+  refine ⟨later, ⟨h.fn, h.now, ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩,
+      fun x a hx => ⟨(h.seen.2.1 x a hx).1, fun c hc b hb => (h.seen.2.1 x a hx).2 c hc b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)⟩, fun _ _ e => by cases e⟩, hcode, h.heap, h.own,
+    fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hregions c hc)), fun b hb => ?_, h.since.trans ha⟩, hregions, fun c hc => ?_⟩
+  · show SiteIn _ _ (.scope s :: .stmts rest :: around)
+    exact ⟨rfl, rfl, fun c hc => hl c hc⟩
+  · obtain ⟨h₁, h₂⟩ := h.fresh b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)
+    refine ⟨h₁, fun σ hσ => ?_⟩
+    rcases List.mem_cons.1 hσ with rfl | hσ
+    · have hsub := h.code.1
+      rw [hblocks] at hsub
+      have := (hsub.map (·.1.id)).nodup (show ((stmtsBlocks (P f).body).map (·.1.id)).Nodup from hnodup)
+      simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at this
+      exact fun e => this.1 b hb e.symm
+    · rcases List.mem_cons.1 hσ with rfl | hσ
+      · exact h₂ _ List.mem_cons_self
+      · exact h₂ σ hσ
+  · simp only [leftRegions, placeRegions, nowRegions, stmtsRegions, stmtRegions, List.cons_append, List.mem_cons, List.mem_append] at hc
+    rcases hc with hc | hc | (hc | hc) | hc
+    · exact .inr (hl c (by rw [hc]; exact List.mem_append_left _ List.mem_cons_self))
+    · exact .inl hc
+    · exact .inl (hin c hc)
+    · exact .inr (hl c (List.mem_append_left _ (List.mem_cons_of_mem _ hc)))
+    · exact .inr (hl c (List.mem_append_right _ hc))
+
+omit K in
 /-- A turn of a render that runs no instruction. -/
 theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {p p' : At M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
     (h : TopAt P G role render κ here sites n f p w (⟨.function f p w, b⟩, o)) (hp : turn p = .goes p')
@@ -133,49 +197,14 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
     ⟨here', sites', ⟨h.fn, h.now, hs, hc, h.heap, h.own, fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hr c hc)), hfresh,
       h.since.trans ha⟩, fun c hc => hr c (left_place c hc), hnear⟩
   have hH : ∀ σ ∈ here :: sites, Begun p σ.region := fun σ hσ b hb e => (h.fresh b hb).2 σ hσ e.symm
-  obtain ⟨hnodup, hone⟩ := (check_holds hcheck hf).2.1
   cases p with
   | ends | stops => cases hp
   | inside now around v =>
     by_cases hb : ∃ s body rest, now = .stmts (.scope s body :: rest)
     · obtain ⟨s, body, rest, rfl⟩ := hb
       cases hp
-      obtain ⟨hblock, later, reads, hl, hid, hr, hscope, hbody, haround⟩ := begin_ok h.seen
-      have hfl : ((stmtsBlocks body).isEmpty = true ∧ stmtsFlat body = true) ∧ stmtsFlat rest = true := by
-        have := h.code.2.1
-        simpa only [nowFlat, stmtsFlat, stmtFlat, Bool.and_eq_true] using this
-      have hnil : stmtsBlocks body = [] := List.isEmpty_iff.1 hfl.1.1
-      have hcode : Code P f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) := by
-        refine ⟨List.Sublist.trans ?_ h.code.1, hfl.1.2, framesFlat_cons.2 ⟨rfl, framesFlat_cons.2 ⟨hfl.2, h.code.2.2⟩⟩⟩
-        simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, stmtsBlocks, stmtBlocks, hnil, List.nil_append, List.cons_append]
-        exact List.sublist_cons_self _ _
-      have hblocks : blocksAt (.inside (.stmts (.scope s body :: rest)) around v) = (s, body) :: blocksAt (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) := by
-        simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, stmtsBlocks, stmtBlocks, hnil, List.nil_append, List.cons_append]
-      refine build (here' := { region := s.id, block := true, open_ := later }) (sites' := here :: here :: sites)
-        ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩,
-          fun x a hx => ⟨(h.seen.2.1 x a hx).1, fun c hc b hb => (h.seen.2.1 x a hx).2 c hc b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)⟩, fun _ _ e => by cases e⟩ hcode (fun c hc => ?_) (fun b hb => ?_) fun hn => absurd rfl (hn s body rest around v)
-      · show SiteIn _ _ (.scope s :: .stmts rest :: around)
-        exact ⟨rfl, rfl, fun c hc => hl c hc⟩
-      rotate_left
-      · obtain ⟨h₁, h₂⟩ := h.fresh b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)
-        refine ⟨h₁, fun σ hσ => ?_⟩
-        rcases List.mem_cons.1 hσ with rfl | hσ
-        · have hsub := h.code.1
-          rw [hblocks] at hsub
-          have := (hsub.map (·.1.id)).nodup (show ((stmtsBlocks (P f).body).map (·.1.id)).Nodup from hnodup)
-          simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at this
-          exact fun e => this.1 b hb e.symm
-        · rcases List.mem_cons.1 hσ with rfl | hσ
-          · exact h₂ _ List.mem_cons_self
-          · exact h₂ σ hσ
-      simp only [leftRegions, placeRegions, nowRegions, laterRegions, frameRegions, stmtsRegions, stmtRegions, List.nil_append, List.cons_append, List.mem_cons, List.mem_append] at hc ⊢
-      rcases hc with hc | hc | hc | hc | hc | hc
-      · exact .inr (.inl hc)
-      · exact .inr (.inr (.inl (.inl hc)))
-      · exact .inl hc
-      · exact .inl hc
-      · exact .inr (.inr (.inl (.inr hc)))
-      · exact .inr (.inr (.inr hc))
+      obtain ⟨later, htop, hr, _⟩ := top_begins hF hcheck hf h ha
+      exact ⟨_, _, htop, fun c hc => hr c (left_place c hc), fun hn => absurd rfl (hn s body rest around v)⟩
     · have hb' : ∀ s body rest, now ≠ .stmts (.scope s body :: rest) := fun s body rest e => hb ⟨s, body, rest, e⟩
       have hturn := h.code.turn hp fun s body rest around' v' e => by cases e; exact hb' s body rest rfl
       obtain ⟨here', sites', hs, hsites, hr⟩ : GoesOn (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem κ w) (Begun (.inside now around v)) (newSites here now ++ here :: sites)

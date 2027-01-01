@@ -154,7 +154,7 @@ theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {blocks : List Na
     exact fun b hb => own_mem (hrole.1 b hb)
   · rintro rfl
     simp only [Bool.and_eq_true, within_iff] at hrole
-    exact hrole.1.2
+    exact hrole.2
 
 /-- All that an instruction could get to has a mark that an object of region `ρ` can hold, or none at all. -/
 theorem marked_given (hs : Fits G r ρ rs rs₁) (hr : ∀ t, Reach mem w₀ vs t → Allowed κ rs t) {t : mem.Ref} (ht : with_ mem (Given κ w₀ vs) w₀ w' t) {c : Nat}

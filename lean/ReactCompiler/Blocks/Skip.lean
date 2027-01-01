@@ -374,7 +374,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
       extra.length + 1 = (fns (bodyStart r.f r.body v u)).length := ⟨[], rfl, rfl⟩
   have henter : step P (begins r.f r.scope r.body rest around v u bP) = .next ⟨.function r.f (.inside (.stmts r.body) (frames r.scope rest around) v) u, bP⟩ := rfl
   have hreal {n : Nat} {v' : Vars M} {u' : M.World} (h : Steps P n (bodyStart r.f r.body v u) (bodyEnd r.f v' u')) :
-      ∃ o', Goes mem P x.1 (ends r.f r.scope rest around v' u' bP, o') ∧ o'.calls = c₀ :: cs := by
+      ∃ o', Goes mem P (n + 1) x.1 (ends r.f r.scope rest around v' u' bP, o') ∧ o'.calls = c₀ :: cs := by
     obtain ⟨d', o', hg, hp, extra, he, hn⟩ := goes_plugged h (alive_end _ _ _) (t := frames r.scope rest around) (below := bP) (f := r.f) (.self (around := []) (.body hfl.1.2 hnil v)) hinner
     have : extra = [] := List.length_eq_zero_iff.1 (by simpa [fns, layerFns, bodyEnd] using hn)
     subst this
@@ -471,7 +471,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
     have := hl₁.more (.step hstep)
     rwa [hpast] at this
   have hplus : (reusing mem P).Plus x.1 (⟨.function r.f pP u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs) := by
-    refine (goes_star hg fun z hz t ht => common_leaves hc (goes_later hz ℓ) t ht).plus
+    refine (goes_star hg fun _ z hz t ht => common_leaves hc (goes_later hz ℓ) t ht).plus
       ⟨(⟨.function r.f pP u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs),
         ⟨(ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ)), o'.with σ c₀ cs), .objects ho' hrep .nothing, hstep, fun _ _ => rfl, hpast.symm⟩, .here⟩
   have hblocks' : blocksAt (.inside (.stmts []) (frames r.scope rest around) (v'.map (mem.onValue σ))) = stmtsBlocks rest ++ framesBlocks around := rfl
