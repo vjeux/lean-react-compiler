@@ -291,7 +291,7 @@ def newest (x : Conf (Tree.form lang) × SCaches) : SCache := match call compone
     | _, _ => []
   | none => []
 
-/-- React refuses a cache. -/
+/-- React refuses the next call a cache. -/
 def refuses (x : Conf (Tree.form lang) × SCaches) : Bool := match call component x with
   | some (f, t) => asks (P f) && !near t.began t.began
   | none => false
@@ -364,7 +364,8 @@ theorem newest_gives (x : Conf (Tree.form lang) × SCaches) : x.2.real.Gives (re
 /-- How a run comes to its end. -/
 inductive Shown where
   | log (l : List Value)
-  | refused
+  /-- Nothing is known of what comes. -/
+  | stops
 deriving DecidableEq, Repr
 
 /-- The end of the run that skips all that it can, when these numbers come from outside. -/
@@ -374,7 +375,7 @@ def shows : Nat → List Num → Conf (Tree.form lang) × SCaches → Option Sho
     | some c => shows n answers (c, x.2)
     | none => match refuses P component x with
       | true => match answers with
-        | [] => some .refused
+        | [] => some .stops
         | _ => none
       | false => match step P x.1 with
         | .next c => shows n answers (c, x.2.after P component (newest P component x) x.1)
@@ -386,12 +387,14 @@ def shows : Nat → List Num → Conf (Tree.form lang) × SCaches → Option Sho
         | .ended _ w => match answers with
           | [] => some (.log w.rest.log)
           | _ => none
-        | .stopped => none
+        | .stopped => match answers with
+          | [] => some .stops
+          | _ => none
 
 /-- A run that is here comes to this end. -/
 def ShownAt (b : (remembering (reacts component) P same).State) : Shown → Prop
   | .log l => ∃ e w, (remembering (reacts component) P same).ends b e w ∧ (World.rest w).log = l
-  | .refused => (remembering (reacts component) P same).stops b
+  | .stops => (remembering (reacts component) P same).stops b
 
 theorem shows_to {n : Nat} {answers : List Num} {x : Conf (Tree.form lang) × SCaches} {l : Shown} (h : shows P component same n answers x = some l) :
     ∃ t b, (remembering (reacts component) P same).To (x.1, x.2.real) t b ∧ t.map Prod.snd = answers ∧ ShownAt P component same b l := by
@@ -427,7 +430,10 @@ theorem shows_to {n : Nat} {answers : List Num} {x : Conf (Tree.form lang) × SC
           split at h
           · cases h; exact ⟨[], _, .here, rfl, e, w, hs, rfl⟩
           · cases h
-        · cases h
+        · next hs =>
+          split at h
+          · cases h; exact ⟨[], _, .here, rfl, .inl hs⟩
+          · cases h
 
 end
 
@@ -454,7 +460,7 @@ def bare (ls : List (List Value)) : Bool := ls.all fun l => (Holds.refs l).isEmp
 /-- Something else than these logs. -/
 def Shown.other (ls : List (List Value)) : Shown → Bool
   | .log l => !ls.contains l
-  | .refused => true
+  | .stops => true
 
 section
 variable {P : Prog} {component : Nat → Bool} {same : Value → Value → Prop} [∀ v w, Decidable (same v w)] {g : Going} {logs : List Num → List (List Value)} {n : Nat} {answers : List Num}
@@ -479,7 +485,7 @@ theorem not_covered {A : Runs lang} (hends : ∀ {t a}, A.To (A.start g) t a →
     (hl : l.other (logs answers) = true) : ¬Covers likeness g A (remembering (reacts component) P same) := by
   intro hc
   cases l with
-  | refused =>
+  | stops =>
     obtain ⟨t, b, ht, ha, hend⟩ := shows_to P component same hs
     rw [starts_real] at ht
     obtain ⟨_, _, _, _, _, _, hto, hst⟩ := hc.stops ht hend
