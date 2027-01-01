@@ -33,18 +33,19 @@ def Graph.hintsApart {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : G
     fuel := 2 * (f.size + g.size) + 10 }
 
 namespace Graph
-variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M)
 
 /-- The second graph does what the first one does, though they weren't made from each other. -/
-def agreesApart (f g : Graph.Function M.Op M.Ask) : Except String Unit := match Search.plan f.chart g.chart (hintsApart f g) N with
-  | .ok plan => if plan.holds f.chart g.chart then .ok () else .error "the check says no"
+def agreesApart {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask) (f g : Graph.Function Op Ask) : Except String Unit :=
+  match Search.plan N f.chart g.chart (hintsApart f g) with
+  | .ok plan => if plan.holds N f.chart g.chart (Point.role fun _ => .computes) (Point.role fun _ => .computes) then .ok () else .error "the check says no"
   | .error (why, _) => .error why
 
-theorem agreesApart_agrees {f g : Graph.Function M.Op M.Ask} (h : agreesApart N f g = .ok ()) : Agrees N (F := form M) (G := form M) f g := by
+theorem agreesApart_agrees {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M) {f g : Graph.Function M.Op M.Ask} (h : agreesApart N.toKnows f g = .ok ()) :
+    Agrees N (F := form M) (G := form M) (At.role fun _ => .computes) (At.role fun _ => .computes) f g := by
   unfold agreesApart at h
   split at h
   · split at h
-    · rename_i hp; exact .checked f.draws g.draws _ hp
+    · rename_i hp; exact .checked f.draws g.draws (f.draws_roles _) (g.draws_roles _) _ hp
     · cases h
   · cases h
 

@@ -62,7 +62,7 @@ def Graph.Function.rewriteInstructionKindsBasedOnReassignment {Op Ask : Type} (n
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def rewriteInstructionKindsBasedOnReassignment (N : Known M) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
+def rewriteInstructionKindsBasedOnReassignment (N : Knows M.Op M.Ask) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
   Graph.checked N false (P f) (match Graph.Function.rewriteInstructionKindsBasedOnReassignment (named f) (P f) with
     | .ok g => g
     | .error _ => P f)

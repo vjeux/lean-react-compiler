@@ -5,7 +5,7 @@ import ReactCompiler.Flow.MergeConsecutiveBlocks
 # constantPropagation
 
 What is known when the program is compiled needs no work when it runs (`ConstantPropagation.ts`): `1 + 2` is `3`, and an `if` whose test is a constant goes one way only. What an instruction
-gives for constants is up to `Known.gives`.
+gives for constants is up to `Knows.gives`.
 
 Three things are different from the original:
 
@@ -20,9 +20,9 @@ namespace ConstantPropagation
 
 open Graph
 
-variable {M : Meaning} (N : Known M)
+variable {Op Ask : Type} (N : Knows Op Ask)
 
-abbrev Constants (N : Known M) := Std.TreeMap Nat N.Const
+abbrev Constants (N : Knows Op Ask) := Std.TreeMap Nat N.Const
 
 /-- The constant that a phi gets on all ways. -/
 def ofPhi (cs : Constants N) (φ : Phi) : Option N.Const := match φ.operands with
@@ -32,8 +32,8 @@ def ofPhi (cs : Constants N) (φ : Phi) : Option N.Const := match φ.operands wi
     if more.all fun (_, y) => cs[y.id]? = some c then some c else none
 
 /-- The instruction with what is known of it. -/
-def instr (cs : Constants N) (i : Instr M.Op) : Constants N × Instr M.Op :=
-  let constant (c : N.Const) (i : Instr M.Op) : Constants N × Instr M.Op := (cs.insert i.lvalue.id c, match N.literal c with
+def instr (cs : Constants N) (i : Instr Op) : Constants N × Instr Op :=
+  let constant (c : N.Const) (i : Instr Op) : Constants N × Instr Op := (cs.insert i.lvalue.id c, match N.literal c with
     | some o => { i with action := .op o [] }
     | none => i)
   match i.action with
@@ -53,14 +53,14 @@ def instr (cs : Constants N) (i : Instr M.Op) : Constants N × Instr M.Op :=
       | none => (cs, i)
 
 /-- One round through the blocks. It says whether some test is known now. -/
-def round (cs : Constants N) (blocks : List (Block M.Op M.Ask)) : Constants N × Bool × List (Block M.Op M.Ask) :=
-  let (cs, changed, blocks) := blocks.foldl (init := (cs, false, ([] : List (Block M.Op M.Ask)))) fun (cs, changed, out) b =>
+def round (cs : Constants N) (blocks : List (Block Op Ask)) : Constants N × Bool × List (Block Op Ask) :=
+  let (cs, changed, blocks) := blocks.foldl (init := (cs, false, ([] : List (Block Op Ask)))) fun (cs, changed, out) b =>
     let cs := b.phis.foldl (fun cs φ => match ofPhi N cs φ with
       | some c => cs.insert φ.place.id c
       | none => cs) cs
     -- The last value of a sequence stays where it is evaluated.
     let skipped := if b.kind = .sequence then b.instrs.length - 1 else b.instrs.length
-    let (cs, instrs) := (b.instrs.take skipped).foldl (init := (cs, ([] : List (Instr M.Op)))) fun (cs, out) i => let (cs, i) := instr N cs i; (cs, i :: out)
+    let (cs, instrs) := (b.instrs.take skipped).foldl (init := (cs, ([] : List (Instr Op)))) fun (cs, out) i => let (cs, i) := instr N cs i; (cs, i :: out)
     let b := { b with instrs := instrs.reverse ++ b.instrs.drop skipped }
     match b.last with
     | .if ask x yes no _ => match (cs[x.id]?).bind (N.answer ask) with
@@ -69,7 +69,7 @@ def round (cs : Constants N) (blocks : List (Block M.Op M.Ask)) : Constants N ×
     | _ => (cs, changed, b :: out)
   (cs, changed, blocks.reverse)
 
-def rounds : Nat → Constants N → Function M.Op M.Ask → Function M.Op M.Ask
+def rounds : Nat → Constants N → Function Op Ask → Function Op Ask
   | 0, _, f => f
   | n + 1, cs, f =>
     let (cs, changed, blocks) := round N cs f.blocks
@@ -81,23 +81,21 @@ def rounds : Nat → Constants N → Function M.Op M.Ask → Function M.Op M.Ask
     else f
 
 /-- One function. `captured` are the variables that it captures, as they are outside of it. -/
-def function (next : Nat) (captured : List Place) (f : Function M.Op M.Ask) : Function M.Op M.Ask × Nat :=
+def function (next : Nat) (captured : List Place) (f : Function Op Ask) : Function Op Ask × Nat :=
   (rounds N (f.blocks.length + 1) {} (EliminateRedundantPhi.function 0 captured f).1, next)
 
 end ConstantPropagation
 
-section
-variable {M : Meaning} [DecidableEq M.Fn]
-
 /-- A function and those within it, without the check. -/
-def Family.constantPropagation (N : Known M) (nested : M.Op → Option M.Fn) (fs : Family M.Fn M.Op M.Ask) : Family M.Fn M.Op M.Ask := match fs with
+def Family.constantPropagation {Fn Op Ask : Type} [DecidableEq Fn] (N : Knows Op Ask) (nested : Op → Option Fn) (fs : Family Fn Op Ask) : Family Fn Op Ask := match fs with
   | [] => []
   | (main, f) :: _ => (Family.run nested (ConstantPropagation.function N) fs fs.length main f.context ([], 0)).1
 
-variable [DecidableEq M.Op] [DecidableEq M.Ask]
+section
+variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] [DecidableEq M.Fn]
 
 /-- A function of the source with those within it, `members`, of which it is the first one. -/
-def constantPropagation (N : Known M) (nested : M.Op → Option M.Fn) (members : List M.Fn) (P : Program (Graph.form M)) : Program (Graph.form M) :=
+def constantPropagation (N : Knows M.Op M.Ask) (nested : M.Op → Option M.Fn) (members : List M.Fn) (P : Program (Graph.form M)) : Program (Graph.form M) :=
   Graph.checkedFamily N false P (Family.constantPropagation N nested (members.map fun f => (f, P f)))
 
 /-- spec 002 FR1 -/

@@ -127,7 +127,7 @@ def Tree.Function.extractScopeDeclarationsFromDestructuring {Op Ask : Type} (isP
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def extractScopeDeclarationsFromDestructuring (N : Known M) (isPattern : M.Op → Bool) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
+def extractScopeDeclarationsFromDestructuring (N : Knows M.Op M.Ask) (isPattern : M.Op → Bool) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
   Tree.checked N P fun _ t => (t.extractScopeDeclarationsFromDestructuring isPattern t.nextVariable).1
 
 /-- spec 002 FR1 -/

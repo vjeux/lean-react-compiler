@@ -1,5 +1,5 @@
 import ReactCompiler.Blocks.Propose
-import ReactCompiler.Choose.All
+import ReactCompiler.Compile
 import Tests.Passes
 import Tests.Show
 
@@ -93,17 +93,55 @@ end
 end
 
 /-- Why the check refuses a function with these blocks, or nothing. -/
-def refusalOf (p : Passed) (t : Tree.Function Op Ask) : Option (List String) :=
-  let (t, G) := complete p.role t
+def refusalOf (p : Passed) (t : Tree.Function Op Ask) (G : Guide) : Option (List String) :=
   if check p.role G t then none
   else
     let why := (note (!G.lent.any (blockIds t).contains) "a hook lends what a block makes" ++ stmtsWhy G p (blockIds t) {} [] [] t.body).eraseDups
     some (if !stmtsFlat t.body then ["a block in a loop or in another one"] else if why.isEmpty then ["something else"] else why)
 
-/-- The same when only the blocks are remembered for which `q` holds. What is within a scope that was given up can belong to that one, or be for itself. -/
-def refusal (p : Passed) (q : Nat → Bool) (t : Tree.Function Op Ask) : Option (List String) :=
-  let with_ (alsoGiven : Bool) : Tree.Function Op Ask := { t with body := Choose.dissolve alsoGiven false (Choose.giveUp (fun s => !q s.id) t.body) }
-  (refusalOf p (with_ true)).bind fun why => (refusalOf p (with_ false)).map fun _ => why
+/-- The same when only the blocks are remembered for which `q` holds. -/
+def refusal (named : Nat → Bool) (p : Passed) (q : Nat → Bool) (t : Tree.Function Op Ask) : Option (List String) :=
+  let why (alsoGiven : Bool) : Option (List String) := let (_, t, G) := withBlocks named p.role t q alsoGiven; refusalOf p t G
+  (why true).bind fun w => (why false).map fun _ => w
+
+/-! ## Blocks that run in every render -/
+
+/-- The values that are new in each render, as far as one sees: the props, objects of scopes that aren't remembered, and what comes out of a block that depends on one of these. `never` are the
+blocks that are never skipped. -/
+structure Fresh where
+  vars : Std.TreeSet Nat := {}
+  never : List Nat := []
+
+/-- `needs` says what a block depends on. -/
+partial def freshIn (p : Passed) (G : Guide) (blocks : List Nat) (needs : Scope Ask → List Dependency) (ss : List (Stmt Op Ask)) : StateM Fresh (List (Stmt Op Ask)) := ss.mapM fun s => do
+  let add (x : Place) : StateM Fresh Unit := modify fun s => { s with vars := s.vars.insert x.decl }
+  let isFresh (x : Place) : StateM Fresh Bool := return (← get).vars.contains x.decl || (G.has x.decl).any fun b => 1 < b && !blocks.contains b
+  let note (i : Instr Op Ask) : StateM Fresh Unit := do
+    match i.value with
+    | .action (.load x) => if ← isFresh x then i.lvalue.forM add
+    | .action (.store _ x y) => if ← isFresh y then add x; i.lvalue.forM add
+    | _ => pure ()
+  match s with
+  | .instr i => (Choose.instrs i.value ++ [i]).forM note
+  | .scope c body =>
+    discard (freshIn p G blocks needs body)
+    let whole := (needs c).filter (·.path.isEmpty)
+    if ← whole.anyM fun d => isFresh d.place then
+      modify fun s => { s with never := c.id :: s.never }
+      for (x, _) in c.declarations do if !p.types.isPrimitive x then add x
+      for x in c.reassignments do add x
+  | .prunedScope _ body => discard (freshIn p G blocks needs body)
+  | .terminal t _ _ _ => discard (Choose.inside (fun v => (Choose.instrs v).forM note) (fun _ => pure ()) (freshIn p G blocks needs) t)
+  return s
+
+/-- The blocks that are never skipped, when they depend on what the check wants, and when they could depend on a path. `t` is what the passes made, with its paths. -/
+def never (p : Passed) (t : Tree.Function Op Ask) (r : Remembering) : List Nat × List Nat :=
+  let paths : Std.TreeMap Nat (List Dependency) := .ofList ((stmtsBlocks t.body).map fun (c, _) => (c.id, c.dependencies))
+  let props : Std.TreeSet Nat := match t.kind, t.params with
+    | .component, x :: _ => .ofList [x.place.decl]
+    | _, _ => {}
+  let run (needs : Scope Ask → List Dependency) : List Nat := ((freshIn p r.guide r.blocks needs r.tree.body).run { vars := props }).2.never
+  (run (·.dependencies), run fun c => paths.getD c.id [])
 
 /-! ## Counting -/
 
@@ -116,6 +154,12 @@ structure Counts where
   /-- Blocks that were chosen, and those that can be remembered. -/
   chosen : Nat := 0
   remembered : Nat := 0
+  /-- Blocks that are remembered and never skipped, since they depend on something that is new in each render, and those that would be left when a block can depend on a path. -/
+  never : Nat := 0
+  neverWithPaths : Nat := 0
+  /-- Functions with a block that can be skipped, today and with paths. -/
+  useful : Nat := 0
+  usefulWithPaths : Nat := 0
   /-- Functions with blocks, those of which some are remembered, and those of which all are. -/
   withBlocks : Nat := 0
   some_ : Nat := 0
@@ -125,51 +169,40 @@ structure Counts where
   /-- Why a block can't. -/
   why : List (String × List String) := []
 
-def known : Known Passes.M where
-  Const := Primitive
-  value _ := ()
-  undefined := .undefined
-  gives := Op.gives?
-  idle := Op.isIdle
-  calm := Op.isIdle
-  answer := Ask.known
-  turns := Op.turn
-  literal p := some (.primitive p)
-
-/-- The first version that doesn't do the same as the one before. -/
-def refusedIn : List (Version Op Ask) → Option String
-  | .graph _ _ f :: .graph pass drops g :: rest => if Graph.agrees known drops f g then refusedIn (.graph pass drops g :: rest) else some pass
-  | .graph _ _ f :: .tree pass t :: rest => if Tree.agreesWith known f t then refusedIn (.tree pass t :: rest) else some pass
-  | .tree _ t :: .tree pass u :: rest => if Tree.agrees known t u then refusedIn (.tree pass u :: rest) else some pass
-  | _ => none
-termination_by vs => vs.length
-
 def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Bool) : StateT Counts IO Unit := do
   let fs := (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main)).map fun (n, f) => (n, (if n == l.main then { f with kind } else f).markPredecessors)
+  let named (d : Nat) : Bool := (l.names.lookup d).isSome
   modify fun c => { c with functions := c.functions + 1 }
-  match passes {} (fun d => l.names.lookup d) { known := Family.constantPropagation known Passes.nested, idle := Op.isIdle, calm := Op.isIdle } fs with
+  match passes {} (fun d => l.names.lookup d) fs with
   | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {e}"] }
   | .ok p =>
-    for (_, vs) in p.versions do
-      if let some pass := refusedIn vs then modify fun c => { c with refused := c.refused ++ [s!"{pass}: {name}"] }
     let some t := p.trees.lookup l.main | return
+    let r := remember named p.role t
+    if let .error why := accept fs p l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {why}"] }
     let ids := (stmtsBlocks t.body).map (·.1.id)
     if ids.isEmpty then return
     modify fun c => { c with withBlocks := c.withBlocks + 1, chosen := c.chosen + ids.length }
-    if show_ then IO.println (showTree (fun d => l.names.lookup d) (complete p.role { t with body := Choose.dissolve true false t.body }).1)
-    match refusal p (fun _ => false) t with
+    if show_ then
+      IO.println "what the passes chose:"
+      IO.println (showTree (l.names.lookup ·) t)
+      IO.println "what is remembered:"
+      IO.println (showTree (l.names.lookup ·) r.tree)
+    let good := r.blocks
+    match if good.isEmpty then refusal named p (fun _ => false) t else none with
     | some why =>
       modify fun c => { c with alone := c.alone ++ [(name, why)] }
       if show_ then IO.println s!"{name}: {ids.length} blocks, none: {why}"
     | none =>
-      let mut good := []
       for b in ids do
-        match refusal p (fun c => good.contains c || c == b) t with
-        | none => good := b :: good
-        | some why =>
-          modify fun c => { c with why := c.why ++ [(name, why)] }
-          if show_ then IO.println s!"{name}: block {b}: {why}"
+        if good.contains b then continue
+        let why := (refusal named p (fun c => good.contains c || c == b) t).getD ["something else"]
+        modify fun c => { c with why := c.why ++ [(name, why)] }
+        if show_ then IO.println s!"{name}: block {b}: {why}"
       modify fun c => { c with remembered := c.remembered + good.length, some_ := c.some_ + (if good.isEmpty then 0 else 1), all_ := c.all_ + (if good.length == ids.length then 1 else 0) }
+      let (now, later) := never p t r
+      if show_ then IO.println s!"{name}: never skipped: {now}, and with paths {later}"
+      modify fun c => { c with never := c.never + now.length, neverWithPaths := c.neverWithPaths + later.length,
+                               useful := c.useful + (if now.length < good.length then 1 else 0), usefulWithPaths := c.usefulWithPaths + (if later.length < good.length then 1 else 0) }
 
 /-- How often each reason is there, how often it's the only one, and some of the functions. -/
 def reasons (xs : List (String × List String)) : List String :=
@@ -195,10 +228,12 @@ def main (dir : String) (only : Option String := none) : IO UInt32 := do
       counts := (← (count s!"{f}: {name}" kind l only.isSome).run counts).2
   let c := counts
   if only.isSome then for s in c.stopped ++ c.refused do IO.println s
-  IO.println s!"{c.functions} functions, {c.stopped.length} stopped by a pass, {c.refused.length} versions refused"
+  IO.println s!"{c.functions} functions, {c.stopped.length} stopped by a pass, {c.refused.length} refused"
   for (why, n) in Fixtures.counted (c.stopped.map fun s => ((s.splitOn ": ").drop 2).headD "") do IO.println s!"  {n}  stopped: {why}"
   for (why, n) in Fixtures.counted c.refused do IO.println s!"  {n}  refused: {why}"
   IO.println s!"{c.withBlocks} with {c.chosen} blocks. {c.remembered} blocks are remembered, in {c.some_} functions, and all blocks in {c.all_}"
+  IO.println s!"{c.never} of these run in every render, since they depend on all props or on another object that is new each time. With paths as dependencies that would be {c.neverWithPaths}"
+  IO.println s!"{c.useful} functions have a block that can be skipped. With paths that would be {c.usefulWithPaths}"
   IO.println s!"{c.withBlocks - c.some_} functions without any, and why none can be, whatever the blocks are:"
   (reasons c.alone).forM (IO.println ·)
   IO.println "why a block can't be:"

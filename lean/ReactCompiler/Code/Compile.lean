@@ -25,33 +25,6 @@ namespace ReactCompiler.Code
 
 open Facts.Syntax
 
-/-- The instructions without what they do. The passes that run here only look at what `facts` says of them. -/
-@[reducible] def noMeaning : Meaning where
-  Op := Op
-  Value := Unit
-  World := Unit
-  Going := Unit
-  Choice := Unit
-  Fn := Fn
-  Ask := Ask
-  answer _ _ := true
-  undefined := ()
-  parts _ := []
-  start _ _ _ := ()
-  step _ := .stops
-  back _ _ _ := ()
-
-/-- The same as `Setting.known`. -/
-def facts : Known noMeaning where
-  Const := Primitive
-  value _ := ()
-  undefined := .undefined
-  gives := Op.gives?
-  idle := Op.isIdle
-  calm := Op.isIdle
-  answer := Ask.known
-  turns := Op.turn
-  literal p := some (.primitive p)
 
 /-- The function that an instruction makes. -/
 def Op.nested : Op → Option Fn
@@ -64,26 +37,26 @@ abbrev Functions := Family Fn Op Ask
 /-- The passes on graphs, in the order of `Pipeline.ts`, and whether one can leave out instructions. `named` says which variables have a name in the source. -/
 def graphPasses (named : Nat → Bool) : List (Bool × (Functions → Functions)) :=
   let each (g : Graph.Function Op Ask → Graph.Function Op Ask) (fs : Functions) : Functions := fs.map fun (f, x) => (f, g x)
-  [(false, each (·.pruneMaybeThrows facts.calm)),
+  [(false, each (·.pruneMaybeThrows knows.calm)),
     (false, each (·.mergeConsecutiveBlocks)),
     (false, Family.enterSSA Op.nested),
     (false, Family.eliminateRedundantPhi Op.nested),
-    (false, Family.constantPropagation facts Op.nested),
-    (true, each (·.deadCodeElimination facts.idle named)),
-    (false, each (·.pruneMaybeThrows facts.calm)),
+    (false, Family.constantPropagation knows Op.nested),
+    (true, each (·.deadCodeElimination knows.idle named)),
+    (false, each (·.pruneMaybeThrows knows.calm)),
     (false, each (·.pruneUnusedLabelsHIR))]
 
 /-- What the graphs of a function become. -/
 def optimize (named : Nat → Bool) (fs : Functions) : Functions := (graphPasses named).foldl (init := fs) fun fs (drops, run) =>
   let new := run fs
-  fs.map fun (f, old) => (f, Graph.checked facts drops old ((new.lookup f).getD old))
+  fs.map fun (f, old) => (f, Graph.checked knows drops old ((new.lookup f).getD old))
 
 /-- The graphs as trees. -/
 def trees (named : Nat → Bool) (fs : Functions) : Except String (List (Fn × Tree.Function Op Ask)) := fs.mapM fun (f, g) => do
   let t ← g.buildReactiveFunction named
-  unless Tree.agreesWith facts g t do throw "a graph that is no tree"
+  unless Tree.agreesWith knows g t do throw "a graph that is no tree"
   let t' := t.pruneUnusedLabels
-  return (f, if Tree.agrees facts t t' then t' else t)
+  return (f, if Tree.agrees knows t t' then t' else t)
 
 /-- The function that a text is, with the text of a function that was printed. -/
 def readFunc (strict : Bool) (f : Func) : Except String Func := do
@@ -104,7 +77,7 @@ def comesBack (outside : String → Global) (strict : Bool) (isExpr : Bool) (fs 
   let map := .ofList (again.zip old)
   for (f, g) in old.zip again do
     match fs.lookup f, l.functions.lookup g with
-    | some f, some g => (Graph.agreesApart facts f (renumber map g)).mapError ("what comes out says something else, " ++ ·)
+    | some f, some g => (Graph.agreesApart knows f (renumber map g)).mapError ("what comes out says something else, " ++ ·)
     | _, _ => throw "what comes out has other functions"
   return new
 

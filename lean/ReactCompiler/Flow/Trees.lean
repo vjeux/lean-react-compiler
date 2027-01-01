@@ -9,6 +9,7 @@ Where ways come together in a tree, and which variables it has. As everything th
 namespace ReactCompiler
 
 open Std (TreeMap TreeSet)
+open Rules (Role)
 
 namespace Tree
 
@@ -242,32 +243,46 @@ def Tree.hints {Op Ask Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' 
 
 namespace Tree
 
-variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M)
+section
+variable {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask)
 
-/-- The tree does the same as the graph. -/
-def agreesWith (f : Graph.Function M.Op M.Ask) (g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hintsFrom f g) N with
-  | .ok plan => plan.holds f.chart g.chart
+/-- The tree does the same as the graph. `role` says what the instructions are for the rules of React. -/
+def agreesWith (f : Graph.Function Op Ask) (g : Function Op Ask) (role : Action Op → Role := fun _ => .computes) : Bool := match Search.plan N f.chart g.chart (hintsFrom f g) with
+  | .ok plan => plan.holds N f.chart g.chart (Graph.Point.role role) (Point.role role)
   | .error _ => false
-
-theorem agreesWith_agrees {f : Graph.Function M.Op M.Ask} {g : Function M.Op M.Ask} (h : agreesWith N f g = true) : Agrees N (F := Graph.form M) (G := form M) f g := by
-  unfold agreesWith at h
-  split at h
-  · exact .checked f.draws g.draws _ h
-  · cases h
 
 /-- The two trees do the same. -/
-def agrees (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hints f g) N with
-  | .ok plan => plan.holds f.chart g.chart
+def agrees (f g : Function Op Ask) (role : Action Op → Role := fun _ => .computes) : Bool := match Search.plan N f.chart g.chart (hints f g) with
+  | .ok plan => plan.holds N f.chart g.chart (Point.role role) (Point.role role)
   | .error _ => false
 
-theorem agrees_agrees {f g : Function M.Op M.Ask} (h : agrees N f g = true) : Agrees N (F := form M) (G := form M) f g := by
-  unfold agrees at h
+end
+
+variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M)
+
+theorem agreesWith_agrees {f : Graph.Function M.Op M.Ask} {g : Function M.Op M.Ask} {role : Action M.Op → Role} (h : agreesWith N.toKnows f g role = true) :
+    Agrees N (F := Graph.form M) (G := form M) (Graph.At.role role) (At.role role) f g := by
+  unfold agreesWith at h
   split at h
-  · exact .checked f.draws g.draws _ h
+  · exact .checked f.draws g.draws (f.draws_roles role) (g.draws_roles role) _ h
   · cases h
 
+theorem agrees_agrees {f g : Function M.Op M.Ask} {role : Action M.Op → Role} (h : agrees N.toKnows f g role = true) :
+    Agrees N (F := form M) (G := form M) (At.role role) (At.role role) f g := by
+  unfold agrees at h
+  split at h
+  · exact .checked f.draws g.draws (f.draws_roles role) (g.draws_roles role) _ h
+  · cases h
+
+omit [DecidableEq M.Op] [DecidableEq M.Ask] in
+theorem agrees_itself (f : Function M.Op M.Ask) (role : Action M.Op → Role) : Agrees N (F := form M) (G := form M) (At.role role) (At.role role) f f :=
+  .itself f.draws f.draws (f.draws_roles role) (f.draws_roles role)
+
+/-- What the instruction at a place of a graph or a tree is, when `role` says it for each instruction. -/
+def mixed (role : Action M.Op → Role) : ((Graph.form M).either (form M)).Place → Role := Sum.elim (Graph.At.role role) (At.role role)
+
 /-- The new tree if it does the same, or else the old one. A function that is still a graph stays one. -/
-def checked {F : Form M} (P : Program (F.either (form M))) (new : M.Fn → Function M.Op M.Ask → Function M.Op M.Ask) : Program (F.either (form M)) := fun f => match P f with
+def checked (N : Knows M.Op M.Ask) {F : Form M} (P : Program (F.either (form M))) (new : M.Fn → Function M.Op M.Ask → Function M.Op M.Ask) : Program (F.either (form M)) := fun f => match P f with
   | .inl g => .inl g
   | .inr t => .inr (if agrees N t (new f t) then new f t else t)
 
@@ -275,14 +290,15 @@ variable {N}
 
 /-- Whatever the new trees are, the program does the same with those that pass the check. -/
 theorem checked_correct {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program ((Graph.form M).either (form M))) (new : M.Fn → Function M.Op M.Ask → Function M.Op M.Ask) :
-    Correct mem L P (checked N P new) := .of_agrees hN (Form.either_maps (Graph.form_maps M) (form_maps M)) fun f => by
+    Correct mem L P (checked N.toKnows P new) := .of_agrees hN (Form.either_maps (Graph.form_maps M) (form_maps M)) (role := fun _ => mixed fun _ => .computes) (role' := fun _ => mixed fun _ => .computes)
+  fun f => by
   unfold checked
   cases P f with
-  | inl g => exact .itself g.draws.inl g.draws.inl
+  | inl g => exact (Graph.agrees_itself N g _).inl_inl
   | inr t =>
-    by_cases h : agrees N t (new f t) = true
-    · simp only [h]; exact (agrees_agrees N h).inl_inr
-    · simp only [h]; exact .itself t.draws.inr t.draws.inr
+    by_cases h : agrees N.toKnows t (new f t) = true
+    · simp only [h]; exact (agrees_agrees N h).inr_inr
+    · simp only [h]; exact (agrees_itself N t _).inr_inr
 
 end Tree
 

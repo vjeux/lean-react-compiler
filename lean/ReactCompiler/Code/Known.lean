@@ -1,6 +1,6 @@
 import Facts.Source
 import ReactCompiler.Code.Memory
-import ReactCompiler.Flow.Checked
+import ReactCompiler.Flow.Kept
 
 /-!
 # What the passes know of single instructions
@@ -65,9 +65,8 @@ def Op.turn : Op → List (Option Primitive) → Option (Op × List Nat)
   | .computedDelete, [_, some k] => k.property?.map fun p => (.propertyDelete p, [0])
   | _, _ => none
 
-def Setting.known (S : Setting) : Known S.meaning where
+def knows : Knows Op Ask where
   Const := Primitive
-  value := Primitive.value
   undefined := .undefined
   gives := Op.gives?
   idle := Op.isIdle
@@ -75,6 +74,11 @@ def Setting.known (S : Setting) : Known S.meaning where
   answer := Ask.known
   turns := Op.turn
   literal p := some (.primitive p)
+
+/-- The same with the value of each constant on the machine. -/
+def Setting.known (S : Setting) : Known S.meaning := { knows with value := Primitive.value }
+
+example (S : Setting) : S.known.toKnows = knows := rfl
 
 /-! ## It is so -/
 
@@ -259,6 +263,20 @@ theorem known_lawful {L : Likeness S.meaning} (hL : L.Lawful) (K : Recalls L S.m
 
 /-- What is known is right for the passes that go through the check of `Flow` (spec 002 FR1). -/
 theorem known_right : S.known.Right (.equal S.meaning) S.memory := (known_lawful (Likeness.equal_lawful _) (.equal S.starts) fun _ _ => rfl).right
+
+/-- What the rules of React ask of a pass holds of what is known, when a constant looks at nothing (spec 002 FR2). -/
+theorem known_quick {A : Footing S.memory} (blind : ∀ (p : Primitive) (w : World S.M S.H), A.sees (fun _ => False) (w.running (Plan.gives p.value).frames)) : S.known.Quick A where
+  gives {op cs c vs} h hf w := by
+    show S.meaning.step (w.running (op.plan vs).frames) = _
+    rw [gives_plan h hf]; exact step_gives c w
+  blind {op cs c vs} h hf w := by
+    show A.sees _ (w.running (op.plan vs).frames)
+    rw [gives_plan h hf]; exact blind c w
+  idle {op} h vs := by
+    rcases idle_plan h vs with ⟨p, e⟩ | e
+    · exact .inl ⟨p.value, fun w => by show S.meaning.step (w.running (op.plan vs).frames) = _; rw [e]; exact step_gives p w⟩
+    · exact .inr fun w => by show S.meaning.step (w.running (op.plan vs).frames) = _; rw [e]; exact step_none w
+  turns {op cs op' keep vs} h hf w := congrArg (fun p => w.running (Plan.frames p)) (turn_plan h hf)
 
 /-- Somebody who takes *undefined* for true is refused. -/
 example {L : Likeness S.meaning} (K : Recalls L S.memory) : ¬({ S.known with answer := fun _ _ => some true } : Known S.meaning).Lawful K := fun h => by
