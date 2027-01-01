@@ -1,7 +1,7 @@
 // The parts of a browser that React DOM 19.3.1 asks for, written in JavaScript: a document with what is in it, listeners, and tasks that run when the script is through. What the
 // document looks like is shown as text in the button of the page. There is no time and no chance here: performance.now() is 0, and Math.random() has one text.
 var browser = (function (page) {
-  var tasks = [], empty = "http://www.w3.org/1999/xhtml";
+  var tasks = [], microtasks = [], empty = "http://www.w3.org/1999/xhtml";
   function make(type, name) {
     var node = { nodeType: type, nodeName: name, ownerDocument: type === 9 ? null : document_, parentNode: null, children: [], listeners: [] };
     Object.setPrototypeOf(node, prototype);
@@ -51,19 +51,34 @@ var browser = (function (page) {
   window_.removeEventListener = function () {};
   ["AnimationEvent", "TransitionEvent", "CompositionEvent", "TextEvent", "HTMLIFrameElement"].forEach(function (name) { window_[name] = function () {}; });
   function later(task) { tasks.push(task); return tasks.length; }
+  function soon(task) { microtasks.push(task); }
+  function runMicrotasks() { while (microtasks.length) microtasks.shift()(); }
   function MessageChannel() { var one = { onmessage: null }; this.port1 = one; this.port2 = { postMessage: function () { later(function () { one.onmessage({}); }); } }; }
   function toText(node) {
     if (node.nodeType === 3) return node.nodeValue;
     var name = node.tagName.toLowerCase();
     return "<" + name + Object.keys(node.attributes).map(function (a) { return " " + a + "=" + node.attributes[a]; }).join("") + ">" + node.children.map(toText).join("") + "</" + name + ">";
   }
-  function settle() { while (tasks.length) tasks.shift()(); page.textContent = root.children.map(toText).join(""); }
+  function settle() {
+    for (runMicrotasks(); tasks.length; runMicrotasks()) tasks.shift()();
+    page.textContent = root.children.map(toText).join("");
+  }
   function click(target) {
-    var event = { type: "click", target: target, bubbles: true, cancelable: true, defaultPrevented: false, eventPhase: 0, timeStamp: 1, isTrusted: true, button: 0, buttons: 0,
-      preventDefault: function () {}, stopPropagation: function () {} };
+    var event = { type: "click", target: target, bubbles: true, cancelable: true, defaultPrevented: false, cancelBubble: false, eventPhase: 0, timeStamp: 1, isTrusted: true, button: 0,
+      buttons: 0, preventDefault: function () { this.defaultPrevented = true; }, stopPropagation: function () { this.cancelBubble = true; } };
+    var path = [];
+    for (var node = target; node; node = node.parentNode) path.push(node);
     window_.event = event;
-    for (var phase = 0; phase < 2; phase++) for (var node = target; node; node = node.parentNode)
-      node.listeners.forEach(function (l) { if (l.type === "click" && l.capture === (phase === 0)) l.listener.call(node, event); });
+    for (var phase = 0; phase < 2; phase++) {
+      path.reverse();
+      path.forEach(function (node) {
+        if (!event.cancelBubble) node.listeners.forEach(function (l) {
+          if (l.type !== "click" || l.capture !== (phase === 0)) return;
+          l.listener.call(node, event);
+          runMicrotasks();
+        });
+      });
+    }
     window_.event = undefined;
     settle();
   }
@@ -73,5 +88,8 @@ var browser = (function (page) {
     settle();
     page.addEventListener("click", function () { click(root.firstChild); });
   }
-  return { window: window_, document: document_, root: root, later: later, MessageChannel: MessageChannel, start: start };
+  return {
+    window: window_, document: document_, root: root, later: later, soon: soon, runMicrotasks: runMicrotasks, MessageChannel: MessageChannel, start: start, settle: settle, click: click,
+    report: function (error) { throw error; }
+  };
 })(document.getElementById("button"));

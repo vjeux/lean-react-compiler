@@ -148,7 +148,16 @@ The last one has to give up one block more here: when the element `<List items={
 
 ## Without React
 
-The parts of a component that depend on a value are known, so the page could be changed directly, and React left out of it. [Spec 003](specs/003-without-react/spec.md) is the plan, and nothing of it is built yet. But it can be proved: [an app written so by hand](tests/page/tea.direct.js) shows the same as with the real React for any number of clicks, says the check. The page has 6.6 KB in place of 711, and a click takes a twenty-fifth of the steps.
+**Some apps need no React at all.** With `--direct` the JavaScript of a component stays, and its JSX becomes templates. The elements of a template are made once, and after that only the values that have changed are written. What the page needs for that is [8 KB](direct/index.js):
+
+| [An app](tests/page/tea.jsx) whose list changes with each click | with React DOM 19.3.1 | without |
+|---|---|---|
+| its script, minified | 224 KB | 8.2 KB |
+| a click, in steps of ECMA-262 | 4.9 to 5.0 million | 1.1 million |
+
+The check says that nobody can see a difference, however often they click. In place of a real browser both pages have [a small one](tests/page/browser.js) in JavaScript, which has clicks and little else. The check says the same of an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). Nothing is taken for granted of React there, since the real one is on the page that it compares with. 10,000 apps that were made by chance do the same with React and without, too, down to the order in which effects run.
+
+An app that uses something that isn't done yet keeps React, and the compiler says what it is: form fields, `style`, components from another module, error boundaries and `Suspense` are among these ([spec 003](specs/003-without-react/spec.md)). [Written by hand](tests/page/tea.direct.js) the same app has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
 
 ## What is proved of what
 
@@ -180,5 +189,7 @@ lake build react-compiler && lake exe react-compiler in.js -o out.js
 ```
 
 It says of each component and hook how many blocks it remembers, or why it remembers none, or why it's left alone. For a whole page there is `react-compiler-page`, [see above](#without-the-rules-of-react): `lake exe react-compiler-page test tests/whole/*.js`.
+
+With `--direct` the module comes out without React. It imports `react-compiler/direct`, which is [direct/index.js](direct/index.js), and so does whoever calls `createRoot`.
 
 MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).

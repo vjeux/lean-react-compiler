@@ -40,6 +40,7 @@ React Compiler (https://react.dev/learn/react-compiler) makes components and hoo
 3. **Code** (`lean/ReactCompiler/Code/`): the instructions of React Compiler, what each means on the machine, from the source to the graph and from the tree to the output, and the passes that change single instructions.
 4. **Blocks** (`lean/ReactCompiler/Blocks/`): effects, aliases, dependencies, the check of a block, and the theorem that a block that passes it can be skipped.
 5. **The compiler** (`lean/ReactCompiler/Compile.lean`): the passes in React Compiler's order, and the main theorem.
+6. **Without React** (`lean/ReactCompiler/Direct.lean`, `direct/index.js`): JSX as templates, and the code that shows them (spec 003).
 
 ## Rules
 

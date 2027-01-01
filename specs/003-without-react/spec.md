@@ -23,7 +23,7 @@ Whether such a page shows the same is no question of trust. The check of spec 00
 - **FR1 — The page decides.** The input is a page with the real React DOM in it, and the output is a page. The output MUST show the same as the input, whatever the visitor does, whatever comes from outside and in whichever order: that is the theorem of the check, and nothing about React is a hypothesis of it. Where the check doesn't say yes, the page MUST keep React.
 - **FR2 — A root as a whole.** When one component of a root can't be converted, the whole root MUST keep React, and the compiler MUST say which component it was and why. React is left out of a page when no root needs it.
 - **FR3 — Elements.** An element MUST be made once for each place, be kept while its type is the same, be made anew for another type, and be moved with its key. Attributes, properties, styles and listeners MUST be set as React DOM sets them: `className`, `htmlFor`, `style`, `value`, `checked`, `null` and booleans among them.
-- **FR4 — State.** `useState` and `useReducer` become variables. Updates MUST be done where React does them: after all listeners of an event, each function with what the one before it gave, and none when the state is the same by `Object.is`.
+- **FR4 — State.** `useState` and `useReducer` become variables. Updates MUST be done where React does them: after all listeners of an event that run on its way down, and again after those that run on its way up, each function with what the one before it gave, and none when the state is the same by `Object.is`.
 - **FR5 — What is computed.** `useMemo`, `useCallback`, `useContext`, `memo`, `useId` and hooks that people write MUST become plain code that runs when something that it depends on has changed.
 - **FR6 — Effects and refs.** What runs before the page is shown and what runs after it, each cleanup, and each ref MUST come in React's order, children before parents.
 - **FR7 — Lists of any length.** A list that grows with each click or comes from a server has no greatest length. The check MUST say yes for all lengths at once (lean-web-facts spec 028), and the direct code MUST change only the items that have changed.
@@ -32,18 +32,62 @@ Whether such a page shows the same is no question of trust. The check of spec 00
 - **FR10 — Libraries.** A library is JavaScript like the app, and MUST be compiled together with it. None MAY need a case of its own in the compiler.
 - **FR11 — Measured.** For each app in `tests/page`, and for one real app: how many components are converted, the bytes of the page, and the steps of the machine for loading and for each event, with and without React.
 
+## How it's done
+
+`lake exe react-compiler --direct in.js -o out.js` (`def ReactCompiler.Direct.compileText`) compiles a module as always, with the blocks that it remembers, and then changes only its JSX. The JavaScript of a component stays.
+
+**Templates.** A piece of JSX becomes a template, which is there once for the module, and its values. `<p title={name}>Hi {name}, <b>{n}</b></p>` is `element(t, [name, name, n])` with
+
+```js
+const t = ["p", { title: 0 }, ["Hi ", 1, ", ", ["b", {}, [2]]]];
+```
+
+A number stands for the value with this number, a text for itself, and an array for an element in this one. Where the same template is shown again, only the values that have changed are written. Another template or another key makes new elements. So conditions, lists, `children` and elements that are kept in variables are all one case, and nobody has to find out where an element goes. A block that is skipped gives the same value as before, and then that part of the page isn't even looked at.
+
+**What the page needs beside that** is in `direct/index.js`, 8.2 KB when it's minified. It runs a component again when its state, a context or its properties have changed, writes what has changed, and does all of it in the order of React.
+
+**What isn't done yet**, in the order in which it comes. An app that uses one of these keeps React, and the compiler says which one it is and in which function (`def ReactCompiler.Direct.whyNot`).
+
+1. Attributes that React DOM writes in a way of their own (`style`, `value`, `htmlFor`, `href`), the elements that go with them (`<input>`, `<svg>`, `<title>`), properties that come with `{...props}`, and listeners for which React DOM does more than wait for the event of that name at the root (`onChange`, `onFocus`, `onMouseEnter`, `onScroll`).
+2. Apps of more than one module, components from libraries, and a component that is computed: `const T = isLink ? A : B`.
+3. Error boundaries and classes, `useId`, `forwardRef`, `useImperativeHandle`, `useSyncExternalStore`, portals, `cloneElement`.
+4. `Suspense`, `lazy`, `use`, transitions.
+
+**It can do something else than React in two cases**, and then the check of the page says no:
+
+- A rule of React is broken: a hook in a condition, two children with the same key, an object as a child. React has an error for some of these.
+- An event sets a state to what it is, and then something that is no event sets it to something else. React does the next update in two steps, and its effects don't wait until the page is shown.
+
 ## Verification plan
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | TODO `theorem ReactCompiler.Direct.correct`; `tests/page/build.js` makes the page of `tea.jsx` with the real React beside `tea.direct.js`, which was written by hand, and beside one that forgets an update (DEC-1) | proof, conformance |
-| FR2 | TODO a page with a component that can't be converted | conformance |
-| FR3 to FR6, FR8, FR9 | TODO one app in `tests/page` for each construct, which shows the order of what happens | conformance |
-| FR7 | TODO an app whose list grows with each click | conformance |
+| FR1 | `lake exe facts-check same --page button` of lean-web-facts says yes for `tea.jsx` and `hooks.jsx` with the real React DOM on one side and the output of `--direct` on the other (`tests/page/build.js` makes the pages, DEC-3); TODO the check as a part of the compiler, and a page that keeps React when it says no | proof, conformance |
+| FR2 | `def ReactCompiler.Direct.whyNot` says what a module needs React for, and then `--direct` writes nothing; TODO a page with two roots, one of which keeps React | conformance |
+| FR3 to FR6, FR9 | `node tests/page/random.js 0 10000` plays apps that are made by chance with React DOM and without, and compares what the page shows, which nodes are still the same, and in which order effects, listeners and refs run, also when something is thrown in one of them; `node tests/page/random.js wrong` puts 15 mistakes into `direct/index.js`, and each is found; TODO what isn't done yet | conformance |
+| FR7 | lists are in `random.js`; TODO an app whose list grows with each click, for the check | conformance |
+| FR8 | TODO | conformance |
 | FR10 | DEC-2; TODO an app with two libraries | conformance |
-| FR11 | DEC-1; TODO a table in the README | integration |
+| FR11 | DEC-1, DEC-3; TODO one real app | integration |
 
 ## Decision log
+
+### DEC-3 — The JavaScript stays
+
+There are two ways to write such code. In the one of `tea.direct.js` a state writes straight to the text that shows it, as Svelte does. For that the compiler has to know where each value ends up, also through `children`, variables, and functions that somebody else calls. In the other one components run as they are, and only their JSX becomes something else. That can't go wrong in the same way: what a component does is what its source does.
+
+The second one is done. What it costs, for the app of `tea.jsx`, in the same browser of 6.1 KB in JavaScript:
+
+| | with React | `--direct` | by hand |
+|---|---|---|---|
+| the script of the app, minified | 224,009 bytes | 8,190 | 667 |
+| the same with gzip | 69,464 bytes | 3,999 | 380 |
+| steps of the machine for loading | 77,199,663 | 3,632,135 | 1,027,186 |
+| steps for a click | 4,898,879 to 5,050,545 | 1,062,998 to 1,102,238 | 212,587 to 224,009 |
+
+The first one can come on top, for values of which the compiler knows where they go. The check doesn't mind which of the two it gets.
+
+The check says that the pages with React and without show the same for any number of clicks. It took 7:48 minutes for `tea.jsx` and 6:20 for `hooks.jsx`, which has context, `memo`, a reducer, refs and effects. Coordinator's decision, Jan 1 2027.
 
 ### DEC-2 — Libraries use React as apps do
 
