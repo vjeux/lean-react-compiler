@@ -113,14 +113,14 @@ theorem functionOf_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Val
   cases v with
   | sym r => rw [F.val_sym (hF.unknown r)]; rfl
   | real x => rw [F.val_real (pure_behind hF x)]; rfl
-  | obj r => simp only [Filling.val, functionOf, h.field r _ hR, called_moves hF]
+  | obj r => simp only [Filling.val, functionOf, h.field r n%"ECMAScriptCode" hR (F.hidden_none (hF.secret r) _), called_moves hF]
   | _ => rfl
 
 theorem isOdd_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M) : isOdd τ (F.val v) = isOdd σ v := by
   cases v with
   | sym r => rw [F.val_sym (hF.unknown r)]; rfl
   | real x => rw [F.val_real (pure_behind hF x)]; rfl
-  | obj r => simp only [Filling.val, isOdd, h.field r _ hR, isThere_eq]
+  | obj r => simp only [notSecret, Filling.val, isOdd, h.said r _ hR, isThere_eq]
   | _ => rfl
 
 theorem anyOdd_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (vs : List (Value M)) : (vs.map F.val).any (isOdd τ) = vs.any (isOdd σ) := by
