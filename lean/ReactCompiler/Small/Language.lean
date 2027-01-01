@@ -6,7 +6,7 @@ import ReactCompiler.Code.Memory
 With objects, state, effects and an outside, as small as it can be, so that one can look at a whole program with all its runs: what the theorems about blocks ask for can be met
 (`Small.likeness_lawful`, `Small.footing_lawful`, `Small.sweeps`), and for each rule there is a program that comes out wrong without it (`ReactCompiler.Small.Rules`).
 
-There are five numbers, objects with numbered fields, and functions without closures. React is a part of the host: `state` is its `useState`, and `effect` its `useEffect`, for one component.
+There are five numbers, objects with numbered fields, and functions. React is a part of the host: `state` is its `useState`, and `effect` its `useEffect`, for one component.
 Somebody else has to call the component (`react`).
 -/
 
@@ -128,6 +128,8 @@ inductive Op where
   | make
   /-- `<p>{a}{b}</p>`: an object, too. -/
   | jsx
+  /-- A function that captures `a` and `b`: an object that has them. -/
+  | closure
   /-- `a[i]` -/
   | get (i : Nat)
   /-- `a[i] = b` -/
@@ -200,7 +202,7 @@ inductive Did where
 
 def act (w : World) : Op → List Value → Did
   | .lit n, [] => .gives (.num n) w.rest
-  | .make, vs | .jsx, vs => .makes vs
+  | .make, vs | .jsx, vs | .closure, vs => .makes vs
   | .get i, [.ref r] => match w.store[r]? with
     | some xs => .gives (xs[i]?.getD .undef) w.rest
     | none => .stops

@@ -1,3 +1,4 @@
+import ReactCompiler.Blocks.Captures
 import ReactCompiler.Blocks.Within
 
 /-!
@@ -31,7 +32,7 @@ theorem after_has (hF : F.Lawful) {x y : State (F := Tree.form M) mem} (h : Afte
 
 section
 variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
+  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
 include hF K hcheck hplain
 
 omit hF K hcheck hplain in
@@ -179,9 +180,8 @@ theorem block_instr {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.
       exact hopens.over hi this.1 this.2
     · exact hm.2
 
-/-- spec 002 FR2: a program whose renders the check accepts, with any guides, and which keeps the Rules of React, is fine: each of its blocks can be skipped when the variables that it
-depends on are the same. Functions that are no renders have no blocks. -/
-theorem check_sound (hwhole : F.whole g) : Fine P F g := by
+/-- A program whose guides agree with its renders is fine. -/
+theorem agrees_sound (hwhole : F.whole g) : Fine P F g := by
   have hright {z : Track mem} (hl : Later P ((⟨.instr g, []⟩, .none mem), []) z) : ∃ ns, Right P G role render F g z ns := by
     obtain ⟨ns, h, _⟩ := right_later hF K hcheck hplain (right_start hwhole) hl
     exact ⟨ns, h⟩
@@ -265,13 +265,27 @@ theorem check_sound (hwhole : F.whole g) : Fine P F g := by
       · exact List.mem_append_left _ hx
       · exact List.mem_append_right _ (hr x hx)
 
-/-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do.
-React takes worlds that are alike for the same. -/
-theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
+theorem agrees_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
     Safe mem L g P (remembering R P Eq) :=
   safe hL hF hS ⟨fun f => (Classical.em (render f)).elim (fun hf => (check_holds hcheck hf).1) fun hf => stmts_plain _ (hplain f hf),
     fun f => (Classical.em (render f)).elim (fun hf => (check_holds hcheck hf).2.1.1) fun hf => by rw [hplain f hf]; exact List.nodup_nil⟩
-    (check_sound hF K hcheck hplain hwhole) (fun f ha => Classical.byContradiction fun hf => asks_blocks.1 ha (hplain f hf)) hnear ⟨K .called, K .order⟩ hwhole
+    (agrees_sound hF K hcheck hplain hwhole) (fun f ha => Classical.byContradiction fun hf => asks_blocks.1 ha (hplain f hf)) hnear ⟨K .called, K .order⟩ hwhole
+
+end
+
+section
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
+  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
+include hF K hcheck hplain
+
+/-- spec 002 FR2: a program whose renders the check accepts, with any guides, and which keeps the Rules of React, is fine: each of its blocks can be skipped when the variables that it
+depends on are the same. Functions that are no renders have no blocks. -/
+theorem check_sound (hwhole : F.whole g) : Fine P F g := agrees_sound hF (K.makes (capturing_makes role G)) hcheck hplain hwhole
+
+/-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do.
+React takes worlds that are alike for the same. -/
+theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
+    Safe mem L g P (remembering R P Eq) := agrees_safe hF (K.makes (capturing_makes role G)) hcheck hplain hL hS hnear hwhole
 
 end
 

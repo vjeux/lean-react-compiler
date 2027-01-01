@@ -144,7 +144,7 @@ end
 
 section
 variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true)
+  (hcheck : ∀ f, render f → agrees (role f) (G f) (P f) = true)
 include hF K hcheck
 
 theorem settled_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {t : mem.Ref} (h : Settled P G role render F x ns t)

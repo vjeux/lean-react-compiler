@@ -183,9 +183,17 @@ end
 def blockIds (f : Function Op Ask) : List Nat := (stmtsBlocks f.body).map (·.1.id)
 def regionIds (f : Function Op Ask) : List Nat := 0 :: 1 :: stmtsRegions f.body
 
-/-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
-def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
+/-- The guide agrees with the function, when `role` says what its instructions are. -/
+def agrees (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
   stmtsFlat f.body && decide (blockIds f).Nodup && (blockIds f).all (Nat.blt 1 ·) && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
     G.lent.all (fun b => !(blockIds f).contains b && !(b == 1)) && stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
+
+/-- A function that captures no object of this render is one that nobody changes. Any other one is an object that has in it what it captures, as `{ a }` has. -/
+def capturing (role : Action Op → Role) (G : Guide) (a : Action Op) : Role := match role a, a with
+  | .closes, .op _ args _ _ => if (reaches G args).isEmpty then .closes else .makes
+  | r, _ => r
+
+/-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
+def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool := agrees (capturing role G) G f
 
 end ReactCompiler.Blocks

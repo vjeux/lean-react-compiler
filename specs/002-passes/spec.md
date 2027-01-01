@@ -148,7 +148,7 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 
 - `reads`: it only looks: literals, `a.b`, `a + b`, globals. Its value was there before.
 - `makes`: it makes an object that has its operands in it: `[a]`, `{a}`.
-- `closes`: it makes a function.
+- `closes`: it makes a function. When that captures an object of this render, it's taken for an object that has it in it, as with `makes`.
 - `shows`: it makes an element: JSX.
 - `stores`: it changes its first operand, and puts the others into it: `a.b = c`.
 - `calls`: it calls something that is no hook, and that can change all that it reaches from its operands.
@@ -162,7 +162,7 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 - In a block: an instruction that reaches an object of a region that isn't over when the block begins.
 - In a block: a hook. React knows the calls of hooks by their order, so none can be left out.
 - A block in a loop, or in another block that is remembered.
-- A function that captures an object of this render (`closes` with such an operand), in any place. This is too strict, and will change.
+- A call outside of its region that gets a function which captures an object of this render: nothing is known of what the function does to it.
 - A block that depends on a path such as `props.a`. The path needs a variable that is loaded before the block.
 - A block that writes a variable which is written elsewhere, too, when it also reads it or gives it. This is too strict where the block writes it in any case before it reads it.
 - An object that a hook `lends`, when a block made it or looks at it.

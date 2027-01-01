@@ -113,14 +113,14 @@ def Tables.addLent (t : Tables) (bs : List Nat) : Tables :=
 
 /-- One of these things is said. -/
 def Tables.say (role : Action Op → Role) (all : List Nat) (t : Tables) : Wants Op → Tables
-  | .reach site x from_ => t.addReach x (from_.flatMap (actionReach t.guide role site ·))
+  | .reach site x from_ => t.addReach x (from_.flatMap (actionReach t.guide (capturing role t.guide) site ·))
   | .all x => t.addReach x all
   | .runs site a => match a with
     | .op _ args _ _ =>
       -- what one reaches from something that one reaches
       let t := args.foldl (fun t x => t.addReach x.decl ((t.guide.reach x.decl).flatMap t.guide.holds)) t
       let r := reaches t.guide args
-      match role a with
+      match capturing role t.guide a with
       | .makes | .stores => t.addHolds site.region (site.region :: r)
       | .calls => t.addHolds site.region [site.region]
       | .lends => t.addLent r
