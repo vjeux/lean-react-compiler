@@ -325,15 +325,10 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         have := (check_holds hcheck hf).2.1.2 b hb
         omega) h.now hyw (x' := (⟨.function f (after p e) w', b⟩, o.after P ⟨.instr g', [] ++ .function f p :: b⟩)) rfl
         hwhole.1 hwhole.2 (fun hh => (K .rest (hworks hh) rfl hg').trans (by rw [hyw]))
-        (fun hr v he => by
-          have := K .reads (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg')
-          rw [hyw] at this; exact this)
-        (fun hr v he => K .computes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
-        (fun hr v he => by
-          have := K .makes (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr.imp_right .inr) rfl (he ▸ hg')
-          rw [hyw] at this; exact this)
+        (fun hr v he => K .computes (hworks (by rcases hr with hr | hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
+
         (fun hr v he => K .closes (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
-        (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs hk t (by rw [hyw]; exact ht)) hafter hbegan
+        (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs hk t (by rw [hyw]; exact ht)) hafter hbegan
       simp only
       rw [hnotes]
       refine .inl ⟨_, here', sites', _, after p e, .top htop hb, ⟨.ended h.top h.runs h.now hyw rfl hE.has fun hh => (K .rest (hworks hh) rfl hg').trans (by rw [hyw]),

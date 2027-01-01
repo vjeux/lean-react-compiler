@@ -67,7 +67,7 @@ structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List 
   has : ∀ t, mem.Has w₀ t → mem.Has (x.1.world mem) t
   /-- An instruction that calls no hook changes only what the render has made, and not even that if it only looks. -/
   changes : (roleAt role f p).isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell (x.1.world mem) t ≠ mem.cell w₀ t → n.own t ∧
-    (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
+    (roleAt role f p).isPlain = false
   made : ∀ {h t}, render h → x.2.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has (x.1.world mem) t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell (x.1.world mem) t = mem.cell w₀ t
   given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → mem.cell (x.1.world mem) t = mem.cell w₀ t ∧ Soon P y t
@@ -206,7 +206,7 @@ structure Went (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.Fn
   stays : mem.Stays (Given κ w₀ vs) w₀ w'
   has : ∀ t, mem.Has w₀ t → mem.Has w' t
   changes : (roleAt role f p).isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell w' t ≠ mem.cell w₀ t → n.own t ∧
-    (roleAt role f p ≠ .calls → roleAt role f p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t)
+    (roleAt role f p).isPlain = false
   made : ∀ {h t}, render h → o.made h t → y.2.made h t ∨ (roleAt role f p).isHook = true ∧ ¬mem.Has w₀ t ∧ mem.Has w' t
   kept : ∀ {t}, mem.Has w₀ t → Fixed P y t → mem.cell w' t = mem.cell w₀ t
   given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → mem.cell w' t = mem.cell w₀ t ∧ Soon P y t

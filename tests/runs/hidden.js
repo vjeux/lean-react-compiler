@@ -29,6 +29,10 @@ function makeProxy() {
 }
 function makeClass() { let n = 0; return class { static [Symbol.hasInstance]() { return ++n > 1; } }; }
 function* makeNumbers() { yield 1; yield 2; yield 3; }
+function makeBox() { return { b: make() }; }
+function define(o) { let n = 0; Object.defineProperty(o, "a", { get: () => ++n }); }
+function goesBy(a) { let n = 0; a[Symbol.iterator] = function* () { yield ++n; }; }
+function tag() { return make(); }
 function makeSetter() { return { set b(v) { v.n++; } }; }
 function makeTest() { return class { static [Symbol.hasInstance](v) { v.n++; return true; } }; }
 
@@ -71,6 +75,13 @@ function Shared({ name }) { let x = make(); const get = () => x; x++; return jsx
 
 function Slice({ name }) { const x = make(), a = [1, 2, 3].slice(x); return jsx("p", { children: [a, name] }); }
 function Match({ name }) { const x = /a/g, a = x.test("aba"), b = x.test("aba"); return jsx("p", { children: [String(a), String(b), x.lastIndex, name] }); }
+// Here the component has written the object down, or it's within another one, or a function of the language gets it.
+function Defined({ name }) { const o = {}; define(o); const a = o.a; return jsx("p", { children: [a, name] }); }
+function Iterated({ name }) { const l = [1]; goesBy(l); const [a] = l; return jsx("p", { children: [a, name] }); }
+function Part({ name }) { const x = makeBox(), a = x.b + 1; return jsx("p", { children: [a, name] }); }
+function PickPart({ name }) { const { b } = makeBox(), a = b * 2; return jsx("p", { children: [a, name] }); }
+function Index({ name }) { const x = make(), a = [1, 2, 3].indexOf(3, x); return jsx("p", { children: [a, name] }); }
+function Tagged({ name }) { const x = tag`a`, a = x.a; return jsx("p", { children: [a, name] }); }
 function Kind({ name }) { const x = make(), a = typeof x; return jsx("p", { children: [a, name] }); }
 [Load, LoadAt, Pick, First, Deep, Spread, Argument, Collect, From, Copy, Attributes, Rest, Add, Less, Equal, Minus, Template, Text, Joined, Key, KeyOf, In, Is, Names, Write, Delete, Under, Update, UpdateAt, Loop, Inner,
-  Either, Given, Tested, Shared, Slice, Match, Kind].forEach((C) => render(C, twice));
+  Either, Given, Tested, Shared, Slice, Match, Defined, Iterated, Part, PickPart, Index, Tagged, Kind].forEach((C) => render(C, twice));

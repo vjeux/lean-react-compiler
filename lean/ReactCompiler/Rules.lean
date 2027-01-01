@@ -16,23 +16,23 @@ namespace ReactCompiler.Rules
 
 /-- What an instruction is. The compiler reads that off the source: `useState` is a hook since its name begins with *use*. -/
 inductive Role where
-  /-- It looks at something: `a.b`, a variable of the module. -/
+  /-- It looks at something: `a.b`, a variable of the module. That can run a getter. Of something that this render has made the check takes it for `calls`. -/
   | reads
-  /-- It computes something that is no object: `a + b`, `typeof a`, `1`. -/
+  /-- It computes something that is no object: `a + b`, `typeof a`, `1`. That can run a `valueOf`. -/
   | computes
-  /-- It makes something that has its operands in it: `[a]`, `{ a }`. -/
+  /-- It does that with something that this render has made. Only the check says so: whoever says what an instruction is says `computes`. -/
+  | converts
+  /-- It says something about its operands that is no object, and runs no code for that: `typeof a`, `a === b`, `!a`. -/
+  | tells
+  /-- It makes something that has its operands in it: `[a]`, `{ a }`. Or it gives something that one gets to from them: what is in a variable that a function captures. -/
   | makes
-  /-- It gives something that one gets to from its operands, or something new that has them in it: `m.get(k)`, the iterator of `a`. -/
-  | finds
   /-- It makes a function. -/
   | closes
   /-- It makes a function that has an object of this render in it. Only the check says so: whoever says what an instruction is says `closes`. -/
   | captures
   /-- It makes an element: JSX. -/
   | shows
-  /-- It changes its first operand: `a.b = c`. -/
-  | stores
-  /-- It calls something that is no hook. -/
+  /-- It calls something that is no hook, or can change what it gets: `a.b = c`. -/
   | calls
   /-- It calls a hook. -/
   | hook
@@ -43,6 +43,11 @@ deriving DecidableEq, Repr, Inhabited
 /-- A call of a hook: React does the work, and the rules for a render don't hold for what it does. -/
 def Role.isHook : Role → Bool
   | .hook | .lends => true
+  | _ => false
+
+/-- No code of the program runs in it, whatever its operands are. -/
+def Role.isPlain : Role → Bool
+  | .tells | .makes | .closes | .captures => true
   | _ => false
 
 /-- What React is for a program. -/
@@ -181,19 +186,15 @@ inductive Rule where
   has made itself. So it reads no variable of the module that is changed some day, and no ref. Whoever changes something looks at it, so a render changes only what it has made itself
   (`Kept.changes`). -/
   | looks
-  /-- What makes something, or only looks, changes nothing that was there, and `a.b = c` only `a`: a getter, `valueOf` and the like have no effects. -/
+  /-- `[a]`, `{ a }`, a function literal and `typeof a` change nothing that was there. That's a fact about the language: no code of the program runs there (`Role.isPlain`). -/
   | quiet
-  /-- What one reads was there before. -/
-  | reads
-  /-- What one computes is no object. That's a fact about the language. -/
+  /-- What one computes is no object. That's a fact about the language, too. -/
   | computes
-  /-- What one makes is new: `[a]`, `{ a }`, a function. So is that. -/
-  | makes
-  /-- A function has in it what it captured. That's one, too. -/
+  /-- A function has in it what it captured. So is that. -/
   | closes
   /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
   | given
-  /-- Nobody changes an element, or a function that a render has made. -/
+  /-- Nobody changes an element, or a function that a render has made, or what one gets by looking at props or state when a getter has just made it. -/
   | elements
   /-- When a render has ended, nobody changes what it has made. It gave it to React or to another component, or nobody has it. -/
   | ended
@@ -215,20 +216,16 @@ deriving DecidableEq, Repr
 def Rule.Says (A : Footing mem) (render : M.Fn → Bool) (R : React M) (g : M.Going) : Rule → Prop
   | .looks => ∀ {x ns n p vs y g'}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' →
     A.sees (fun r => (mem.Has (n.since.1.world mem) r ∧ ¬n.own r ∧ Fixed P n.since r) ∨ n.own r ∨ mem.New (y.1.world mem) (x.1.world mem) r) g'
-  | .quiet => ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → role n.fn p ≠ .calls → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
-    mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → mem.New (y.1.world mem) (x.1.world mem) r ∨
-      role n.fn p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v r
-  | .reads => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
-    Only mem.onValue (mem.Has (y.1.world mem)) v
-  | .computes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .computes → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
-    Only mem.onValue (fun _ => False) v
-  | .makes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .makes ∨ role n.fn p = .closes ∨ role n.fn p = .captures → x.1.now = .instr g' →
-    M.step g' = .ends (.value v) w → Only mem.onValue (mem.New (y.1.world mem) w) v
+  | .quiet => ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → (role n.fn p).isPlain = true → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
+    mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → mem.New (y.1.world mem) (x.1.world mem) r
+  | .computes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .computes ∨ role n.fn p = .converts ∨ role n.fn p = .tells →
+    x.1.now = .instr g' → M.step g' = .ends (.value v) w → Only mem.onValue (fun _ => False) v
+
   | .closes => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .closes ∨ role n.fn p = .captures → x.1.now = .instr g' →
     M.step g' = .ends (.value v) w → ∀ u ∈ vs, Only mem.onValue (Reach mem w [v]) u
   | .given => ∀ {f p w b o ns n op vs c}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → Writes P ⟨.function f p w, b⟩ c → ∀ r, n.own r → Reach mem w vs r → Fixed P (c, o.after P ⟨.function f p w, b⟩) r
-  | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →
+  | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes ∨ role n.fn p = .reads → x.1.now = .instr g' →
     M.step g' = .ends e w → Writes P x.1 c → x.2.Leaves x.1 c → ∀ r, mem.New (y.1.world mem) w r → Fixed P (c, x.2.after P x.1) r
   | .ended => ∀ {f p w b o ns n e c}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .ends e →
     Writes P ⟨.function f p w, b⟩ c → ∀ r, n.own r → Fixed P (c, o.after P ⟨.function f p w, b⟩) r

@@ -106,7 +106,7 @@ theorem within_step (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) {x₀ 
     have hdone := done_now (role := roleAt role) (x := x') hnow (by rw [hfn]; exact hhook)
     have hlast' : (n.done (roleAt role) x').last x' = w' := by rw [hdone]; exact hw
     rw [hlast', hdone, hy, hw]
-    obtain ⟨hfit, hrs, _⟩ := operands top hread hG
+    obtain ⟨hfit, hrs⟩ := operands top hread hG
     have hold : ∀ {t}, mem.Has w₀ t → ¬mem.New w₀ w' t := fun h h' => h'.1 h
     refine ⟨fun {t} ht => ?_, fun {t} ht ho' => ?_, h.since, hsites, fun {t} ht => ?_, fun ht => hhas _ (h.has ht), ?_⟩
     · by_cases hfree' : frees (roleAt role f (.inside (.value (.action (.op op args k targets))) (pre ++ frames s rest around) v)) = true ∧ Reach mem w₀ vs t

@@ -508,6 +508,7 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   let env ← read
   let to := i.lvalue
   let types := env.types
+  let sure := if env.config.hiddenCode then types.certain else types
   let primitive : List Fx := [new to .primitive]
   let call (receiver callee : Place) (mutates : Bool) (args : List Arg) : List Fx := [.apply receiver callee mutates args to ((types.signature? (types.get callee)).map Call.signature) i.loc]
   match env.context.look i with
@@ -524,7 +525,7 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .call f xs => return call f f true xs
   | .callMethod x f xs => return call x f false xs
   | .deleteProperty x _ | .deleteElement x _ => return [new to .primitive, changes x]
-  | .loadProperty x _ | .loadElement x _ => return if types.isPrimitive to then primitive else [.createFrom x to]
+  | .loadProperty x _ | .loadElement x _ => return if sure.isPrimitive to then primitive else [.createFrom x to]
   | .storeProperty x n y => return [.mutate .plain false x (n = .name "current" && types.get x matches .var _), .capture y x, new to .primitive]
   | .storeElement x _ y => return [changes x, .capture y x, new to .primitive]
   | .function f | .objectMethod f => return [.createFunction ((← inner f).context.filter (·.effect = .capture)) f to]
@@ -535,7 +536,7 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       | some x => .createFrom x y
       | none => new y .primitive, new to .primitive]
   | .close it _ => return [.mutate .plain true it, new to .primitive]
-  | .loadForUpdate x _ y => return [new y .primitive, if types.isPrimitive to then new to .primitive else .createFrom x to]
+  | .loadForUpdate x _ y => return [new y .primitive, if sure.isPrimitive to then new to .primitive else .createFrom x to]
   | .jsx tag _ attributes children parts =>
     let all := tag.toList ++ attributes.map Prod.snd ++ children
     let shows (x : Place) : Bool := match types.get x with
@@ -548,7 +549,7 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .jsxFragment children _ => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
   | .declare _ x => return [new x .primitive, new to .primitive]
   | .pattern _ _ parts x =>
-    return parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
+    return parts.flatMap (fun p => if sure.isPrimitive p.place then [new p.place .primitive] else match p with
       | .one _ y => [.createFrom x y]
       | .rest y => [new y (if env.frozenRests.contains y.id then .frozen else .mutable), .capture x y]) ++ [.assign x to]
   | .loadContext x => return [.createFrom x to]
@@ -563,7 +564,9 @@ def visible (i : Graph.Instr Op) : M Op Ask (List Fx) := do
     return [.mutateGlobal x (outside n i.loc), .assign x to]
   | .loadGlobal _ => return [.create to .global .global]
   | .startMemoize .. | .finishMemoize .. => return (if env.config.preserveManualMemoization then i.action.reads.map (.freeze · .hookCaptured) else []) ++ primitive
-  | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive .. | .regExp | .template _ | .unary .. | .unsupported => return primitive
+  -- it knows where it stopped. The original takes it for a value like a number
+  | .regExp => return if env.config.hiddenCode then [new to] else primitive
+  | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive .. | .template _ | .unary .. | .unsupported => return primitive
 
 /-- The same, and what code does that runs although nobody calls it. A hook can't get what such code changes, since nobody may change it after that. -/
 def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
@@ -686,7 +689,7 @@ open Effects in
 /-- What the instructions of `f` do, and what is known of the functions within it then. `isInner` says that `f` is within another function. -/
 def inferMutationAliasingEffects {Op Ask : Type} (config : Config) (C : Context Op Ask) (types : Types) (isInner : Bool) (next : Nat) (inners : Inners Op Ask) (f : Graph.Function Op Ask) :
     Except Refusal (Doings × Inners Op Ask × Nat) := do
-  let env : Env Op Ask := { config, types, context := C, isInner, hoisted := hoisted C f, frozenRests := frozenRests C types f }
+  let env : Env Op Ask := { config, types, context := C, isInner, hoisted := hoisted C f, frozenRests := if config.hiddenCode then {} else frozenRests C types f }
   let ((), s) ← ((go f).run env).run { inners, next }
   return (s.done, s.inners, s.next)
 

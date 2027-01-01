@@ -22,7 +22,7 @@ def AtOnce (op : M.Op) (vs : List M.Value) (v : M.Value) : Prop := ∀ w, M.step
 def pairing (A : Footing mem) {F G : Form M} (role : F.Place → Role) (role' : G.Place → Role) : Pairing F G where
   left p op vs := (role p).isHook = false ∧ ∃ v, AtOnce op vs v
   right q op ws := role' q = .computes ∧ (∀ w, A.sees (fun _ => False) (M.start op ws w)) ∧ ∃ v, AtOnce op ws v ∧ Only mem.onValue (fun _ => False) v
-  both p op vs q op' ws := role p = role' q ∧ (∀ w, M.start op vs w = M.start op' ws w) ∧ (∀ v ∈ ws, v ∈ vs) ∧ ws.head? = vs.head? ∧ ((role p).isHook = true → ws = vs)
+  both p op vs q op' ws := role p = role' q ∧ (∀ w, M.start op vs w = M.start op' ws w) ∧ (∀ v ∈ ws, v ∈ vs) ∧ ((role p).isHook = true → ws = vs)
 
 section
 variable {F : Form M} (P : Program F)
@@ -183,7 +183,7 @@ structure Like (n : Note mem F) (n' : Note mem G) : Prop where
 
 /-- Of a call that waits for an instruction. -/
 structure Busy (n : Note mem F) (n' : Note mem G) : Prop extends Like sims n n' where
-  now : ∃ p vs y q ws y', n.now = some (p, vs, y) ∧ n'.now = some (q, ws, y') ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n.fn q ∧ (∀ v ∈ ws, v ∈ vs) ∧ ws.head? = vs.head? ∧
+  now : ∃ p vs y q ws y', n.now = some (p, vs, y) ∧ n'.now = some (q, ws, y') ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n.fn q ∧ (∀ v ∈ ws, v ∈ vs) ∧
     ((role n.fn p).isHook = true → ws = vs)
 
 /-- Of what waits below. The calls further down may be missing. `true` says that an instruction is above. -/
@@ -319,7 +319,7 @@ theorem runs_step (hA : A.Lawful) {calm : Bool} {f : M.Fn} {p : F.Place} {q : G.
 theorem Busy.done {n : Note mem F} {n' : Note mem G} (h : Busy sims n n') {x : State (F := F) mem} {x' : State (F := G) mem} (hx : Beside sims x x') (hn : NeverStops P x)
     (hw : x.1.world mem = x'.1.world mem) :
     Like sims (n.done role x) (n'.done role' x') ∧ (n.done role x).now = none ∧ (n'.done role' x').now = none ∧ (n.done role x).fn = n.fn := by
-  obtain ⟨⟨hfn, hown, hsince, hnever⟩, p, vs, y, q, ws, y', hp, hq, hy, hr, _, _, hk⟩ := h
+  obtain ⟨⟨hfn, hown, hsince, hnever⟩, p, vs, y, q, ws, y', hp, hq, hy, hr, _, hk⟩ := h
   obtain ⟨fn, own, since, now⟩ := n
   obtain ⟨fn', own', since', now'⟩ := n'
   simp only at hfn hown hsince hnever hp hq hr hk
@@ -642,12 +642,12 @@ says that nothing is known. -/
 theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := by
   have works {b : List (Layer F)} {o : Past mem} {ns : List (Note mem F)} {g' : M.Going} {x' ns' n' q ws y'} (ht : Told P role g (⟨.instr g', b⟩, o) ns)
       (w : Works mem Q role' render g x' ns' n' q ws y') {n : Note mem F} (hmem : n ∈ ns) (hb : Busy sims n n') :
-      ∃ p vs y, Works mem P role render g (⟨.instr g', b⟩, o) ns n p vs y ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n'.fn q ∧ ws.head? = vs.head? ∧ ∀ v ∈ ws, v ∈ vs := by
-    obtain ⟨p, vs, y, q₁, ws₁, y₁, hp, hq, hy, hr, hvs, hh, _⟩ := hb.now
+      ∃ p vs y, Works mem P role render g (⟨.instr g', b⟩, o) ns n p vs y ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n'.fn q ∧ ∀ v ∈ ws, v ∈ vs := by
+    obtain ⟨p, vs, y, q₁, ws₁, y₁, hp, hq, hy, hr, hvs, _⟩ := hb.now
     rw [w.now] at hq
     cases hq
     have hr : role n.fn p = role' n'.fn q := by rw [← hb.fn]; exact hr
-    exact ⟨p, vs, y, ⟨ht, hmem, by rw [hb.fn]; exact w.render, hp, by rw [hr]; exact w.noHook⟩, hy, hr, hh, hvs⟩
+    exact ⟨p, vs, y, ⟨ht, hmem, by rw [hb.fn]; exact w.render, hp, by rw [hr]; exact w.noHook⟩, hy, hr, hvs⟩
   intro r
   cases r with
   | looks =>
@@ -668,11 +668,11 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
       rcases told_instr (sims := sims) hA hn w.told rfl with ⟨b, b'', o', ns, he, htold, hb, hu⟩ | ⟨f, q₁, op, ws₁, v, w₁, b'', o', rfl, he, hj, hv, _⟩
       · cases he
         obtain ⟨n, hmem, hbusy⟩ := under_mem hu w.note
-        obtain ⟨p, vs, y, wP, hy, hrole, hh, _⟩ := works htold w hmem hbusy
+        obtain ⟨p, vs, y, wP, hy, hrole, _⟩ := works htold w hmem hbusy
         obtain ⟨c, hsP, hbc⟩ := hb.instr_writes hA hs
         have hwc : c.world mem = c'.world mem := hbc.world hA
         have := K .quiet wP (by rw [hrole]; exact hr) hsP t ht (by rw [hwc]; exact hne)
-        rw [hy, hrole, ← hh] at this
+        rw [hy] at this
         exact this
       · cases he
         refine absurd ?_ hne
@@ -681,17 +681,7 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
         rw [hd]
         show _ = mem.cell (mem.world _) t
         rw [hA.world_start]
-  | reads =>
-    intro x' ms' n' q ws y' g' v w₂ w hr hg hs
-    rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
-    · cases hu with
-      | function _ hbusy _ =>
-        obtain ⟨p, vs, y, wP, hy, hrole, _⟩ := works ht w List.mem_cons_self hbusy
-        rw [← hy]
-        exact K .reads wP (by rw [hrole]; exact hr) rfl hs
-    · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
-      rw [w.now] at hnow; cases hnow
-      rw [hrole] at hr; cases hr
+
   | computes =>
     intro x' ms' n' q ws y' g' v w₂ w hr hg hs
     rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
@@ -702,24 +692,13 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
     · obtain ⟨v₂, hv₂, ho⟩ := hj.2.2
       rw [hv₂ w₁] at hs; cases hs
       exact ho
-  | makes =>
-    intro x' ms' n' q ws y' g' v w₂ w hr hg hs
-    rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
-    · cases hu with
-      | function _ hbusy _ =>
-        obtain ⟨p, vs, y, wP, hy, hrole, _⟩ := works ht w List.mem_cons_self hbusy
-        rw [← hy]
-        exact K .makes wP (by rw [hrole]; exact hr) rfl hs
-    · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
-      rw [w.now] at hnow; cases hnow
-      rw [hrole] at hr
-      rcases hr with hr | hr | hr <;> cases hr
+
   | closes =>
     intro x' ms' n' q ws y' g' v w₂ w hr hg hs u hu'
     rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
     · cases hu with
       | function _ hbusy _ =>
-        obtain ⟨p, vs, y, wP, hy, hrole, _, hvs⟩ := works ht w List.mem_cons_self hbusy
+        obtain ⟨p, vs, y, wP, hy, hrole, hvs⟩ := works ht w List.mem_cons_self hbusy
         exact K .closes wP (by rw [hrole]; exact hr) rfl hs u (hvs u hu')
     · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
       rw [w.now] at hnow; cases hnow
@@ -761,7 +740,7 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
     · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
       rw [w.now] at hnow; cases hnow
       rw [hrole] at hr
-      exact (hr.elim nofun nofun)
+      rcases hr with hr | hr | hr <;> cases hr
   | ended =>
     intro f q w b' o ms' n' e c' hT hrender hq hs t ho
     obtain ⟨x, ns, ht, hb, hf⟩ := told_beside (sims := sims) hA hn hT

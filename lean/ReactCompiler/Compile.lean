@@ -122,18 +122,24 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
     let sources := Sources.of (fs.map Prod.snd)
     let C : Context Op Ask := { look := sources.look, function := fun n => fs.lookup n, name := names, idle := knows.idle }
     let types ← inferTypes config C (next fs) f
-    let early := Validate.early config C types f
-    let (inners, n) ← analyseFunctions config C types f {} (next fs)
-    let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
     let sure := types.certain
-    let hidden := hiddenIn sources.look sure doings f (fs.filterMap fun (n, g) => if n = main then none else some g)
+    let analyse (config : Config) : Except Refusal (Doings × Inners Op Ask) := do
+      let (inners, n) ← analyseFunctions config C types f {} (next fs)
+      let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
+      return (doings, inners)
+    let (doings, inners) ← analyse config
+    -- what is a mistake is what the original takes for one
+    let (said, saidInners) ← analyse { config with hiddenCode := false }
+    let early := Validate.early config C types f
     all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
-    let { graph := f, ranges, complaints, .. } := inferMutationAliasingRanges C types inners false doings {} (← found ((← get).graphs.lookup main))
+    let now ← found ((← get).graphs.lookup main)
+    let { graph := f, ranges, .. } := inferMutationAliasingRanges C types inners false doings {} now
     let reactive := inferReactivePlaces C types inners ranges f
-    let A : Validate.Analysis Op Ask := { config, context := C, types, inners }
+    let { graph := g, ranges := saidRanges, complaints, .. } := inferMutationAliasingRanges C types saidInners false said {} now
+    let A : Validate.Analysis Op Ask := { config, context := C, types, inners := saidInners }
     -- an element and the object that is made for it can have the same mistake
-    let mistakes := (early ++ complaints ++ (← Validate.late A f doings) ++ Validate.last A reactive.contains f).eraseDups
+    let mistakes := (early ++ complaints ++ (← Validate.late A g said) ++ Validate.last A (inferReactivePlaces C types saidInners saidRanges g).contains g).eraseDups
     let advice := Validate.advice config C f
     let outermost (pass : String) (f : Graph.Function Op Ask) : M Unit := all pass fun fs => fs.map fun (n, g) => (n, if n = main then f else g)
     let blocks : M Passed := do
@@ -156,7 +162,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
       outermost "buildReactiveScopeTerminalsHIR" f
       let f := f.flattenReactiveLoopsHIR
       outermost "flattenReactiveLoopsHIR" f
-      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role sure hidden matches .hook | .lends
+      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role sure matches .hook | .lends
       outermost "flattenScopesWithHooksOrUseHIR" f
       let f := propagateScopeDependenciesHIR config C types inners s reactive f
       outermost "propagateScopeDependenciesHIR" f
@@ -177,7 +183,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
       made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
       let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
       let sure := declared sure fs
-      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => roleOf sure hidden look (a.mapReads fun x => { x with id := x.decl }), mistakes, advice }
+      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => roleOf sure look (a.mapReads fun x => { x with id := x.decl }), mistakes, advice }
     tryCatch blocks fun why => throw (mistakes ++ why)
   return (← run.run start).1
 

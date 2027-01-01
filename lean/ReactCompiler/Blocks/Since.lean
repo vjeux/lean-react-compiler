@@ -54,8 +54,8 @@ def moved (moves : List (Nat × Chart.Source)) (fs : List Fact) : List Fact :=
 
 /-- An instruction that changes nothing that was there. -/
 def isQuiet : Role → Bool
-  | .reads | .computes | .makes | .finds | .closes | .captures | .shows => true
-  | .stores | .calls | .hook | .lends => false
+  | .reads | .computes | .tells | .makes | .closes | .captures | .shows => true
+  | .calls | .converts | .hook | .lends => false
 
 /-- React gets what it reaches. -/
 def frees : Role → Bool

@@ -164,7 +164,7 @@ theorem block_instr {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.
     have hact : (roleAt role f p).isHook = false ∧ ∀ {t i}, Reach mem w₀ vs t → κ t = some i → (i = here.region ∨ i = 0 ∨ i = 1 ∨ i ∉ here.open_) ∧ i ∉ (G f).lent := by
       subst hp'
       obtain ⟨hhook, hreach⟩ := block_action hopens.block (show actionOK (G f) (role f) here (.op op args k targets) = true from h.top.seen.1.1.1)
-      obtain ⟨_, hrs, _⟩ := operands h.top hread hG
+      obtain ⟨_, hrs⟩ := operands h.top hread hG
       exact ⟨hhook, fun ht hi => hreach _ (hrs _ ht _ hi)⟩
     have hholds := h.holds
     have hclosed := h.stays.closed
@@ -280,12 +280,12 @@ include hF K hcheck hplain
 
 /-- spec 002 FR2: a program whose renders the check accepts, with any guides, and which keeps the Rules of React, is fine: each of its blocks can be skipped when the variables that it
 depends on are the same. Functions that are no renders have no blocks. -/
-theorem check_sound (hwhole : F.whole g) : Fine P F g := agrees_sound hF (K.captures (capturing_captures role G)) (fun f hf => check_passes (hcheck f hf)) hplain hwhole
+theorem check_sound (hwhole : F.whole g) : Fine P F g := agrees_sound hF (K.here (roleHere_here role G)) (fun f hf => check_passes (hcheck f hf)) hplain hwhole
 
 /-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do.
 React takes worlds that are alike for the same. -/
 theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
-    Safe mem L g P (remembering R P Eq) := agrees_safe hF (K.captures (capturing_captures role G)) (fun f hf => check_passes (hcheck f hf)) hplain hL hS hnear hwhole
+    Safe mem L g P (remembering R P Eq) := agrees_safe hF (K.here (roleHere_here role G)) (fun f hf => check_passes (hcheck f hf)) hplain hL hS hnear hwhole
 
 end
 
