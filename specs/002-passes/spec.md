@@ -112,6 +112,32 @@ In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler
 - decides: `inferTypes`, `analyseFunctions`, `inferMutationAliasingEffects`, `inferMutationAliasingRanges`, `inferReactivePlaces`, `inferReactiveScopeVariables`, `memoizeFbtAndMacroOperandsInSameScope`, `propagateScopeDependenciesHIR`, `pruneNonEscapingScopes`, `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes`
 - refuses: `assertValidMutableRanges`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`; as advice `validateExhaustiveDependencies`, `validateNoDerivedComputationsInEffects`, `validateNoSetStateInEffects`
 
+The passes that decide are in `ReactCompiler.Choose`, and do the same as the original. Nobody has to trust them, and no theorem speaks of them. They look at an instruction as `InstructionValue` does (`ReactCompiler.Choose.Look`), so that they can be run on the graphs of the original.
+
+Each pass gets what the original has before it, for each of its own test inputs, and what it gives is compared with what the original has after it: the types, what each instruction does with its values, until when each of them can change, the scopes with what they depend on and what they give.
+
+| Pass | Inputs | The same | Another one |
+|---|---|---|---|
+| `inferTypes` | 1,996 | 1,994 | 2: what the original knows of Reanimated is left out |
+| `analyseFunctions` | 1,995 | 1,995 | 0 |
+| `inferMutationAliasingEffects` | 1,978 | 1,976 | the same 2 |
+| `inferMutationAliasingRanges` | 1,978 | 1,976 | the same 2 |
+| `inferReactivePlaces` | 1,978 | 1,978 | 0 |
+| `inferReactiveScopeVariables` | 1,971 | 1,971 | 0 |
+| `memoizeFbtAndMacroOperandsInSameScope` | 1,971 | 1,971 | 0 |
+| `propagateScopeDependenciesHIR` | 1,977 | 1,976 | 1: `a?.b` there and `a.b` here, where something reads from `a` in any case |
+| `pruneNonEscapingScopes` | 1,976 | 1,975 | 1 with Reanimated |
+| `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes` | 1,976 | 1,976 | 0 |
+
+To get these numbers, where the compiler is that of a build of React's sources at the commit above and the inputs are its `src/__tests__/fixtures/compiler`:
+
+```
+node tests/original/graphs.js <compiler> <inputs> <output>
+lake exe react-compiler-check original <output>
+```
+
+One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
+
 ### Code: single instructions, and both ends
 
 - changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `promoteUsedTemporaries`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
