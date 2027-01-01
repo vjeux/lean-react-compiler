@@ -187,6 +187,12 @@ structure Likeness (M : Meaning) where
   going : Match → M.Going → M.Going → Prop
   /-- Two instructions that wait for a function that they called. The world is not with them. -/
   waiting : Match → M.Going → M.Going → Prop
+  /-- Two instructions that ask the outside for the same. This has to say all that whoever answers can see: what is asked for, with everything that one can get to from there, and what the
+  outside knows already. It can leave out what is only between the functions that are running, such as how many there are. -/
+  asks : Match → M.Going → M.Going → Prop
+  /-- Two worlds at the end. They can differ in what nobody can look at, such as what a function object holds of the function that made it: it shows in what the object does when it is called,
+  and whoever wants to know that calls it before the end. -/
+  leaves : Match → M.World → M.World → Prop
 
 namespace Likeness
 
@@ -202,8 +208,8 @@ inductive Steps (m : L.Match) (g h : M.Going) : Progress M.Going M.Value M.World
 
 /-- What is seen of two runs. -/
 inductive Sees (m : L.Match) : Seen M → Seen M → Prop where
-  | waits {g h} (hg : L.going m g h) : Sees m (.waits g) (.waits h)
-  | ended {d e u w} (he : End.Alike (L.value m) d e) (hw : L.world m u w) : Sees m (.ended d u) (.ended e w)
+  | waits {g h} (hg : L.asks m g h) : Sees m (.waits g) (.waits h)
+  | ended {d e u w} (he : End.Alike (L.value m) d e) (hw : L.leaves m u w) : Sees m (.ended d u) (.ended e w)
 
 /-- The instructions can't tell either: what is alike does the same. For JavaScript this is what lean-web-facts proves of the machine (`Facts.step_goes`). -/
 structure Lawful : Prop where
@@ -213,6 +219,10 @@ structure Lawful : Prop where
   waiting_later : ∀ {m n g h}, L.later m n → L.waiting m g h → L.waiting n g h
   /-- Everything is like itself. -/
   self : ∀ g, ∃ m, L.going m g g
+  going_asks : ∀ {m g h}, L.going m g h → L.asks m g h
+  /-- What can come to the one that asks can come to the other. -/
+  asks_same : ∀ {m g h k l}, L.asks m g h → M.step g = .needs k → M.step h = .needs l → ∀ x, k x = none ↔ l x = none
+  world_leaves : ∀ {m u w}, L.world m u w → L.leaves m u w
   /-- What is like something that is like a third one is like that, too. -/
   comp : ∀ {m n s t u}, L.Sees m s t → L.Sees n t u → ∃ o, L.Sees o s u
   answer : ∀ {m vs ws} (a : M.Ask), Pairs (L.value m) vs ws → M.answer a vs = M.answer a ws
@@ -230,6 +240,8 @@ def equal (M : Meaning) : Likeness M where
   world _ := Eq
   going _ := Eq
   waiting _ := Eq
+  asks _ := Eq
+  leaves _ := Eq
 
 end Likeness
 
@@ -254,6 +266,9 @@ theorem Likeness.equal_lawful (M : Meaning) : (Likeness.equal M).Lawful where
   value_later _ h := h
   waiting_later _ h := h
   self g := ⟨(), rfl⟩
+  going_asks h := h
+  asks_same h hk hl x := by cases h; rw [hk] at hl; cases hl; rfl
+  world_leaves h := h
   comp h h' := by
     refine ⟨(), ?_⟩
     cases h with
@@ -298,7 +313,7 @@ theorem Same.of_equal {L : Likeness M} (hL : L.Lawful) (hv : ∀ e w, ∃ m, L.S
   | waits hg =>
     cases hg
     obtain ⟨m, hm⟩ := hL.self _
-    exact ⟨m, _, .waits hm, hs⟩
+    exact ⟨m, _, .waits (hL.going_asks hm), hs⟩
   | ended he hw =>
     cases he.eq; cases hw
     obtain ⟨m, hm⟩ := hv _ _
