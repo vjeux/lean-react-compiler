@@ -217,7 +217,7 @@ def Rule.Says (A : Footing mem) (render : M.Fn → Bool) (R : React M) (g : M.Go
   | .given => ∀ {f p w b o ns n op vs c}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → Writes P ⟨.function f p w, b⟩ c → ∀ r, n.own r → Reach mem w vs r → Fixed P (c, o.after P ⟨.function f p w, b⟩) r
   | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →
-    M.step g' = .ends e w → Writes P x.1 c → ∀ r, mem.New (y.1.world mem) w r → Fixed P (c, x.2.after P x.1) r
+    M.step g' = .ends e w → Writes P x.1 c → x.2.Leaves x.1 c → ∀ r, mem.New (y.1.world mem) w r → Fixed P (c, x.2.after P x.1) r
   | .ended => ∀ {f p w b o ns n e c}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .ends e →
     Writes P ⟨.function f p w, b⟩ c → ∀ r, n.own r → Fixed P (c, o.after P ⟨.function f p w, b⟩) r
   | .alone => ∀ {x ns n p vs y g' f us w}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' = .calls f us w → ¬render f

@@ -536,7 +536,7 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
         · exact clean_fixed ⟨fuel, _, d, next_real hx c, hd, mem_of hk⟩
       · cases hk
   | elements =>
-    intro X ms m p vs y g' e w c hw hrole hg hs hc t ht
+    intro X ms m p vs y g' e w c hw hrole hg hs hc _ t ht
     obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told
     cases hp with
     | cons his =>
