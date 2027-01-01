@@ -1,13 +1,16 @@
 import Run.Test262
-import ReactCompiler.Code.Lower
+import ReactCompiler.Code.Codegen
 import ReactCompiler.Code.Meaning
+import ReactCompiler.Flow.BuildReactiveFunction
+import ReactCompiler.Flow.PruneUnusedLabels
+import Facts.Syntax.Print
 import Facts.Syntax.Read
 
 /-!
 # Runs of a source, as it is and as graphs
 
-What an instruction means is a part of what has to be trusted until `lower` is tied to the machine (spec 002 FR3). So whole scripts run twice: as lean-web runs their source, and with some of
-their functions as graphs. Both have to print the same.
+What an instruction means is a part of what has to be trusted until `lower` is tied to the machine (spec 002 FR3). So whole scripts run three times: as lean-web runs their source, with their
+functions as graphs, and as the text that comes out when these graphs are made trees and printed. All three have to print the same.
 -/
 
 namespace Tests
@@ -59,8 +62,8 @@ def ready : Except String Ready := do
     | .inl _ => .error "no realm"
 
 /-- The script is about to be read. -/
-def Ready.start (r : Ready) (source : String) : Except String (Config M H) :=
-  match activate r.P n%"TestHost.RunScript" [r.context, .text (M.strOfUnits (Source.ofString source)), .str (M.strLit u%"script.js")] r.config.store with
+def Ready.start (r : Ready) (source : Source) : Except String (Config M H) :=
+  match activate r.P n%"TestHost.RunScript" [r.context, .text (M.strOfUnits source), .str (M.strLit u%"script.js")] r.config.store with
   | .ok (f, σ) => .ok { r.config with frames := [f], store := σ }
   | .error _ => .error "no script"
 
@@ -77,7 +80,7 @@ def describe (σ : M.Store) (v : Value M) : String := match v with
 
 def result (v : Value M) (w : World M H) : Result := { printed := Host.Test.printed w.host.ledger, ended := describe w.store v }
 
-def Ready.asIs (r : Ready) (source : String) : Except String Result := do
+def Ready.asIs (r : Ready) (source : Source) : Except String Result := do
   match ← goes r.P (fun _ => false) (← r.start source) with
   | .inr (v, c) => return result v (world c)
   | .inl _ => .error "no end"
@@ -114,25 +117,36 @@ partial def steps {P : Machine.Program} {F : ReactCompiler.Form (running M P H)}
     | .instr g => s!"stops at {place g}"
     | .function f _ _ => s!"stops in function {@toString Nat _ f}")
 
+def read (source : Source) : Except String Script := do
+  let tree ← (parseScript source).mapError reprStr
+  viewOf source tree
+
 /-- The functions of a script by their names, as graphs, or why there is none. -/
-def graphs (source : String) : Except String (List (String × Except String Lowered)) := do
-  let src := Source.ofString source
-  let tree ← (parseScript src).mapError reprStr
-  let script ← viewOf src tree
+def graphs (script : Script) : List (String × Except String Lowered) := Id.run do
   let mut first := 0
   let mut all := []
   for s in script do
     if let .func f := s then
-      let l := lower f false .global (strict := false) (first := first)
+      let l := lower f false .global (strict := Lower.hasUseStrict script) (first := first)
       if let .ok l := l then first := first + l.functions.length
       all := all ++ [(f.name.getD "", l)]
   return all
+
+/-- The graphs of a function as trees, and the tree as text. -/
+def again (name : String) (l : Lowered) : Except String Func := do
+  let trees ← l.functions.mapM fun (fn, g) => return (fn, (← g.buildReactiveFunction fun x => l.names.any (·.1 == x)).pruneUnusedLabels)
+  codegen trees l.main l.names l.shape (some name)
+
+/-- The script with other functions in the place of some. -/
+def withFunctions (script : Script) (fs : List (String × Func)) : Script := script.map fun
+  | .func f => .func ((f.name.bind fun x => fs.lookup x).getD f)
+  | s => s
 
 /-- An empty function, where there is no other one. No run comes there. -/
 def noFunction : Graph.Function Op Ask := { entry := 0, blocks := [] }
 
 /-- The run of the script, where the functions in `only` are graphs. -/
-def Ready.withGraphs (r : Ready) (source : String) (fs : List (String × Lowered)) : Except String Result := do
+def Ready.withGraphs (r : Ready) (source : Source) (fs : List (String × Lowered)) : Except String Result := do
   -- The functions are there when the script begins to run.
   let c ← r.start source
   let .inl c ← goes r.P (isIn n%"GlobalDeclarationInstantiation") c | .error "the script has no declarations"

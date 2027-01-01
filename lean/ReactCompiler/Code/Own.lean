@@ -21,7 +21,7 @@ def same : Filling S where
   addr_inj h := h
   unknown _ := none
 
-theorem same_pure : (same : Filling S).Pure := fun _ => rfl
+theorem same_pure : (same : Filling S).Pure := ⟨fun _ => rfl, fun _ => rfl⟩
 
 mutual
 theorem same_val : ∀ v : Val S, same.val v = v
@@ -29,7 +29,8 @@ theorem same_val : ∀ v : Val S, same.val v = v
   | .closure a vs => by rw [Filling.val, same_vals vs]
   | .prop o k => by rw [Filling.val, same_val k]; rfl
   | .rest vs => by rw [Filling.val, same_vals vs]
-  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .real _ | .charSet _
+  | .real x => same.val_real (by unfold Filling.behind; cases marked x <;> rfl)
+  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .charSet _
   | .interval _ _ _ | .absent => rfl
 theorem same_vals : ∀ vs : List (Val S), same.vals vs = vs
   | [] => rfl
@@ -94,7 +95,7 @@ theorem same_fills (M : Model) : Fills M same Eq where
   setBinding _ _ _ h := by rw [h, same_binding]; rfl
   removeBinding _ _ h := by rw [h]; rfl
   setSuspended _ _ h := by rw [h, map_same same_frame]; rfl
-  implementation {σ τ} what args h _ := by
+  implementation {σ τ} what args h _ _ := by
     rw [h, map_val]
     cases M.implementation what args τ with
     | none => exact .none
@@ -171,6 +172,44 @@ theorem act_own (a : Action) (vs : List (Value M)) (cx : List Ref) : (∃ why τ
   | fail => exact .inl ⟨_, _, rfl⟩
   | ok h => exact .inr (by rw [h, same_addrs])
 
+mutual
+/-- No unknown is in a value where nothing is unknown. -/
+theorem nothing_clear {S : Sorts} : ∀ v : Val S, Knowledge.nothing.clear v = true
+  | .real x => by unfold Knowledge.clear Knowledge.ofReal; cases marked x <;> rfl
+  | .completion t v w => by rw [Knowledge.clear, nothing_clear v, nothing_clear w]; rfl
+  | .closure a vs => by rw [Knowledge.clear, nothing_clears vs]
+  | .rest vs => by rw [Knowledge.clear, nothing_clears vs]
+  | .prop o k => by rw [Knowledge.clear, nothing_clear k]
+  | .sym _ | .undefined | .null | .bool _ | .str _ | .num _ | .big _ | .obj _ | .math _ | .enum _ | .list _ | .record _ | .alg _ | .node _ _ | .text _ | .charSet _
+  | .interval _ _ _ | .absent => rfl
+theorem nothing_clears {S : Sorts} : ∀ vs : List (Val S), Knowledge.nothing.clears vs = true
+  | [] => rfl
+  | v :: vs => by rw [Knowledge.clears, nothing_clear v, nothing_clears vs]; rfl
+end
+
+theorem nothing_clearDepth : ∀ cx, Knowledge.nothing.clearDepth σ cx = true
+  | [] => rfl
+  | _ :: _ => nothing_clear _
+
+theorem tooMuch_own {cx : List Ref} {f : Callee} {vs : List (Value M)} {w : Option Name} (h : Knowledge.nothing.tooMuch σ cx f vs = some w) : Machine.tooMuch σ cx f vs = w := by
+  cases f <;> try exact Option.some.inj h
+  simp only [Knowledge.tooMuch] at h
+  split at h
+  · exact Option.some.inj h
+  · cases h
+
+theorem resolve_own {f : Callee} {vs : List (Value M)} {t : Target M} (h : Knowledge.nothing.resolve E σ f vs = .ok t) : Machine.resolve E σ f vs = .ok t := by
+  unfold Knowledge.resolve at h
+  split at h
+  · next t' e =>
+    rw [e]
+    split at h
+    · split at h
+      · cases h
+      · exact h
+    · exact h
+  · cases h
+
 section
 variable (alg : AlgId) (pc : Nat) (dst : Nat) (fs : List (Frame M.toSorts)) (cx : List Ref) (ag : Ref) (h : H.State) (k : Nat) (p : StepPath)
 
@@ -198,14 +237,17 @@ theorem exec_own (i : Instr) : OrStops (Knowledge.nothing.exec alg pc L dst fs c
       | ok vs τ =>
         unfold Knowledge.callWith Machine.callWith
         simp only
-        cases tooMuch τ cx f vs with
+        cases ht : Knowledge.nothing.tooMuch τ cx f vs with
+        | none => exact .inl ⟨_, _, rfl⟩
+        | some w =>
+        rw [tooMuch_own ht]
+        cases w with
         | some which => exact .inr rfl
         | none =>
-          simp only
-          cases resolve E τ f vs with
+          cases hr : Knowledge.nothing.resolve E τ f vs with
           | error why => exact .inl ⟨_, _, rfl⟩
           | ok t =>
-            simp only
+            simp only [resolve_own hr]
             unfold Knowledge.enter Machine.enter
             simp only
             cases E.prog.def? t.alg with

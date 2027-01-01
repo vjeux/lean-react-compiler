@@ -41,7 +41,8 @@ theorem made_moves (h : Fills M F R) (hF : F.Pure) : ∀ (as : List (Value M)) {
         simp only [List.map_cons, Filling.val, F.vals_eq, made]
       rw [e]
       exact ⟨by simp only [made, List.map_cons, this.1, hl.1], this.2⟩
-    | sym r => exact one (fun _ h => by cases h) fun _ h => by rw [F.val_sym (hF r)] at h; cases h
+    | sym r => exact one (fun _ h => by cases h) fun _ h => by rw [F.val_sym (hF.unknown r)] at h; cases h
+    | real x => exact one (fun _ h => by cases h) fun _ h => by rw [F.val_real (pure_behind hF x)] at h; cases h
     | _ => exact one (fun _ h => by cases h) fun _ h => by cases h
 
 theorem activation_moves (P : Machine.Program) (alg : AlgId) (args : List (Value M)) (d : Nat) : activation P alg (args.map F.val) d = (activation P alg args d).map F.frame := by
@@ -60,35 +61,42 @@ def Called.on (F : Filling M.toSorts) (c : Called M) : Called M := { c with capt
 
 theorem called_moves (hF : F.Pure) (v : Value M) : called? (F.val v) = (called? v).map (Called.on F) := by
   cases v with
-  | sym r => rw [F.val_sym (hF r)]; rfl
+  | sym r => rw [F.val_sym (hF.unknown r)]; rfl
+  | real x => rw [F.val_real (pure_behind hF x)]; rfl
   | closure a vs =>
     rcases vs with _ | ⟨x, _ | ⟨y, _ | ⟨z, vs⟩⟩⟩
     · rfl
     · cases x with
-      | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+      | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+      | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
       | math x => cases x with | int n => cases n <;> rfl | _ => rfl
       | _ => rfl
     · cases x with
-      | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+      | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+      | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
       | math x => cases x with
         | int n => cases n with
           | ofNat n => cases y with
-            | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+            | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+            | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
             | math y => cases y with | int m => cases m <;> rfl | _ => rfl
             | _ => rfl
           | negSucc => rfl
         | _ => rfl
       | _ => rfl
     · cases x with
-      | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+      | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+      | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
       | math x => cases x with
         | int n => cases n with
           | ofNat n => cases y with
-            | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+            | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+            | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
             | math y => cases y with
               | int m => cases m with
                 | ofNat m => cases z with
-                  | sym r => simp only [Filling.val, Filling.vals, hF r]; rfl
+                  | sym r => simp only [Filling.val, Filling.vals, hF.unknown r]; rfl
+                  | real x => simp only [Filling.val, Filling.vals, pure_behind hF x]; rfl
                   | bool b =>
                     simp only [Filling.val, Filling.vals, called?, F.vals_eq]
                     split <;> rfl
@@ -103,13 +111,15 @@ theorem called_moves (hF : F.Pure) (v : Value M) : called? (F.val v) = (called? 
 
 theorem functionOf_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M) : functionOf τ (F.val v) = (functionOf σ v).map (Called.on F) := by
   cases v with
-  | sym r => rw [F.val_sym (hF r)]; rfl
+  | sym r => rw [F.val_sym (hF.unknown r)]; rfl
+  | real x => rw [F.val_real (pure_behind hF x)]; rfl
   | obj r => simp only [Filling.val, functionOf, h.field r _ hR, called_moves hF]
   | _ => rfl
 
 theorem isOdd_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M) : isOdd τ (F.val v) = isOdd σ v := by
   cases v with
-  | sym r => rw [F.val_sym (hF r)]; rfl
+  | sym r => rw [F.val_sym (hF.unknown r)]; rfl
+  | real x => rw [F.val_real (pure_behind hF x)]; rfl
   | obj r => simp only [Filling.val, isOdd, h.field r _ hR, isThere_eq]
   | _ => rfl
 
@@ -118,7 +128,8 @@ theorem anyOdd_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (vs : List (
 
 theorem together_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M) : together τ (F.val v) = F.val (together σ v) := by
   cases v with
-  | sym r => rw [F.val_sym (hF r)]; exact (F.val_sym (hF r)).symm
+  | sym r => rw [F.val_sym (hF.unknown r)]; exact (F.val_sym (hF.unknown r)).symm
+  | real x => rw [F.val_real (pure_behind hF x)]; exact (F.val_real (pure_behind hF x)).symm
   | list r => simp only [Filling.val, together, h.elems r hR, F.vals_eq]
   | _ => rfl
 
@@ -128,7 +139,8 @@ theorem result_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M
     rw [isOdd_moves h hF hR]
     have : (match F.val v with | .rest vs => vs.any (isOdd τ) | _ => false) = (match v with | .rest vs => vs.any (isOdd σ) | _ => false) := by
       cases v with
-      | sym r => rw [F.val_sym (hF r)]
+      | sym r => rw [F.val_sym (hF.unknown r)]
+      | real x => rw [F.val_real (pure_behind hF x)]
       | rest vs => simp only [Filling.val, F.vals_eq]; exact anyOdd_moves h hF hR vs
       | _ => rfl
     rw [this]
@@ -147,7 +159,8 @@ theorem result_moves (h : Fills M F R) (hF : F.Pure) (hR : R σ τ) (v : Value M
     split
     · rw [isOdd_moves h hF hR]; cases isOdd σ v <;> rfl
     · rw [together_moves h hF hR]; exact value _
-  | sym r => rw [F.val_sym (hF r)]; exact other (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (F.val_sym (hF r)).symm
+  | sym r => rw [F.val_sym (hF.unknown r)]; exact other (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (F.val_sym (hF.unknown r)).symm
+  | real x => rw [F.val_real (pure_behind hF x)]; exact other (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (F.val_real (pure_behind hF x)).symm
   | _ => exact other (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h) rfl
 
 end
@@ -229,7 +242,7 @@ theorem Moved.activations {c d : Config S.M S.H} (h : S.Moved F c d) (hF : F.Pur
 theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn S.P c ≠ .stops) (hd : goOn S.P d ≠ .stops) :
     Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn S.P c) (goOn S.P d) := by
   have full : isFull d = isFull c := by
-    unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store]
+    unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (nothing_clearDepth _)]
   unfold goOn at hc hd ⊢
   rw [full] at hd ⊢
   cases hf : isFull c with

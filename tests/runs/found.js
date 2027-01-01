@@ -1,0 +1,44 @@
+// What the random functions found (`react-compiler-check random`), each as small as it gets.
+"use strict";
+var ga = { from: "outside" }, gb = 2;
+const log = [];
+const show = (x) => typeof x === "function" ? `function ${x.name}/${x.length}` : typeof x === "object" && x !== null ? "{" + Object.keys(x).map((k) => k + ":" + show(x[k])).join(" ") + "}" : String(x);
+function see(x) { log.push(show(x)); return x; }
+function K(k) { return { toString() { log.push("key " + k); return k; } }; }
+
+// The variable of a loop is there for the object, too, and has no value yet.
+function loopObject(p) { const r = []; for (const ga in { p, ...ga }) { r.push(ga); } return r; }
+function loopClosure(p) { const r = []; for (const ga in { k: see(() => ga) }) { r.push(ga); } return r; }
+// A pattern writes its variables one after the other, each default after those before it.
+function samePart(p, q) { ({ b: q = true, b: q, k: q } = p); return q; }
+function laterPart(p, x, y) { ({ a: x = y, b: y } = p); return [x, y]; }
+// A key becomes text after the spread before it.
+function keyAfterSpread(p, k) { return { ...p, [k](a) { return a; } }; }
+// Parameters get their values one after the other, and don't see what the body declares.
+function laterParameter(a = b, b) { return [a, b]; }
+function bodyVariable(f = () => gb) { var gb = 7; return [f(), gb]; }
+function sameParameter(a, f = () => a) { var a = 7; return [f(), a]; }
+// The object of a chain that does something itself.
+function chainOfUpdate(q) { return (q[K("k")] &&= 1)?.a.a; }
+function chainOfPattern(p) { return ({ a: gb } = p)?.a.k; }
+// A key stands where it becomes text.
+function keyThenPattern(p, q) { return { [K("a")]: q, [K("k")]: see(1), k: ({ m: gb } = p), b: !q }; }
+// A variable that has no value yet is read for that alone.
+function readEarly() { const f = () => { c; }; see(1); f(); let c = 1; c = 2; return f; }
+function outsideAlone() { nowhere; return 1; }
+// A function under a computed key gets its name from there, but not behind a comma.
+function namedByKey() { const o = { [K("a")]: (0, (b) => null) }; return o.a; }
+// A function declaration is a variable.
+function writtenFunction(p) { const r = []; function f() {} ({ m: f } = p); r.push(f); for (f in p) r.push(f); return r; }
+// In a `try` each instruction has a block of its own.
+function inTry(r) { try { see((Math) ?? (r)); see((void 0) && (r)); return ga.m?.(r); } catch (e) { return 1; } }
+
+function attempt(f) { ga = { from: "outside" }; gb = 2; try { log.push("gives " + show(f())); } catch (e) { log.push("throws " + e.name); } print(log.splice(0).join(", ") + " | " + show(ga) + " " + show(gb)); }
+attempt(() => loopObject(1)); attempt(() => loopClosure(1));
+attempt(() => samePart({ b: void 0, k: 1 }, 2)); attempt(() => samePart({}, 2)); attempt(() => laterPart({ b: 1 }, 2, 3)); attempt(() => laterPart({ a: 0, b: 1 }, 2, 3));
+attempt(() => keyAfterSpread({ get a() { return see(1); } }, K("k")));
+attempt(() => laterParameter(void 0, 1)); attempt(() => laterParameter(2, 1)); attempt(() => bodyVariable()); attempt(() => sameParameter(1));
+attempt(() => chainOfUpdate({ k: { a: { a: 5 } } })); attempt(() => chainOfUpdate({})); attempt(() => chainOfUpdate({ k: 3 }));
+attempt(() => chainOfPattern({ a: { k: 1 } })); attempt(() => chainOfPattern({ a: 1 }));
+attempt(() => keyThenPattern({ m: 4 }, 5)); attempt(() => readEarly()); attempt(() => outsideAlone()); attempt(() => namedByKey());
+attempt(() => writtenFunction({ m: 1, n: 2 })); attempt(() => inTry(3)); attempt(() => { ga = { m(x) { return see(x); } }; return inTry(3); });
