@@ -79,6 +79,15 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
   }
   ```
   The same with a Map, which is ordinary code: `const [first] = users.values()` shows the first value, the second one in the next render, and then nothing.
+- `inferMutationAliasingEffects`: a regular expression is taken for a value like a number. But with the flag `g` or `y` it knows where it stopped, and `re.test(text)` goes on from there. The expression is remembered, and the calls are in a block of their own. This shows `truetrue` for the texts `abca` and then `aa`, and `truetrue` and then `falsetrue` when it's compiled:
+  ```jsx
+  function Component({ text, name }) {
+    const re = /a/g;
+    const one = re.test(text);
+    const two = re.test(text);
+    return <p>{String(one)}{String(two)}{name}</p>;
+  }
+  ```
 - `propagateEarlyReturns`: a function returns early when a variable isn't a certain symbol, and everybody can get that symbol. This shows `Symbol(react.early_return_sentinel)`, and nothing when it's compiled:
   ```jsx
   const none = Symbol.for('react.early_return_sentinel');

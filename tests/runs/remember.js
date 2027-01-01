@@ -129,6 +129,15 @@ function Todo({ items: initial, title = "Todo", onSave }) {
   return jsxs("section", { children: [jsxs("h1", { children: [title, " (", open.length, ")"] }), jsx("button", { onClick: () => { onSave(items); add("more"); }, children: "Save" }),
     jsx("ul", { children: open.map((item) => jsx("li", { children: item.text }, item.text)) })] });
 }
+// What is asked for its next part is another one afterwards: an iterator, and a regular expression that looks further.
+function FirstOf({ users, title }) { const [first] = users.values(); return jsxs("p", { children: [title, first] }); }
+const users = new Map([[1, "Ada"], [2, "Grace"]]);
+render(FirstOf, [{ users, title: "a" }, { users, title: "b" }, { users, title: "c" }]);
+function Looks({ text, name }) { const re = /a/g, one = re.test(text), two = re.test(text); return jsxs("p", { children: [String(one), String(two), name] }); }
+render(Looks, [{ text: "abca", name: "x" }, { text: "abca", name: "y" }, { text: "aa", name: "y" }, { text: "aa", name: "z" }]);
+function Letters({ text, name }) { const it = text[Symbol.iterator](), a = it.next().value; return jsxs("p", { children: [a, name, it.next().value] }); }
+render(Letters, [{ text: "abca", name: "x" }, { text: "abca", name: "y" }, { text: "aa", name: "y" }]);
+
 let saved = [];
 const save = (items) => saved.push(items.length);
 const todo = [{ text: "tea", done: false }, { text: "milk", done: true }];

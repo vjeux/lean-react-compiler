@@ -30,6 +30,10 @@ inductive Ty where
   | ref
   /-- What is left of a `thing`. -/
   | rest
+  /-- An iterator over numbers, or over characters. Who asks it changes it. -/
+  | iter | chars
+  /-- `/a/g`, which knows where it stopped. -/
+  | pattern
 deriving BEq, Repr, Inhabited
 
 def Ty.isObject : Ty → Bool
@@ -177,6 +181,11 @@ partial def expr (t : Ty) (n : Nat) : Gen Text := do
       (1, do let (xs, gs) ← expr .things m; return (s!"{xs}.filter((t) => t.n > {← of .num})", [← newGroup] ++ gs)), (1, do let (xs, gs) ← expr .things m; let (o, hs) ← expr .thing m; return (s!"[...{xs}, {o}]", [← newGroup] ++ gs ++ hs))]
   | .element => element n
   | .fn => do let x ← fresh "x"; let b ← inside x .num (of .num); return (s!"(({x}) => ({b}))", ← captured)
+  | .iter => do
+    let (xs, _) ← expr .nums n
+    pick [(3, return (s!"{xs}.values()", [← newGroup])), (1, return (s!"{xs}[Symbol.iterator]()", [← newGroup])), (1, return (s!"new Set({xs}).values()", [← newGroup])), (1, return (s!"counting({← of .num})", [← newGroup]))]
+  | .chars => do let (s, _) ← expr .str n; return (s!"{s}[Symbol.iterator]()", [← newGroup])
+  | .pattern => return (← one ["/a/g", "/t/g", "/./y"], [← newGroup])
   | .setter | .ref | .rest => return plain "null"
 
 /-- With a parameter of a function. What a function does when it's called is only reading, so it can use all variables. -/
@@ -225,7 +234,7 @@ end
 /-! ## Statements -/
 
 def declare (t : Ty) (kind : String) (e : Text) : Gen String := do
-  let x ← fresh (match t with | .num => "n" | .str => "s" | .bool => "b" | .nums => "xs" | .thing => "o" | .things => "ts" | .element => "e" | .fn => "f" | .setter => "set" | .ref => "r" | .rest => "rest")
+  let x ← fresh (match t with | .num => "n" | .str => "s" | .bool => "b" | .nums => "xs" | .thing => "o" | .things => "ts" | .element => "e" | .fn => "f" | .setter => "set" | .ref => "r" | .rest => "rest" | .iter | .chars => "it" | .pattern => "re")
   -- What is in one another is one group.
   let g ← match e.2 with
     | [] => pure 0
@@ -267,7 +276,27 @@ def assign (n : Nat) : Gen String := do
   gs.forM (join · v.group)
   return s!"{v.name} = {e};"
 
-def anyTy : Gen Ty := pick [(4, pure .num), (2, pure .str), (1, pure .bool), (4, pure .nums), (3, pure .thing), (2, pure .things), (2, pure .element), (2, pure .fn)]
+/-- Takes something out of an iterator, or looks further in a text. -/
+def advance (n : Nat) : Gen String := do
+  let num (e : String) : Gen String := declare .num "const" (plain e)
+  let it ← own .iter
+  let cs ← own .chars
+  let re ← own .pattern
+  if it.isEmpty && cs.isEmpty && re.isEmpty then
+    let t ← one [Ty.iter, .chars, .pattern]
+    return ← declare t "const" (← expr t n)
+  pick [
+    (if it.isEmpty then 0 else 5, do
+      let x := (← one it).name
+      pick [(2, num s!"{x}.next().value ?? -1"), (2, do let a ← fresh "n"; add { name := a, ty := .num }; return s!"const [{a} = 5] = {x};"), (1, do declare .nums "const" (s!"[...{x}]", [← newGroup])),
+        (1, num s!"Math.max(0, ...{x})"), (1, declare .bool "const" (plain s!"{x}.next().done"))]),
+    (if cs.isEmpty then 0 else 3, do let x := (← one cs).name; declare .str "const" (plain s!"String({x}.next().value)")),
+    (if re.isEmpty then 0 else 5, do
+      let x := (← one re).name
+      let s := (← expr .str n).1
+      pick [(3, declare .bool "const" (plain s!"{x}.test({s})")), (1, num s!"{x}.lastIndex"), (1, num s!"{x}.exec({s})?.index ?? 7"), (1, return s!"{x}.lastIndex = 0;")])]
+
+def anyTy : Gen Ty := pick [(4, pure .num), (2, pure .str), (1, pure .bool), (4, pure .nums), (3, pure .thing), (2, pure .things), (2, pure .element), (2, pure .fn), (1, pure .iter), (1, pure .pattern)]
 
 /-- Takes something apart. -/
 def destructure (n : Nat) : Gen String := do
@@ -309,6 +338,7 @@ partial def statement (n : Nat) (inLoop : Bool := false) : Gen String := do
   pick [
     (7, do let t ← anyTy; declare t (if (t == .num || t == .nums || t == .str) && (← chance 35) then "let" else "const") (← expr t n)),
     (6, change n),
+    (4, advance n),
     (3, assign n),
     (2, destructure n),
     (if n > 1 then 3 else 0, do
