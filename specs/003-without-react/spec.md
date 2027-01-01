@@ -44,14 +44,18 @@ const t = ["p", { title: 0 }, ["Hi ", 1, ", ", ["b", {}, [2]]]];
 
 A number stands for the value with this number, a text for itself, and an array for an element in this one. Where the same template is shown again, only the values that have changed are written. Another template or another key makes new elements. So conditions, lists, `children` and elements that are kept in variables are all one case, and nobody has to find out where an element goes. A block that is skipped gives the same value as before, and then that part of the page isn't even looked at.
 
-**What the page needs beside that** is in `direct/index.js`, 8.2 KB when it's minified. It runs a component again when its state, a context or its properties have changed, writes what has changed, and does all of it in the order of React.
+**What the page needs beside that** is in `direct/index.js`: 8.7 KB when it's minified, and up to 21 KB for a page that uses all of it. It runs a component again when its state, a context or its properties have changed, writes what has changed, and does all of it in the order of React.
+
+**Attributes and events.** React DOM writes some attributes in a way of their own: `disabled` is there or not, `0` in a `style` has no unit and `4` has, a link runs no code. There is a function for each of these ways, and a module brings only those that it needs: `_writers.disabled = _flag`. The fields of a form, `<svg>`, and events like `onMouseEnter`, which React DOM makes out of others, come in the same way. Where the properties aren't written out (`{...props}`), or nobody knows what the type is (`const Tag = isLink ? "a" : Row`), all of that comes along, and the page finds out what it needs.
 
 **What isn't done yet**, in the order in which it comes. An app that uses one of these keeps React, and the compiler says which one it is and in which function (`def ReactCompiler.Direct.whyNot`).
 
-1. Attributes that React DOM writes in a way of their own (`style`, `value`, `htmlFor`, `href`), the elements that go with them (`<input>`, `<svg>`, `<title>`), properties that come with `{...props}`, and listeners for which React DOM does more than wait for the event of that name at the root (`onChange`, `onFocus`, `onMouseEnter`, `onScroll`).
-2. Apps of more than one module, components from libraries, and a component that is computed: `const T = isLink ? A : B`.
-3. Error boundaries and classes, `useId`, `forwardRef`, `useImperativeHandle`, `useSyncExternalStore`, portals, `cloneElement`.
-4. `Suspense`, `lazy`, `use`, transitions.
+1. Apps of more than one module, with the components, hooks and contexts of libraries.
+2. Error boundaries and classes, `useId`, `forwardRef`, `useImperativeHandle`, `useSyncExternalStore`, portals, `cloneElement`.
+3. `Suspense`, `lazy`, `use`, transitions, and forms with a function as their `action`.
+4. `<title>`, `<meta>` and the others that go to the head of the page, elements with `is` or a hyphen in the name, `onSelect`, `onBeforeInput` and `onKeyPress`.
+
+Of the 740 components in React Compiler's own test inputs, 501 need no React today. 223 more need it only for something of another module, which is nearly always the one that those tests share. 16 need it for the rest of this list (`lake exe react-compiler-check direct <directory>`).
 
 **It can do something else than React in two cases**, and then the check of the page says no:
 
@@ -63,7 +67,8 @@ A number stands for the value with this number, a text for itself, and an array 
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `lake exe facts-check same --page button` of lean-web-facts says yes for `tea.jsx` and `hooks.jsx` with the real React DOM on one side and the output of `--direct` on the other (`tests/page/build.js` makes the pages, DEC-3); TODO the check as a part of the compiler, and a page that keeps React when it says no | proof, conformance |
-| FR2 | `def ReactCompiler.Direct.whyNot` says what a module needs React for, and then `--direct` writes nothing; TODO a page with two roots, one of which keeps React | conformance |
+| FR2 | `def ReactCompiler.Direct.whyNot` says what a module needs React for, and then `--direct` writes nothing; `lake exe react-compiler-check direct <directory>` counts that; TODO a page with two roots, one of which keeps React | conformance |
+| FR3 | `node tests/page/attributes.js` gives every attribute that React DOM knows, on 17 elements, 18 kinds of values, with React DOM and without, in Chromium; `node tests/page/fields.js` gives the fields of a form, styles, links and the focus the same keys and clicks in both, and compares the document, the fields, the selection and what the listeners say; with `wrong` the first one puts 6 mistakes into `direct/index.js` and the second one 10, and each is found | conformance |
 | FR3 to FR6, FR9 | `node tests/page/random.js 0 10000` plays apps that are made by chance with React DOM and without, and compares what the page shows, which nodes are still the same, and in which order effects, listeners and refs run, also when something is thrown in one of them; `node tests/page/random.js wrong` puts 15 mistakes into `direct/index.js`, and each is found; TODO what isn't done yet | conformance |
 | FR7 | lists are in `random.js`; TODO an app whose list grows with each click, for the check | conformance |
 | FR8 | TODO | conformance |
@@ -80,14 +85,14 @@ The second one is done. What it costs, for the app of `tea.jsx`, in the same bro
 
 | | with React | `--direct` | by hand |
 |---|---|---|---|
-| the script of the app, minified | 224,009 bytes | 8,190 | 667 |
-| the same with gzip | 69,464 bytes | 3,999 | 380 |
-| steps of the machine for loading | 77,199,663 | 3,632,135 | 1,027,186 |
-| steps for a click | 4,898,879 to 5,050,545 | 1,062,998 to 1,102,238 | 212,587 to 224,009 |
+| the script of the app, minified | 224,009 bytes | 9,934 | 667 |
+| the same with gzip | 69,464 bytes | 4,875 | 380 |
+| steps of the machine for loading | 77,199,663 | 4,098,823 | 1,027,186 |
+| steps for a click | 4,898,879 to 5,050,545 | 1,122,330 to 1,164,198 | 212,587 to 224,009 |
 
 The first one can come on top, for values of which the compiler knows where they go. The check doesn't mind which of the two it gets.
 
-The check says that the pages with React and without show the same for any number of clicks. It took 7:48 minutes for `tea.jsx` and 6:20 for `hooks.jsx`, which has context, `memo`, a reducer, refs and effects. Coordinator's decision, Jan 1 2027.
+The check says that the pages with React and without show the same for any number of clicks. It took 6:36 minutes for `tea.jsx` and 5:18 for `hooks.jsx`, which has context, `memo`, a reducer, refs and effects. In Chromium 157 both show the same after each of 40 clicks. In Chromium 159, Firefox 162 and WebKit 2413 that was tried with the version before, which had fewer attributes. Coordinator's decision, Jan 1 2027.
 
 ### DEC-2 — Libraries use React as apps do
 
