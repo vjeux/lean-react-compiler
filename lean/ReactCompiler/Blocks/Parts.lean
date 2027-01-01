@@ -4,7 +4,7 @@ import ReactCompiler.Blocks.Places
 # Parts of a tree
 
 What a run of a tree does with the code that is left: it only gets less. So a block that is in no loop runs at most once in a call (`turn_blocks`), and a variable that the code
-doesn't write keeps its value (`turn_writes`). And a piece of code goes on alike whatever comes after it, until it is left (`turn_under`).
+doesn't write keeps its value (`turn_less`). And a piece of code goes on alike whatever comes after it, until it is left (`turn_out`).
 -/
 
 namespace ReactCompiler.Blocks
@@ -12,6 +12,9 @@ namespace ReactCompiler.Blocks
 open Tree
 
 variable {M : Meaning} {Op Ask : Type}
+
+/-- The blocks that the function is in. -/
+def openBlocks (fs : List (Frame Op Ask)) : List (Scope Ask) := fs.filterMap fun | .scope s => some s | _ => none
 
 /-! ## Whatever comes after it -/
 
@@ -25,205 +28,244 @@ def Over : At M → Prop
   | .inside _ _ _ => False
   | _ => True
 
-/-- With `t` after the code that is left, a step that stays in this code is the same. One that leaves it goes on with what `t` says. -/
+/-- Where a function goes on with `t` when it has left the code before it. -/
+inductive Leaves (t : List (Frame M.Op M.Ask)) : At M → Prop where
+  | over {p} (h : Over p) : Leaves t p
+  | done {v p} (h : done v t = .goes p) : Leaves t p
+  | give {short a v p} (h : give short a v t = .goes p) : Leaves t p
+  | throws {x handler around v a} (h : catches t = some (x, handler, around)) : Leaves t (.inside (.stmts handler) around (write v x a))
+  | breaks {l around v} (h : breaks l t = some around) : Leaves t (.inside (.stmts []) around v)
+  | continues {l loop around v} (h : continues l t = some (loop, around)) : Leaves t (loop.again around v)
+
+/-- With `t` after the code that is left, an instruction that ends in this code is the same. -/
 inductive Out (t : List (Frame M.Op M.Ask)) : At M → At M → Prop where
   | inside {now around vars} : Out t (.inside now around vars) (.inside now (around ++ t) vars)
-  | stops {p} (h : Over p) : Out t p .stops
-  | ends {p e} (h : Over p) : Out t p (.ends e)
-  | done {p v} (h : Over p) : Out t p (done v t)
-  | give {p a v short} (h : Over p) : Out t p (give short a v t)
-  | throws {p a v} (h : Over p) : Out t p (throws a v t)
-  | breaks {p l v} (h : Over p) : Out t p (breaks l v t)
-  | continues {p l v} (h : Over p) : Out t p (continues l v t)
+  | left {p q} (hp : Over p) (hq : Leaves t q) : Out t p q
+
+/-- What a turn of some code comes to with `t` after it. -/
+inductive TurnOut (t : List (Frame M.Op M.Ask)) : Turn M (At M) → Turn M (At M) → Prop where
+  | goes {now around vars} : TurnOut t (.goes (.inside now around vars)) (.goes (.inside now (around ++ t) vars))
+  | runs {op vs} : TurnOut t (.runs op vs) (.runs op vs)
+  | ends {e} : TurnOut t (.ends e) (.ends e)
+  | stops {y} (hy : ∀ op vs, y ≠ .runs op vs) (h : ∀ q, y = .goes q → Leaves t q) : TurnOut t .stops y
+  /-- This code is done, or something is thrown. -/
+  | left {e y} (hy : ∀ op vs, y ≠ .runs op vs) (h : ∀ q, y = .goes q → Leaves t q) : TurnOut t (.ends e) y
 
 section
 variable (t : List (Frame M.Op M.Ask))
 
-theorem again_out (l : Loop M.Op M.Ask) (around : List (Frame M.Op M.Ask)) (v : Vars M) : Out t (l.again around v) (l.again (around ++ t) v) := by
-  unfold Loop.again
-  split <;> exact .inside
-
-theorem done_out (around : List (Frame M.Op M.Ask)) (v : Vars M) : Out t (done v around) (done v (around ++ t)) := by
+theorem breaks_append (l : Option Nat) (around : List (Frame Op Ask)) (t : List (Frame Op Ask)) :
+    breaks l (around ++ t) = match breaks l around with | some a => some (a ++ t) | none => breaks l t := by
   induction around with
-  | nil => exact .done trivial
+  | nil => rfl
   | cons f around ih =>
     cases f with
-    | stmts rest => exact .inside
-    | body l => exact again_out t l around v
-    | label _ | switch | «try» _ _ => exact ih
-    | scope s =>
-      simp only [List.cons_append, done]
-      split
-      · exact ih
-      · split
-        · exact .stops trivial
-        · split
-          · split
-            · exact .ends trivial
-            · exact .stops trivial
-          · exact ih
-    | _ => exact .stops trivial
-
-theorem give_out (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : M.Value) (short : Bool) : Out t (give short a v around) (give short a v (around ++ t)) := by
-  induction around generalizing v a short with
-  | nil => exact .give trivial
-  | cons f around ih =>
-    cases f with
-    | assign x rest | before x rest u | conditional ask yes no | init l | update l => exact .inside
-    | logical ask right =>
-      simp only [List.cons_append, give]
-      split
-      · exact ih v a false
-      · exact .inside
-    | optional ask x rest =>
-      simp only [List.cons_append, give]
-      split
-      · exact ih v a true
-      · split
-        · exact .inside
-        · exact ih _ _ true
-    | test l =>
-      simp only [List.cons_append, give]
-      split
-      · exact .inside
-      · exact done_out t around v
-    | _ => exact .stops trivial
-
-theorem throws_out (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : M.Value) : Out t (throws a v around) (throws a v (around ++ t)) := by
-  induction around with
-  | nil => exact .throws trivial
-  | cons f around ih =>
-    cases f with
-    | «try» x handler => exact .inside
-    | _ => exact ih
-
-theorem breaks_out (label : Option Nat) (around : List (Frame M.Op M.Ask)) (v : Vars M) : Out t (breaks label v around) (breaks label v (around ++ t)) := by
-  induction around with
-  | nil => exact .breaks trivial
-  | cons f around ih =>
-    cases f with
-    | label l | switch | body l =>
+    | label | switch | body =>
       simp only [List.cons_append, breaks]
       split
-      · exact done_out t around v
+      · rfl
       · exact ih
     | _ => exact ih
 
-theorem continues_out (label : Option Nat) (around : List (Frame M.Op M.Ask)) (v : Vars M) : Out t (continues label v around) (continues label v (around ++ t)) := by
+theorem continues_append (l : Option Nat) (around : List (Frame Op Ask)) (t : List (Frame Op Ask)) :
+    continues l (around ++ t) = match continues l around with | some (loop, a) => some (loop, a ++ t) | none => continues l t := by
   induction around with
-  | nil => exact .continues trivial
+  | nil => rfl
   | cons f around ih =>
     cases f with
-    | body l =>
+    | body =>
       simp only [List.cons_append, continues]
       split
-      · exact again_out t l around v
+      · rfl
       · exact ih
     | _ => exact ih
+
+theorem catches_append (around : List (Frame Op Ask)) (t : List (Frame Op Ask)) :
+    catches (around ++ t) = match catches around with | some (x, handler, a) => some (x, handler, a ++ t) | none => catches t := by
+  induction around with
+  | nil => rfl
+  | cons f around ih =>
+    cases f with
+    | «try» => rfl
+    | _ => exact ih
+
+theorem choose_runs {ask : M.Ask} {a : Option M.Value} {y n : At M} {op : M.Op} {vs : List M.Value} : choose ask a y n ≠ .runs op vs := by
+  unfold choose
+  split <;> simp
+
+theorem done_runs {v : Vars M} {op : M.Op} {vs : List M.Value} : done v t ≠ .runs op vs := by
+  intro h
+  unfold done at h
+  split at h <;> first
+    | (cases h; done)
+    | (split at h
+       · cases h
+       · exact choose_runs h)
+
+theorem give_runs {short : Bool} {a : Option M.Value} {v : Vars M} {op : M.Op} {vs : List M.Value} : give short a v t ≠ .runs op vs := by
+  intro h
+  unfold give at h
+  split at h <;> first
+    | (cases h; done)
+    | exact choose_runs h
+    | (split at h
+       · cases h
+       · exact choose_runs h)
+
+theorem choose_out {ask : M.Ask} {a : Option M.Value} {now₁ now₂ : Tree.Now M} {around₁ around₂ : List (Frame M.Op M.Ask)} {v₁ v₂ : Vars M} :
+    TurnOut t (choose ask a (.inside now₁ around₁ v₁) (.inside now₂ around₂ v₂)) (choose ask a (.inside now₁ (around₁ ++ t) v₁) (.inside now₂ (around₂ ++ t) v₂)) := by
+  cases a with
+  | none => exact .stops (nofun) fun _ h => by cases h
+  | some a =>
+    simp only [choose]
+    split <;> exact .goes
+
+theorem again_out (l : Loop M.Op M.Ask) (around : List (Frame M.Op M.Ask)) (v : Vars M) : TurnOut t (.goes (l.again around v)) (.goes (l.again (around ++ t) v)) := by
+  unfold Loop.again
+  split <;> exact .goes
+
+theorem done_out (around : List (Frame M.Op M.Ask)) (v : Vars M) (ho : openBlocks around = []) : TurnOut t (done v around) (done v (around ++ t)) := by
+  cases around with
+  | nil => exact .left (fun _ _ => done_runs t) fun _ h => .done h
+  | cons f around =>
+    cases f with
+    | stmts | label | switch | «try» => exact .goes
+    | body l => exact again_out t l around v
+    | scope s => cases ho
+    | _ => exact .stops (nofun) fun _ h => by cases h
+
+theorem give_out (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : Option M.Value) (short : Bool) : TurnOut t (give short a v around) (give short a v (around ++ t)) := by
+  cases around with
+  | nil => exact .stops (fun _ _ => give_runs t) fun _ h => .give h
+  | cons f around =>
+    cases f with
+    | assign | before | init | update => exact .goes
+    | conditional | logical | test => exact choose_out t
+    | optional =>
+      simp only [List.cons_append, give]
+      split
+      · exact .goes
+      · exact choose_out t
+    | _ => exact .stops (nofun) fun _ h => by cases h
 
 theorem labeled_append (label : Option Label) (around : List (Frame M.Op M.Ask)) : labeled label (around ++ t) = labeled label around ++ t := by
   unfold labeled
   split <;> rfl
 
-/-- What a turn of some code comes to with `t` after it. -/
-inductive TurnOut : Turn M (At M) → Turn M (At M) → Prop where
-  | goes {p q} (h : Out t p q) : TurnOut (.goes p) (.goes q)
-  | runs {op vs} : TurnOut (.runs op vs) (.runs op vs)
-  | ends {e} : TurnOut (.ends e) (.ends e)
-  | stops : TurnOut .stops .stops
-
 theorem terminal_out (label : Option Label) (around : List (Frame M.Op M.Ask)) (u : Terminal M.Op M.Ask) (v : Vars M) :
     TurnOut t (u.turn label around v) (u.turn label (around ++ t) v) := by
   cases u with
-  | «break» l how => cases how with
-    | implicit => exact .goes (done_out t around v)
-    | labeled | unlabeled => exact .goes (breaks_out t _ around v)
-  | «continue» l how => cases how with
-    | implicit => exact .goes (done_out t around v)
-    | labeled | unlabeled => exact .goes (continues_out t _ around v)
+  | «break» l how =>
+    have left (label : Option Nat) : TurnOut t (match breaks label around with | some around => .goes (.inside (.stmts []) around v) | none => .stops)
+        (match breaks label (around ++ t) with | some around => .goes (.inside (.stmts []) around v) | none => .stops) := by
+      rw [breaks_append]
+      cases breaks label around with
+      | some a => exact .goes
+      | none => cases hb : breaks label t with
+        | some a => exact .stops (nofun) fun _ h => by cases h; exact .breaks hb
+        | none => exact .stops (nofun) fun _ h => by cases h
+    cases how with
+    | implicit => exact .goes
+    | labeled | unlabeled => exact left _
+  | «continue» l how =>
+    have left (label : Option Nat) : TurnOut t (match continues label around with | some (loop, around) => .goes (loop.again around v) | none => .stops)
+        (match continues label (around ++ t) with | some (loop, around) => .goes (loop.again around v) | none => .stops) := by
+      rw [continues_append]
+      cases continues label around with
+      | some p => exact again_out t p.1 p.2 v
+      | none => cases hb : continues label t with
+        | some p => exact .stops (nofun) fun _ h => by cases h; exact .continues hb
+        | none => exact .stops (nofun) fun _ h => by cases h
+    cases how with
+    | implicit => exact .goes
+    | labeled | unlabeled => exact left _
   | «return» x =>
     simp only [Terminal.turn]
     split
     · exact .ends
-    · exact .stops
+    · exact .stops (nofun) fun _ h => by cases h
   | throw x =>
-    simp only [Terminal.turn]
-    split
-    · exact .goes (throws_out t around v _)
-    · exact .stops
+    simp only [Terminal.turn, catches_append]
+    cases catches around with
+    | some p => exact .goes
+    | none =>
+      simp only
+      cases hc : catches t with
+      | some p =>
+        simp only
+        split
+        · exact .left (nofun) fun _ h => by cases h; exact .throws hc
+        · exact .stops (nofun) fun _ h => by cases h; exact .throws hc
+      | none =>
+        simp only
+        split
+        · exact .ends
+        · exact .stops (nofun) fun _ h => by cases h
   | switch ask x cases =>
     simp only [Terminal.turn]
     split
-    · rw [labeled_append]; exact .goes .inside
-    · exact .stops
-  | «if» ask x yes no =>
-    simp only [Terminal.turn]
-    split
-    · rw [labeled_append]; exact .goes .inside
-    · exact .stops
-  | label b => simp only [Terminal.turn, labeled_append]; exact .goes .inside
-  | «try» b x handler => simp only [Terminal.turn, labeled_append]; exact .goes .inside
-  | doWhile | «while» | «for» | forOf | forIn => exact .goes .inside
+    · rw [labeled_append]; exact .goes
+    · exact .stops (nofun) fun _ h => by cases h
+  | «if» ask x yes no => simp only [Terminal.turn, labeled_append]; exact choose_out t
+  | label b => simp only [Terminal.turn, labeled_append]; exact .goes
+  | «try» b x handler => simp only [Terminal.turn, labeled_append]; exact .goes
+  | doWhile | «while» | «for» | forOf | forIn => exact .goes
 
-theorem turn_out {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} :
+theorem turn_out {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (ho : openBlocks around = []) :
     TurnOut t (turn (.inside now around v)) (turn (.inside now (around ++ t) v)) := by
   cases now with
+  | given short a => exact give_out t around v a short
   | stmts ss => cases ss with
-    | nil => exact .goes (done_out t around v)
+    | nil => exact done_out t around v ho
     | cons s rest => cases s with
       | terminal u label id loc => exact terminal_out t label (.stmts rest :: around) u v
-      | _ => exact .goes .inside
+      | _ => exact .goes
   | value u => cases u with
     | action a =>
       simp only [turn]
       split
-      · exact .goes (give_out t around _ _ false)
+      · exact .goes
       · exact .runs
-      · exact .stops
-    | sequence is u => cases is <;> exact .goes .inside
-    | _ => exact .goes .inside
+      · exact .stops (nofun) fun _ h => by cases h
+    | sequence is u => cases is <;> exact .goes
+    | _ => exact .goes
 
-theorem after_out {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} (e : End M.Value) :
+theorem after_out {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (e : End M.Value) :
     Out t (after (.inside now around v) e) (after (.inside now (around ++ t) v) e) := by
   cases now with
-  | stmts => cases e <;> exact .stops trivial
+  | stmts | given => cases e <;> exact .left trivial (.over trivial)
   | value u => cases u with
     | action a => cases e with
-      | value => exact give_out t around _ _ false
-      | thrown => exact throws_out t around v _
-    | _ => cases e <;> exact .stops trivial
+      | value => exact .inside
+      | thrown a =>
+        show Out t (match catches around with | some (x', handler, around) => .inside (.stmts handler) around (write v x' a) | none => .ends (.thrown a))
+          (match catches (around ++ t) with | some (x', handler, around) => .inside (.stmts handler) around (write v x' a) | none => .ends (.thrown a))
+        rw [catches_append]
+        cases catches around with
+        | some p => exact .inside
+        | none => cases hc : catches t with
+          | some p => exact .left trivial (.throws hc)
+          | none => exact .left trivial (.over trivial)
+    | _ => cases e <;> exact .left trivial (.over trivial)
 
 end
 
 /-- A piece of code goes on alike whatever comes after it, as long as it isn't left. -/
-theorem turn_under {t : List (Frame M.Op M.Ask)} {now now' : Tree.Now M.Op M.Ask} {around around' : List (Frame M.Op M.Ask)} {v v' : Vars M}
-    (h : turn (.inside now around v) = .goes (.inside now' around' v')) : turn (.inside now (around ++ t) v) = .goes (.inside now' (around' ++ t) v') := by
-  have := turn_out t (now := now) (around := around) (v := v)
-  rw [h] at this
-  generalize turn (.inside now (around ++ t) v) = x at this ⊢
-  cases this with
-  | goes h => cases h with
-    | inside => rfl
-    | _ h => cases h
-
-theorem runs_under {t : List (Frame M.Op M.Ask)} {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} {op : M.Op} {vs : List M.Value}
-    (h : turn (.inside now around v) = .runs op vs) : turn (.inside now (around ++ t) v) = .runs op vs := by
-  have := turn_out t (now := now) (around := around) (v := v)
+theorem runs_under {t : List (Frame M.Op M.Ask)} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} {op : M.Op} {vs : List M.Value}
+    (ho : openBlocks around = []) (h : turn (.inside now around v) = .runs op vs) : turn (.inside now (around ++ t) v) = .runs op vs := by
+  have := turn_out t (now := now) (around := around) (v := v) ho
   rw [h] at this
   generalize turn (.inside now (around ++ t) v) = x at this ⊢
   cases this; rfl
 
-@[simp] theorem under_inside (t : List (Frame M.Op M.Ask)) (now : Tree.Now M.Op M.Ask) (around : List (Frame M.Op M.Ask)) (v : Vars M) :
-    under t (.inside now around v) = .inside now (around ++ t) v := rfl
-
-theorem after_under {t : List (Frame M.Op M.Ask)} {now now' : Tree.Now M.Op M.Ask} {around around' : List (Frame M.Op M.Ask)} {v v' : Vars M} {e : End M.Value}
+theorem after_under {t : List (Frame M.Op M.Ask)} {now now' : Tree.Now M} {around around' : List (Frame M.Op M.Ask)} {v v' : Vars M} {e : End M.Value}
     (h : after (.inside now around v) e = .inside now' around' v') : after (.inside now (around ++ t) v) e = .inside now' (around' ++ t) v' := by
   have := after_out t (now := now) (around := around) (v := v) e
   rw [h] at this
   generalize after (.inside now (around ++ t) v) e = x at this ⊢
   cases this with
   | inside => rfl
-  | _ h => cases h
+  | left h => cases h
 
 /-! ## The blocks that are left -/
 
@@ -288,16 +330,13 @@ def frameFlat : Frame Op Ask → Bool
 
 def framesFlat (fs : List (Frame Op Ask)) : Bool := fs.all frameFlat
 
-def nowBlocks : Tree.Now Op Ask → List (Scope Ask × List (Stmt Op Ask))
+def nowBlocks : Tree.Now M → List (Scope M.Ask × List (Stmt M.Op M.Ask))
   | .stmts rest => stmtsBlocks rest
-  | .value _ => []
+  | .value _ | .given _ _ => []
 
-def nowFlat : Tree.Now Op Ask → Bool
+def nowFlat : Tree.Now M → Bool
   | .stmts rest => stmtsFlat rest
-  | .value _ => true
-
-/-- The blocks that the function is in. -/
-def openBlocks (fs : List (Frame Op Ask)) : List (Scope Ask) := fs.filterMap fun | .scope s => some s | _ => none
+  | .value _ | .given _ _ => true
 
 /-! ## The variables that code writes -/
 
@@ -365,9 +404,10 @@ def framesWrites : List (Frame Op Ask) → List Nat
   | [] => []
   | f :: fs => frameWrites f ++ framesWrites fs
 
-def nowWrites : Tree.Now Op Ask → List Nat
+def nowWrites : Tree.Now M → List Nat
   | .stmts rest => stmtsWrites rest
   | .value v => valueWrites v
+  | .given _ _ => []
 
 /-! ## Less is left -/
 
@@ -386,105 +426,164 @@ theorem Less.mono {bs bs' : List (Scope M.Ask × List (Stmt M.Op M.Ask))} {os os
 /-- What is left when `around` goes on. -/
 abbrev LessOf (around : List (Frame M.Op M.Ask)) : Vars M → At M → Prop := Less (framesBlocks around) (openBlocks around) (framesWrites around)
 
-theorem LessOf.cons {f : Frame M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} {p : At M} (h : LessOf around v p) : LessOf (f :: around) v p :=
-  h.mono (List.sublist_append_right _ _) (by cases f <;> first | exact List.Sublist.refl _ | exact List.sublist_cons_self _ _) fun _ hx => List.mem_append_right _ hx
-
-theorem framesFlat_cons {f : Frame M.Op M.Ask} {around : List (Frame M.Op M.Ask)} : framesFlat (f :: around) = true ↔ frameFlat f = true ∧ framesFlat around = true := by
+theorem framesFlat_cons {f : Frame Op Ask} {around : List (Frame Op Ask)} : framesFlat (f :: around) = true ↔ frameFlat f = true ∧ framesFlat around = true := by
   simp only [framesFlat, List.all_cons, Bool.and_eq_true]
 
-theorem write_other {v : Vars M} {x : Option Place} {a : M.Value} {y : Nat} (h : y ∉ placeList x) : Tree.write v x a y = v y := by
+theorem framesBlocks_append (xs ys : List (Frame Op Ask)) : framesBlocks (xs ++ ys) = framesBlocks xs ++ framesBlocks ys := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [List.cons_append, framesBlocks, ih, List.append_assoc]
+
+theorem framesWrites_append (xs ys : List (Frame Op Ask)) : framesWrites (xs ++ ys) = framesWrites xs ++ framesWrites ys := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [List.cons_append, framesWrites, ih, List.append_assoc]
+
+/-- The last part of what is around. -/
+theorem LessOf.part {around around' : List (Frame M.Op M.Ask)} {v : Vars M} {p : At M} (h : LessOf around' v p) (hs : around' <:+ around) : LessOf around v p := by
+  obtain ⟨xs, rfl⟩ := hs
+  refine h.mono ?_ ?_ fun x hx => ?_
+  · rw [framesBlocks_append]; exact List.sublist_append_right _ _
+  · simp only [openBlocks, List.filterMap_append]; exact List.sublist_append_right _ _
+  · rw [framesWrites_append]; exact List.mem_append_right _ hx
+
+theorem framesFlat_part {around around' : List (Frame Op Ask)} (h : framesFlat around = true) (hs : around' <:+ around) : framesFlat around' = true := by
+  obtain ⟨xs, rfl⟩ := hs
+  simp only [framesFlat, List.all_append, Bool.and_eq_true] at h ⊢
+  exact h.2
+
+theorem breaks_part {l : Option Nat} {around around' : List (Frame Op Ask)} (h : breaks l around = some around') : ∃ f, f :: around' <:+ around := by
+  induction around with
+  | nil => cases h
+  | cons f around ih =>
+    have later (h : breaks l around = some around') : ∃ g, g :: around' <:+ f :: around := let ⟨g, hg⟩ := ih h; ⟨g, hg.trans (List.suffix_cons _ _)⟩
+    cases f with
+    | label | switch | body =>
+      simp only [breaks] at h
+      split at h
+      · cases h; exact ⟨_, List.suffix_rfl⟩
+      · exact later h
+    | _ => exact later h
+
+theorem continues_part {l : Option Nat} {around around' : List (Frame Op Ask)} {loop : Loop Op Ask} (h : continues l around = some (loop, around')) : .body loop :: around' <:+ around := by
+  induction around with
+  | nil => cases h
+  | cons f around ih =>
+    cases f with
+    | body =>
+      simp only [continues] at h
+      split at h
+      · cases h; exact List.suffix_rfl
+      · exact (ih h).trans (List.suffix_cons _ _)
+    | _ => exact (ih h).trans (List.suffix_cons _ _)
+
+theorem catches_part {around around' : List (Frame Op Ask)} {x : Option Place} {handler : List (Stmt Op Ask)} (h : catches around = some (x, handler, around')) :
+    .try x handler :: around' <:+ around := by
+  induction around with
+  | nil => cases h
+  | cons f around ih =>
+    cases f with
+    | «try» => cases h; exact List.suffix_rfl
+    | _ => exact (ih h).trans (List.suffix_cons _ _)
+
+theorem write_other {v : Vars M} {x : Option Place} {a : Option M.Value} {y : Nat} (h : y ∉ placeList x) : Tree.write v x a y = v y := by
   cases x with
   | none => rfl
   | some x => simp only [placeList, List.mem_singleton] at h; exact ite_eq_right h
 
-theorem again_less (l : Loop M.Op M.Ask) (around : List (Frame M.Op M.Ask)) (v : Vars M) (hl : (stmtsBlocks l.body).isEmpty = true ∧ stmtsFlat l.body = true)
-    (ha : framesFlat around = true) : Less (framesBlocks around) (openBlocks around) (loopWrites l ++ framesWrites around) v (l.again around v) := by
-  have hb : stmtsBlocks l.body = [] := List.isEmpty_iff.1 hl.1
+/-- Only what is around goes on. -/
+theorem rest_less {around : List (Frame M.Op M.Ask)} (v : Vars M) (ha : framesFlat around = true) : LessOf around v (.inside (.stmts []) around v) :=
+  ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
+
+theorem again_less (l : Loop M.Op M.Ask) (around : List (Frame M.Op M.Ask)) (v : Vars M) (ha : framesFlat (.body l :: around) = true) :
+    LessOf (.body l :: around) v (l.again around v) := by
+  obtain ⟨hl, ha⟩ := framesFlat_cons.1 ha
+  simp only [frameFlat, Bool.and_eq_true] at hl
   unfold Loop.again
   split
   · next u hu =>
-    refine ⟨by simp [nowBlocks, framesBlocks, frameBlocks, hb], ⟨rfl, framesFlat_cons.2 ⟨by simp [frameFlat, hl.1, hl.2], ha⟩⟩, .refl _, fun x hx => ?_, fun _ _ => rfl⟩
+    refine ⟨by exact .refl _, ⟨rfl, framesFlat_cons.2 ⟨by simp [frameFlat, hl.1, hl.2], ha⟩⟩, .refl _, fun x hx => ?_, fun _ _ => rfl⟩
     simp only [nowWrites, framesWrites, frameWrites, loopWrites, hu, List.mem_append] at hx ⊢
     rcases hx with hx | hx | hx
     · exact .inl (.inr (.inl hx))
     · exact .inl hx
     · exact .inr hx
   · next hu =>
-    refine ⟨by simp [nowBlocks, framesBlocks, frameBlocks, hb], ⟨rfl, framesFlat_cons.2 ⟨by simp [frameFlat, hl.1, hl.2], ha⟩⟩, .refl _, fun x hx => ?_, fun _ _ => rfl⟩
+    refine ⟨by exact .refl _, ⟨rfl, framesFlat_cons.2 ⟨by simp [frameFlat, hl.1, hl.2], ha⟩⟩, .refl _, fun x hx => ?_, fun _ _ => rfl⟩
     simp only [nowWrites, framesWrites, frameWrites, loopWrites, List.mem_append] at hx ⊢
     rcases hx with hx | hx | hx
     · exact .inl (.inl hx)
     · exact .inl hx
     · exact .inr hx
 
-theorem done_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (ha : framesFlat around = true) : LessOf around v (done v around) := by
-  induction around with
-  | nil => trivial
-  | cons f around ih =>
-    have hf := (framesFlat_cons.1 ha).1
-    replace ha := (framesFlat_cons.1 ha).2
-    have rest := (ih ha).cons (f := f)
-    cases f with
-    | stmts rest => exact ⟨.refl _, ⟨hf, ha⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
-    | body l =>
-      simp only [frameFlat, Bool.and_eq_true] at hf
-      exact (again_less l around v hf ha).mono (List.sublist_append_right _ _) (.refl _) fun _ hx => hx
-    | label _ | switch | «try» _ _ => exact rest
-    | scope s =>
-      unfold done
-      split
-      · exact rest
-      · split
-        · trivial
-        · split
-          · split <;> trivial
-          · exact rest
-    | _ => trivial
+theorem choose_goes {ask : M.Ask} {a : Option M.Value} {y n p : At M} (h : choose ask a y n = .goes p) : p = y ∨ p = n := by
+  unfold choose at h
+  split at h <;> cases h
+  split
+  · exact .inl rfl
+  · exact .inr rfl
 
-theorem give_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : M.Value) (short : Bool) (ha : framesFlat around = true) : LessOf around v (give short a v around) := by
-  induction around generalizing v a short with
-  | nil => trivial
-  | cons f around ih =>
-    have hf := (framesFlat_cons.1 ha).1
-    replace ha := (framesFlat_cons.1 ha).2
+theorem done_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (ha : framesFlat around = true) {p : At M} (h : done v around = .goes p) : LessOf around v p := by
+  cases around with
+  | nil => cases h
+  | cons f around =>
+    obtain ⟨hf, hr⟩ := framesFlat_cons.1 ha
+    have rest := (rest_less v hr).part (List.suffix_cons f around)
+    cases f with
+    | stmts rest => cases h; exact ⟨.refl _, ⟨hf, hr⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
+    | body l => cases h; exact again_less l around v ha
+    | label _ | switch | «try» _ _ => cases h; exact rest
+    | scope s =>
+      simp only [done] at h
+      cases hs : s.earlyReturn with
+      | none => rw [hs] at h; cases h; exact rest
+      | some r =>
+        rw [hs] at h
+        rcases choose_goes h with rfl | rfl
+        · exact ⟨List.nil_sublist _, ⟨rfl, rfl⟩, List.nil_sublist _, fun _ hx => (by cases hx), fun _ _ => rfl⟩
+        · exact rest
+    | _ => cases h
+
+theorem give_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : Option M.Value) (short : Bool) (ha : framesFlat around = true) {p : At M}
+    (h : give short a v around = .goes p) : LessOf around v p := by
+  cases around with
+  | nil => cases h
+  | cons f around =>
+    obtain ⟨hf, hr⟩ := framesFlat_cons.1 ha
+    clear ha
     cases f with
     | assign x rest =>
-      refine ⟨.refl _, ⟨hf, ha⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
+      cases h
+      refine ⟨.refl _, ⟨hf, hr⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
       · simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢; exact hy.imp_left .inr
       · simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
     | before x rest u =>
-      refine ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
+      cases h
+      refine ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
       · simp only [framesWrites, frameWrites, nowWrites, valueWrites, List.mem_append] at hy ⊢; exact hy.imp_left .inr
       · simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
     | logical ask right =>
-      unfold give
-      split
-      · exact (ih v a false ha).cons
-      · exact ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
+      rcases choose_goes h with rfl | rfl
+      · exact ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun _ hx => List.mem_append_right _ hx, fun _ _ => rfl⟩
+      · exact ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
     | conditional ask yes no =>
-      refine ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩
-      simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢
-      split at hy
+      rcases choose_goes h with rfl | rfl <;> refine ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩ <;>
+        simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢
       · exact hy.imp_left .inl
       · exact hy.imp_left .inr
     | optional ask x rest =>
-      have after {p : At M} (h : LessOf around (Tree.write v x a) p) : LessOf (.optional ask x rest :: around) v p := by
-        have h := h.cons (f := .optional ask x rest)
-        cases p with
-        | inside =>
-          refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, fun y hy => (h.2.2.2.2 y hy).trans (write_other fun h => hy ?_)⟩
-          simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
-        | _ => trivial
-      unfold give
-      split
-      · exact (ih v a true ha).cons
-      · split
-        · refine ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
+      simp only [give] at h
+      split at h
+      · cases h; exact ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun _ hx => List.mem_append_right _ hx, fun _ _ => rfl⟩
+      · rcases choose_goes h with rfl | rfl
+        · refine ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
           · simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢; exact hy.imp_left .inr
           · simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
-        · exact after (ih _ _ true ha)
+        · refine ⟨.refl _, ⟨rfl, hr⟩, .refl _, fun y hy => List.mem_append_right _ hy, fun y hy => write_other fun h => hy ?_⟩
+          simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
     | init l | update l =>
-      refine ⟨by exact .refl _, ⟨rfl, framesFlat_cons.2 ⟨hf, ha⟩⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩
+      cases h
+      refine ⟨by exact .refl _, ⟨rfl, framesFlat_cons.2 ⟨hf, hr⟩⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩
       simp only [framesWrites, frameWrites, loopWrites, nowWrites, List.mem_append] at hy ⊢
       rcases hy with hy | hy | hy
       · exact .inl (.inl hy)
@@ -493,57 +592,34 @@ theorem give_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : M.Value) 
     | test l =>
       simp only [frameFlat, Bool.and_eq_true] at hf
       have hb : stmtsBlocks l.body = [] := List.isEmpty_iff.1 hf.1
-      unfold give
-      split
-      · refine ⟨by simp [nowBlocks, framesBlocks, frameBlocks, hb], ⟨hf.2, framesFlat_cons.2 ⟨by simp [frameFlat, hf.1, hf.2], ha⟩⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩
+      rcases choose_goes h with rfl | rfl
+      · refine ⟨by simp [nowBlocks, framesBlocks, frameBlocks, hb], ⟨hf.2, framesFlat_cons.2 ⟨by simp [frameFlat, hf.1, hf.2], hr⟩⟩, .refl _, fun y hy => ?_, fun _ _ => rfl⟩
         simp only [framesWrites, frameWrites, loopWrites, nowWrites, List.mem_append] at hy ⊢
         rcases hy with hy | hy | hy
         · exact .inl (.inr (.inr hy))
         · exact .inl hy
         · exact .inr hy
-      · exact (done_less around v ha).cons
-    | _ => trivial
+      · exact (rest_less v hr).part (List.suffix_cons _ _)
+    | _ => cases h
 
-theorem throws_less (around : List (Frame M.Op M.Ask)) (v : Vars M) (a : M.Value) (ha : framesFlat around = true) : LessOf around v (throws a v around) := by
-  induction around with
-  | nil => trivial
-  | cons f around ih =>
-    have hf := (framesFlat_cons.1 ha).1
-    replace ha := (framesFlat_cons.1 ha).2
-    cases f with
-    | «try» x handler =>
-      refine ⟨.refl _, ⟨hf, ha⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩
-      · simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢; exact hy.imp_left .inr
-      · simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
-    | _ => exact (ih ha).cons
+/-- When something is thrown, the handler is a part of what is around. -/
+theorem catches_less {around around' : List (Frame M.Op M.Ask)} {x : Option Place} {handler : List (Stmt M.Op M.Ask)} (v : Vars M) (a : Option M.Value)
+    (ha : framesFlat around = true) (h : catches around = some (x, handler, around')) : LessOf around v (.inside (.stmts handler) around' (write v x a)) := by
+  have hs := catches_part h
+  obtain ⟨hf, hr⟩ := framesFlat_cons.1 (framesFlat_part ha hs)
+  refine LessOf.part (around' := .try x handler :: around') ⟨.refl _, ⟨hf, hr⟩, .refl _, fun y hy => ?_, fun y hy => write_other fun h => hy ?_⟩ hs
+  · simp only [framesWrites, frameWrites, nowWrites, List.mem_append] at hy ⊢; exact hy.imp_left .inr
+  · simp only [framesWrites, frameWrites, List.mem_append]; exact .inl (.inl h)
 
-theorem breaks_less (label : Option Nat) (around : List (Frame M.Op M.Ask)) (v : Vars M) (ha : framesFlat around = true) : LessOf around v (breaks label v around) := by
-  induction around with
-  | nil => trivial
-  | cons f around ih =>
-    replace ha := (framesFlat_cons.1 ha).2
-    cases f with
-    | label l | switch | body l =>
-      unfold breaks
-      split
-      · exact (done_less around v ha).cons
-      · exact (ih ha).cons
-    | _ => exact (ih ha).cons
+theorem breaks_less {label : Option Nat} {around around' : List (Frame M.Op M.Ask)} (v : Vars M) (ha : framesFlat around = true) (h : breaks label around = some around') :
+    LessOf around v (.inside (.stmts []) around' v) := by
+  obtain ⟨f, hs⟩ := breaks_part h
+  have hs := (List.suffix_cons f around').trans hs
+  exact (rest_less v (framesFlat_part ha hs)).part hs
 
-theorem continues_less (label : Option Nat) (around : List (Frame M.Op M.Ask)) (v : Vars M) (ha : framesFlat around = true) : LessOf around v (continues label v around) := by
-  induction around with
-  | nil => trivial
-  | cons f around ih =>
-    have hf := (framesFlat_cons.1 ha).1
-    replace ha := (framesFlat_cons.1 ha).2
-    cases f with
-    | body l =>
-      simp only [frameFlat, Bool.and_eq_true] at hf
-      unfold continues
-      split
-      · exact (again_less l around v hf ha).mono (List.sublist_append_right _ _) (.refl _) fun _ hx => hx
-      · exact (ih ha).cons
-    | _ => exact (ih ha).cons
+theorem continues_less {label : Option Nat} {around around' : List (Frame M.Op M.Ask)} {loop : Loop M.Op M.Ask} (v : Vars M) (ha : framesFlat around = true)
+    (h : continues label around = some (loop, around')) : LessOf around v (loop.again around' v) :=
+  (again_less loop around' v (framesFlat_part ha (continues_part h))).part (continues_part h)
 
 theorem stmtsBlocks_append (xs ys : List (Stmt Op Ask)) : stmtsBlocks (xs ++ ys) = stmtsBlocks xs ++ stmtsBlocks ys := by
   induction xs with
@@ -575,41 +651,33 @@ theorem cases_flat (cases : List (Case Op Ask)) : stmtsFlat (cases.flatMap Case.
   | nil => rfl
   | cons c cases ih => obtain ⟨t, b⟩ := c; simp only [List.flatMap_cons, stmtsFlat_append, casesFlat, ih]
 
+/-- Some statements of a `switch`. -/
+def CasePart (cases : List (Case Op Ask)) (body : List (Stmt Op Ask)) : Prop :=
+  (stmtsBlocks body).Sublist (casesBlocks cases) ∧ (casesFlat cases = true → stmtsFlat body = true) ∧ ∀ x ∈ stmtsWrites body, x ∈ casesWrites cases
+
 /-- What a `switch` goes on with is a part of it. -/
-theorem pick_part (v : Vars M) (ask : M.Ask) (a : M.Value) (cases : List (Case M.Op M.Ask)) (otherwise body : List (Stmt M.Op M.Ask))
-    (h : pick v ask a otherwise cases = some body) : body = otherwise ∨
-      (stmtsBlocks body).Sublist (casesBlocks cases) ∧ (casesFlat cases = true → stmtsFlat body = true) ∧ ∀ x ∈ stmtsWrites body, x ∈ casesWrites cases := by
-  have all (t : Option Place) (b : List (Stmt M.Op M.Ask)) (cases : List (Case M.Op M.Ask)) : (stmtsBlocks (b ++ cases.flatMap Case.body)).Sublist (casesBlocks (⟨t, b⟩ :: cases)) ∧
-      (casesFlat (⟨t, b⟩ :: cases) = true → stmtsFlat (b ++ cases.flatMap Case.body) = true) ∧
-      ∀ x ∈ stmtsWrites (b ++ cases.flatMap Case.body), x ∈ casesWrites (⟨t, b⟩ :: cases) := by
+theorem arms_part (cases : List (Case Op Ask)) : CasePart cases (Case.default cases) ∧ ∀ a ∈ Case.arms cases, CasePart cases a.2 := by
+  have all (t : Option Place) (b : List (Stmt Op Ask)) (cases : List (Case Op Ask)) : CasePart (⟨t, b⟩ :: cases) (b ++ cases.flatMap Case.body) := by
+    unfold CasePart
     rw [stmtsBlocks_append, cases_blocks, stmtsFlat_append, cases_flat, stmtsWrites_append, cases_writes]
     exact ⟨.refl _, id, fun _ h => h⟩
-  induction cases generalizing otherwise with
-  | nil => cases h; exact .inl rfl
+  have more (t : Option Place) (b : List (Stmt Op Ask)) {cases : List (Case Op Ask)} {body : List (Stmt Op Ask)} (h : CasePart cases body) : CasePart (⟨t, b⟩ :: cases) body := by
+    refine ⟨h.1.trans (List.sublist_append_right _ _), fun hf => h.2.1 ?_, fun x hx => List.mem_append_right _ (h.2.2 x hx)⟩
+    simp only [casesFlat, Bool.and_eq_true] at hf
+    exact hf.2
+  induction cases with
+  | nil => exact ⟨⟨.refl _, id, fun _ h => h⟩, fun a ha => by cases ha⟩
   | cons c cases ih =>
     obtain ⟨t, b⟩ := c
-    have more {body : List (Stmt M.Op M.Ask)} (h : (stmtsBlocks body).Sublist (casesBlocks cases) ∧ (casesFlat cases = true → stmtsFlat body = true) ∧
-        ∀ x ∈ stmtsWrites body, x ∈ casesWrites cases) : (stmtsBlocks body).Sublist (casesBlocks (⟨t, b⟩ :: cases)) ∧
-          (casesFlat (⟨t, b⟩ :: cases) = true → stmtsFlat body = true) ∧ ∀ x ∈ stmtsWrites body, x ∈ casesWrites (⟨t, b⟩ :: cases) := by
-      refine ⟨h.1.trans (List.sublist_append_right _ _), fun hf => h.2.1 ?_, fun x hx => List.mem_append_right _ (h.2.2 x hx)⟩
-      simp only [casesFlat, Bool.and_eq_true] at hf
-      exact hf.2
     cases t with
-    | none =>
-      rcases ih _ h with rfl | h
-      · exact .inr (all none b cases)
-      · exact .inr (more h)
+    | none => exact ⟨all none b cases, fun a ha => more none b (ih.2 a ha)⟩
     | some x =>
-      unfold pick at h
-      cases hx : v x.decl with
-      | none => rw [hx] at h; cases h
-      | some w =>
-        simp only [hx, Option.bind_some] at h
-        split at h
-        · cases h; exact .inr (all (some x) b cases)
-        · exact (ih _ h).imp_right more
+      refine ⟨more _ b ih.1, fun a ha => ?_⟩
+      rcases List.mem_cons.1 ha with rfl | ha
+      · exact all (some x) b cases
+      · exact more _ b (ih.2 a ha)
 
-theorem labeled_blocks (l : Option Label) (around : List (Frame M.Op M.Ask)) : framesBlocks (labeled l around) = framesBlocks around ∧
+theorem labeled_blocks (l : Option Label) (around : List (Frame Op Ask)) : framesBlocks (labeled l around) = framesBlocks around ∧
     framesFlat (labeled l around) = framesFlat around ∧ openBlocks (labeled l around) = openBlocks around ∧ framesWrites (labeled l around) = framesWrites around := by
   unfold labeled
   split <;> exact ⟨rfl, rfl, rfl, rfl⟩
@@ -621,31 +689,44 @@ theorem terminal_less (label : Option Label) (around : List (Frame M.Op M.Ask)) 
   have frames {p : At M} (h : LessOf around v p) : Less (terminalBlocks u ++ framesBlocks around) (openBlocks around) (terminalWrites u ++ framesWrites around) v p :=
     h.mono (List.sublist_append_right _ _) (.refl _) fun _ hx => List.mem_append_right _ hx
   cases u with
-  | «break» l how => cases how with
-    | implicit => cases h; exact frames (done_less around v ha)
-    | labeled | unlabeled => cases h; exact frames (breaks_less _ around v ha)
-  | «continue» l how => cases how with
-    | implicit => cases h; exact frames (done_less around v ha)
-    | labeled | unlabeled => cases h; exact frames (continues_less _ around v ha)
+  | «break» l how =>
+    have left {label : Option Nat} (h : (match breaks label around with | some around => .goes (.inside (.stmts []) around v) | none => .stops : Turn M (At M)) = .goes p) : LessOf around v p := by
+      cases hb : breaks label around with
+      | some a => rw [hb] at h; cases h; exact breaks_less v ha hb
+      | none => rw [hb] at h; cases h
+    cases how with
+    | implicit => cases h; exact frames (rest_less v ha)
+    | labeled | unlabeled => exact frames (left h)
+  | «continue» l how =>
+    have left {label : Option Nat} (h : (match continues label around with | some (loop, around) => .goes (loop.again around v) | none => .stops : Turn M (At M)) = .goes p) :
+        LessOf around v p := by
+      cases hb : continues label around with
+      | some a => rw [hb] at h; cases h; exact continues_less v ha hb
+      | none => rw [hb] at h; cases h
+    cases how with
+    | implicit => cases h; exact frames (rest_less v ha)
+    | labeled | unlabeled => exact frames (left h)
   | «return» x =>
     simp only [Terminal.turn] at h
     split at h <;> cases h
   | throw x =>
     simp only [Terminal.turn] at h
-    split at h
-    · cases h; exact frames (throws_less around v _ ha)
-    · cases h
+    cases hc : catches around with
+    | some a => rw [hc] at h; cases h; exact frames (catches_less v _ ha hc)
+    | none => rw [hc] at h; simp only at h; split at h <;> cases h
   | switch ask x cases =>
     simp only [Terminal.turn] at h
     split at h
     · next body hp =>
       cases h
       obtain ⟨a, _, hp⟩ := Option.bind_eq_some_iff.1 hp
-      have hpart : (stmtsBlocks body).Sublist (casesBlocks cases) ∧ stmtsFlat body = true ∧ ∀ x ∈ stmtsWrites body, x ∈ casesWrites cases := by
-        rcases pick_part v ask a cases [] body hp with rfl | ⟨h₁, h₂, h₃⟩
-        · exact ⟨List.nil_sublist _, rfl, fun _ hx => by cases hx⟩
-        · exact ⟨h₁, h₂ hu, h₃⟩
-      refine ⟨?_, ⟨hpart.2.1, framesFlat_cons.2 ⟨rfl, hl₂.trans ha⟩⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
+      obtain ⟨hd, hr⟩ := arms_part cases
+      have hpart : CasePart cases body := by
+        rcases pick_mem _ _ _ _ _ _ hp with rfl | ⟨y, hy⟩
+        · exact hd
+        · obtain ⟨q, hq, e⟩ := List.mem_map.1 hy
+          cases e; exact hr q hq
+      refine ⟨?_, ⟨hpart.2.1 hu, framesFlat_cons.2 ⟨rfl, hl₂.trans ha⟩⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
       · simp only [nowBlocks, framesBlocks, frameBlocks, hl₁, List.nil_append, terminalBlocks]
         exact hpart.1.append (.refl _)
       · show (openBlocks (labeled label around)).Sublist _; rw [hl₃]; exact .refl _
@@ -709,33 +790,22 @@ theorem terminal_less (label : Option Label) (around : List (Frame M.Op M.Ask)) 
     · exact .inl (.inr hy)
     · exact .inr hy
   | «if» ask x yes no =>
-    simp only [Terminal.turn] at h
-    split at h
-    · cases h
-      have hb : terminalBlocks (Terminal.if ask x yes no) = stmtsBlocks yes ++ stmtsBlocks (no.getD []) := by cases no <;> rfl
-      have hw : terminalWrites (Terminal.if ask x yes no) = stmtsWrites yes ++ stmtsWrites (no.getD []) := by cases no <;> rfl
-      have hf : stmtsFlat yes = true ∧ stmtsFlat (no.getD []) = true := by
-        cases no with
-        | none => simp only [terminalFlat, Bool.and_eq_true] at hu; exact ⟨hu.1, rfl⟩
-        | some n => simp only [terminalFlat, Bool.and_eq_true] at hu; exact hu
-      rw [hb, hw]
-      refine ⟨?_, ⟨?_, hl₂.trans ha⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
-      · rw [hl₁]
-        refine .append ?_ (.refl _)
-        simp only [nowBlocks]
-        split
-        · exact List.sublist_append_left _ _
-        · exact List.sublist_append_right _ _
-      · simp only [nowFlat]; split
-        · exact hf.1
-        · exact hf.2
+    have hb : terminalBlocks (Terminal.if ask x yes no) = stmtsBlocks yes ++ stmtsBlocks (no.getD []) := by cases no <;> rfl
+    have hw : terminalWrites (Terminal.if ask x yes no) = stmtsWrites yes ++ stmtsWrites (no.getD []) := by cases no <;> rfl
+    have hf : stmtsFlat yes = true ∧ stmtsFlat (no.getD []) = true := by
+      cases no with
+      | none => simp only [terminalFlat, Bool.and_eq_true] at hu; exact ⟨hu.1, rfl⟩
+      | some n => simp only [terminalFlat, Bool.and_eq_true] at hu; exact hu
+    rw [hb, hw]
+    rcases choose_goes h with rfl | rfl
+    · refine ⟨?_, ⟨hf.1, hl₂.trans ha⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
+      · rw [hl₁]; exact (List.sublist_append_left _ _).append (.refl _)
       · rw [hl₃]; exact .refl _
-      · simp only [nowWrites, hl₄, List.mem_append] at hy ⊢
-        refine hy.imp_left fun hy => ?_
-        split at hy
-        · exact .inl hy
-        · exact .inr hy
-    · cases h
+      · simp only [nowWrites, hl₄, List.mem_append] at hy ⊢; exact hy.imp_left .inl
+    · refine ⟨?_, ⟨hf.2, hl₂.trans ha⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
+      · rw [hl₁]; exact (List.sublist_append_right _ _).append (.refl _)
+      · rw [hl₃]; exact .refl _
+      · simp only [nowWrites, hl₄, List.mem_append] at hy ⊢; exact hy.imp_left .inr
   | label b =>
     cases h
     refine ⟨?_, ⟨hu, hl₂.trans ha⟩, ?_, fun y hy => ?_, fun _ _ => rfl⟩
@@ -750,10 +820,10 @@ theorem terminal_less (label : Option Label) (around : List (Frame M.Op M.Ask)) 
     · show (openBlocks (labeled label around)).Sublist _; rw [hl₃]; exact .refl _
     · simpa only [nowWrites, framesWrites, frameWrites, hl₄, terminalWrites, List.append_assoc] using hy
 
-theorem act_writes (a : Action M.Op) {v v' : Vars M} {x : M.Value} (h : a.act Place.decl v = .gives x v') {y : Nat} (hy : y ∉ actionWrites a) : v' y = v y := by
+theorem act_writes (a : Action M.Op) {v v' : Vars M} {x : Option M.Value} (h : a.act Place.decl v = .gives x v') {y : Nat} (hy : y ∉ actionWrites a) : v' y = v y := by
   cases a with
-  | load z => simp only [Action.act] at h; split at h <;> cases h; rfl
-  | store k z w => simp only [Action.act] at h; split at h <;> cases h; exact ite_eq_right (by simpa [actionWrites] using hy)
+  | load z => cases h; rfl
+  | store k z w => cases h; exact ite_eq_right (by simpa [actionWrites] using hy)
   | declare k z => cases h; exact ite_eq_right (by simpa [actionWrites] using hy)
   | op => simp only [Action.act] at h; split at h <;> cases h
 
@@ -767,19 +837,18 @@ theorem setAll_other (xs : List Nat) {y : Nat} (hy : y ∉ xs) : ∀ (v : Vars M
     rw [ih hy.2]
     exact ite_eq_right hy.1
 
-theorem finish_writes (a : Action M.Op) (v : Vars M) (x : M.Value) {y : Nat} (hy : y ∉ actionWrites a) : (a.finish Place.decl v x).2 y = v y := by
-  unfold Action.finish
-  split
-  · split
-    · rfl
-    · exact setAll_other _ hy _ _
-  · rfl
+theorem finish_writes (xs : List Nat) (v : Vars M) (x : M.Value) {y : Nat} (hy : y ∉ xs) : (v.finish x xs).2 y = v y := by
+  cases xs with
+  | nil => rfl
+  | cons z xs => exact setAll_other _ hy _ _
+
+theorem targets_writes (a : Action Op) : a.targets.map Place.decl = actionWrites a := by cases a <;> rfl
 
 /-- What is left at a place. -/
-def codeBlocks (now : Tree.Now Op Ask) (around : List (Frame Op Ask)) : List (Scope Ask × List (Stmt Op Ask)) := nowBlocks now ++ framesBlocks around
-def codeWrites (now : Tree.Now Op Ask) (around : List (Frame Op Ask)) : List Nat := nowWrites now ++ framesWrites around
+def codeBlocks (now : Tree.Now M) (around : List (Frame M.Op M.Ask)) : List (Scope M.Ask × List (Stmt M.Op M.Ask)) := nowBlocks now ++ framesBlocks around
+def codeWrites (now : Tree.Now M) (around : List (Frame M.Op M.Ask)) : List Nat := nowWrites now ++ framesWrites around
 
-theorem LessOf.code {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v v' : Vars M} {p : At M} (h : LessOf around v' p)
+theorem LessOf.code {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v v' : Vars M} {p : At M} (h : LessOf around v' p)
     (hv : ∀ y, y ∉ nowWrites now → v' y = v y) : Less (codeBlocks now around) (openBlocks around) (codeWrites now around) v p := by
   have h := h.mono (List.sublist_append_right (nowBlocks now) _) (.refl _) fun _ hx => List.mem_append_right (nowWrites now) hx
   cases p with
@@ -787,13 +856,14 @@ theorem LessOf.code {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask
   | _ => trivial
 
 /-- After a turn less is left, or the function is at the beginning of a block. -/
-theorem turn_less {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} {p : At M} (hn : nowFlat now = true) (ha : framesFlat around = true)
+theorem turn_less {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} {p : At M} (hn : nowFlat now = true) (ha : framesFlat around = true)
     (h : turn (.inside now around v) = .goes p) :
     (∃ s body rest, now = .stmts (.scope s body :: rest) ∧ p = .inside (.stmts body) (.scope s :: .stmts rest :: around) v) ∨
       Less (codeBlocks now around) (openBlocks around) (codeWrites now around) v p := by
   cases now with
+  | given short a => exact .inr ((give_less around v a short ha h).code fun _ _ => rfl)
   | stmts ss => cases ss with
-    | nil => cases h; exact .inr ((done_less around v ha).code fun _ _ => rfl)
+    | nil => exact .inr ((done_less around v ha h).code fun _ _ => rfl)
     | cons s rest =>
       have hn : stmtFlat s = true ∧ stmtsFlat rest = true := by simpa only [nowFlat, stmtsFlat, Bool.and_eq_true] using hn
       cases s with
@@ -822,7 +892,10 @@ theorem turn_less {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)}
     | action a =>
       simp only [turn] at h
       split at h
-      · next x v' ht => cases h; exact .inr ((give_less around v' x false ha).code fun y hy => act_writes a ht hy)
+      · next x v' ht =>
+        cases h
+        have : LessOf around v' (.inside (.given false x) around v') := ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩
+        exact .inr (this.code fun y hy => act_writes a ht hy)
       · cases h
       · cases h
     | logical ask l r =>
@@ -857,14 +930,20 @@ theorem turn_less {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)}
       · exact .inl (.inr hy)
       · exact .inr hy
 
-theorem after_less {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v : Vars M} (ha : framesFlat around = true) (e : End M.Value) :
+theorem after_less {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (ha : framesFlat around = true) (e : End M.Value) :
     Less (codeBlocks now around) (openBlocks around) (codeWrites now around) v (after (.inside now around v) e) := by
   cases now with
-  | stmts => cases e <;> trivial
+  | stmts | given => cases e <;> trivial
   | value u => cases u with
     | action a => cases e with
-      | value x => exact (give_less around _ _ false ha).code fun y hy => finish_writes a v x hy
-      | thrown x => exact (throws_less around v x ha).code fun _ _ => rfl
+      | value x =>
+        refine LessOf.code (now := .value (.action a)) (v' := (v.finish x (a.targets.map Place.decl)).2) ⟨.refl _, ⟨rfl, ha⟩, .refl _, fun _ hx => hx, fun _ _ => rfl⟩ fun y hy => ?_
+        exact finish_writes _ v x (by rw [targets_writes]; exact hy)
+      | thrown x =>
+        show Less _ _ _ v (match catches around with | some (x', handler, around) => .inside (.stmts handler) around (write v x' x) | none => .ends (.thrown x))
+        cases hc : catches around with
+        | some p => exact (catches_less v (some x) ha hc).code fun _ _ => rfl
+        | none => trivial
     | _ => cases e <;> trivial
 
 end ReactCompiler.Blocks

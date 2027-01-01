@@ -60,9 +60,15 @@ theorem Maybe.mono {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b
   | none => exact .none
   | some hab => exact .some (h _ _ hab)
 
+theorem NowRel.mono {R S : M.Value → M.Value → Prop} (h : ∀ a b, R a b → S a b) {now now' : Tree.Now M} (hn : NowRel R now now') : NowRel S now now' := by
+  cases hn with
+  | stmts => exact .stmts
+  | value => exact .value
+  | given hab => exact .given (hab.mono h)
+
 theorem AtRel.mono {R S : M.Value → M.Value → Prop} (h : ∀ a b, R a b → S a b) {p q : At M} (hp : AtRel R p q) : AtRel S p q := by
   cases hp with
-  | inside hv => exact .inside fun x hx => (hv x hx).mono h
+  | inside hn hv => exact .inside (hn.mono h) fun x hx => (hv x hx).mono h
   | ends he => exact .ends (he.mono h)
   | stops => exact .stops
 
@@ -203,7 +209,7 @@ theorem step_moved {s : mem.Ref → mem.Ref} {V : mem.Ref → Prop} {c d c' : Co
       cases hst with
       | @calls s' _ _ _ w he hf hw =>
         obtain ⟨hwu, hvs, hwg⟩ := hF.calls_whole hu hn
-        refine ⟨_, s', rfl, he, .function (.inside ?_) hf hwu he.apart (.cons (.instr hw hwg) (LayerMoved.later hF (has hn rfl) he.same hb))⟩
+        refine ⟨_, s', rfl, he, .function (.stmts ?_) hf hwu he.apart (.cons (.instr hw hwg) (LayerMoved.later hF (has hn rfl) he.same hb))⟩
         exact VarsRel.setAll _ (fun _ _ => .none) (moved_pairs.2 ⟨rfl, hvs⟩)
     | ends e u =>
       rw [hn] at h hst

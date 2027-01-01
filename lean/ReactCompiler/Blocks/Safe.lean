@@ -63,12 +63,12 @@ theorem safe (hwhole : F.whole g₀) : Safe mem L g₀ P (remembering near Eq P)
       obtain ⟨k, hw⟩ := hw
       rw [hw] at hst
       cases hst with
-      | needs hs hg => exact .inl ⟨(a, o), m, _, .here, .waits ⟨_, hs⟩, .waits hg⟩
+      | needs hs hg => exact .inl ⟨(a, o), m, _, .here, .waits ⟨_, hs⟩, .waits (hL.going_asks hg)⟩
       | stops hs => exact .inr (stop hs)
     | ended he =>
       rw [show step P b.1 = _ from he] at hst
       cases hst with
-      | ended hs he hw => exact .inl ⟨(a, o), _, _, .here, .ended ⟨(a, o), .nothing, hs⟩, .ended he hw⟩
+      | ended hs he hw => exact .inl ⟨(a, o), _, _, .here, .ended ⟨(a, o), .nothing, hs⟩, .ended he (hL.world_leaves hw)⟩
       | stops hs => exact .inr (stop hs)
   · obtain ⟨ℓ, m, hab⟩ := hab
     obtain ⟨a, o⟩ := a
@@ -87,7 +87,7 @@ theorem safe (hwhole : F.whole g₀) : Safe mem L g₀ P (remembering near Eq P)
       · rw [hd'] at hx; cases hx
         have hmove : Later P ((a, o), ℓ) ((a', o), ℓ) := .more .here (.gets hs ha')
         have hc := hab.common
-        refine .inl ⟨(a, o), g, m, (a', o), .here, ⟨k, hs⟩, hg, ⟨g, k, hs, ha', common_leaves hc hmove, rfl⟩, ℓ, n, ⟨hc.reach.trans P hmove, fun r hr => (hc.runs r hr).later hF hmove,
+        refine .inl ⟨(a, o), g, m, (a', o), .here, ⟨k, hs⟩, hL.going_asks hg, ⟨g, k, hs, ha', common_leaves hc hmove, rfl⟩, ℓ, n, ⟨hc.reach.trans P hmove, fun r hr => (hc.runs r hr).later hF hmove,
           hc.order, hc', ?_, hc.left.later hL (fun _ h => h) (fun _ _ h => h) hn, hc.kept⟩, ?_⟩
         · have hfns : fns a' = fns a := by
             obtain ⟨hnow, l', _, rfl⟩ := needs_now hs

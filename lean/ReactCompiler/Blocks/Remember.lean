@@ -88,10 +88,9 @@ def Caches.Gives (k : Caches M) (c : Conf (Tree.form M)) (κ : Cache M) : Prop :
 
 /-- At the beginning of a block for which the cache has an entry with the same dependencies, the function goes on after the block. `same` says what counts as the same. -/
 inductive Skips (same : M.Value → M.Value → Prop) : Conf (Tree.form M) × Caches M → Conf (Tree.form M) × Caches M → Prop where
-  | mk {f s body rest around vars w below k u κ now deps e} (hk : k.now = (u, κ) :: now) (he : κ s.id = some e) (hd : dependencies s vars = some deps)
-      (hs : Pairs same e.deps deps) :
-      Skips same (⟨.function f (.inside (.stmts (.scope s body :: rest)) around vars) w, below⟩, k)
-        (⟨.function f (done (vars.setEach (outputs s) e.gives) (.scope s :: .stmts rest :: around)) w, below⟩, k)
+  | mk {f s body rest around vars w below k u κ now deps e p} (hk : k.now = (u, κ) :: now) (he : κ s.id = some e) (hd : dependencies s vars = some deps)
+      (hs : Pairs same e.deps deps) (hp : done (vars.setEach (outputs s) e.gives) (.scope s :: .stmts rest :: around) = .goes p) :
+      Skips same (⟨.function f (.inside (.stmts (.scope s body :: rest)) around vars) w, below⟩, k) (⟨.function f p w, below⟩, k)
 
 /-- The runs of a program whose functions remember what their blocks gave. -/
 def remembering (same : M.Value → M.Value → Prop) (P : Program (Tree.form M)) : Runs M where

@@ -103,7 +103,8 @@ structure Rerun (P : Program (Tree.form M)) (mem : Memory M) (r : Ran M) (v : Va
   vars : VarsRel (Moved mem s r.world') (scopeReads r.scope) r.vars' v'
   whole : mem.Whole r.world'
 
-theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) {v : Vars M} (hv : ∀ y ∈ blockReads r.scope r.body, r.vars y = v y)
+theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) (hflat : stmtsFlat r.body = true) (hnil : stmtsBlocks r.body = []) {v : Vars M}
+    (hv : ∀ y ∈ blockReads r.scope r.body, r.vars y = v y)
     (hm : F.meets (mem.rest r.world) (mem.rest x.world))
     (later : ∀ {n v' u'}, Steps P n (bodyStart r.f r.body v x.world) (bodyEnd r.f v' u') → ∀ t, Steady P x t → mem.cell u' t = mem.cell x.world t) :
     ∃ v' u' s, Rerun P mem r v x.world v' u' s := by
@@ -120,8 +121,8 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) {
   have hapart : Apart (id : mem.Ref → mem.Ref) (mem.Has r.world) := fun _ _ _ _ h => h
   -- once as a function of its own, to see that it comes to its end
   obtain ⟨d, s₁, hd, _, hmoved⟩ := again hF (P := P) (s := id) (V := V) (c := bodyStart r.f r.body r.vars r.world) (d := bodyStart r.f r.body v x.world)
-    (.function (.inside (hvars.mono fun y hy => by
-      simp only [nowReads, framesReads, List.append_nil] at hy; exact List.mem_append_left _ hy)) hfits hr.whole hapart .nil) hV hn fun k c₁ g _ hk hg => hr.sees hk hg
+    (.function (.stmts (hvars.mono fun y hy => by
+      simp only [framesReads, List.append_nil] at hy; exact List.mem_append_left _ hy)) hfits hr.whole hapart .nil) hV hn fun k c₁ g _ hk hg => hr.sees hk hg
   obtain ⟨v', u', rfl⟩ : ∃ v' u', d = bodyEnd r.f v' u' := by
     cases hmoved with
     | function h _ _ _ hb =>
@@ -130,7 +131,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) {
       exact ⟨w, _, rfl⟩
   -- and once with the end of the block around it, to see what it gives
   have hplug (v : Vars M) (w : M.World) : Plugged [.scope r.scope] [] r.f (bodyStart r.f r.body v w) ⟨.function r.f (.inside (.stmts r.body) [.scope r.scope] v) w, []⟩ :=
-    .self (around := [])
+    .self (around := []) (.body hflat hnil v)
   have hplugged {n : Nat} {v : Vars M} {w : M.World} {v' : Vars M} {w' : M.World} (h : Steps P n (bodyStart r.f r.body v w) (bodyEnd r.f v' w')) :
       Steps P n ⟨.function r.f (.inside (.stmts r.body) [.scope r.scope] v) w, []⟩ ⟨.function r.f (.inside (.stmts []) [.scope r.scope] v') w', []⟩ := by
     obtain ⟨d', hd', hp⟩ := steps_plugged h .zero (hplug v w)
@@ -139,8 +140,8 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) {
     | above h => cases h
   obtain ⟨e, s, he, hext, hmoved⟩ := again hF (P := P) (s := id) (V := V) (c := ⟨.function r.f (.inside (.stmts r.body) [.scope r.scope] r.vars) r.world, []⟩)
     (d := ⟨.function r.f (.inside (.stmts r.body) [.scope r.scope] v) x.world, []⟩)
-    (.function (.inside (hvars.mono fun y hy => by
-      simpa only [nowReads, framesReads, frameReads, List.append_nil, blockReads] using hy)) hfits hr.whole hapart .nil) hV (hplugged hn) fun k c₁ g hk hc hg => by
+    (.function (.stmts (hvars.mono fun y hy => by
+      simpa only [framesReads, frameReads, List.append_nil, blockReads] using hy)) hfits hr.whole hapart .nil) hV (hplugged hn) fun k c₁ g hk hc hg => by
         obtain ⟨c, h₁, h₂⟩ := steps_split (Nat.le_of_lt hk) hn
         obtain ⟨c₂, h₃, hp⟩ := steps_plugged h₁ h₂ (hplug _ _)
         obtain rfl := steps_one hc h₃
@@ -160,7 +161,7 @@ theorem rerun (hF : F.Lawful) {x : Track mem} {r : Ran M} (hr : RunOK P F x r) {
     · by_cases hk : V t
       · exact hknown t hk
       · exact hext.still t ht fun a ha e => hk (by cases e; exact ha)
-    · simpa only [nowReads, stmtsReads, framesReads, frameReads, List.append_nil, List.nil_append] using hvars'
+    · simpa only [stmtsReads, framesReads, frameReads, List.append_nil, List.nil_append] using hvars'
 
 /-! ## What it has made is replaced -/
 
@@ -252,7 +253,9 @@ end
 /-! ## Places in which objects are replaced -/
 
 theorem map_code (k : M.Value → M.Value) (f : M.Fn) (p : At M) : (Code P f (p.map k) ↔ Code P f p) ∧ blocksAt (p.map k) = blocksAt p ∧ openAt (p.map k) = openAt p := by
-  cases p <;> exact ⟨Iff.rfl, rfl, rfl⟩
+  cases p with
+  | inside now => cases now <;> exact ⟨Iff.rfl, rfl, rfl⟩
+  | _ => exact ⟨Iff.rfl, rfl, rfl⟩
 
 theorem map_fns (σ : mem.Ref → mem.Ref) (b : List (Layer (Tree.form M))) : layerFns (b.map (·.on mem σ)) = (layerFns b).map fun fp => (fp.1, fp.2.map (mem.onValue σ)) := by
   induction b with
@@ -273,6 +276,10 @@ theorem CallsOK.map {ℓ : List (Ran M)} {made : M.Fn → mem.Ref → Prop} {w :
 /-- Whoever waits has none of the objects that are replaced. -/
 theorem map_layers (hL : L.Lawful) (hF : F.Lawful) {σ : mem.Ref → mem.Ref} {m n : L.Match} {u u' : M.World} (hn : L.later m n) (hh : ∀ t, mem.Has u t → mem.Has u' t)
     (hσ : ∀ t, mem.Has u t → σ t = t) {b b' : List (Layer (Tree.form M))} (h : Pairs (LayerBoth L mem m u) b b') : Pairs (LayerBoth L mem n u') (b.map (·.on mem σ)) b' := by
+  have value {a b : Option M.Value} (h : Maybe (Both L mem m u) a b) : Maybe (Both L mem n u') (a.map (mem.onValue σ)) b := by
+    cases h with
+    | none => exact .none
+    | some hab => exact .some (by rw [hab.2.same hF.value_id hσ]; exact hab.later hL hn hh)
   induction h with
   | nil => exact .nil
   | cons hl _ ih =>
@@ -281,16 +288,10 @@ theorem map_layers (hL : L.Lawful) (hF : F.Lawful) {σ : mem.Ref → mem.Ref} {m
     | @function f p q hp =>
       refine .function (p := p.map (mem.onValue σ)) ?_
       cases hp with
-      | @inside now around v w hv =>
-        refine .inside fun y hy => ?_
-        have := hv y hy
-        revert this
-        show Maybe _ (v y) (w y) → Maybe _ ((v y).map (mem.onValue σ)) (w y)
-        generalize v y = a, w y = b
-        intro this
-        cases this with
-        | none => exact .none
-        | some hab => exact .some (by rw [hab.2.same hF.value_id hσ]; exact hab.later hL hn hh)
+      | inside hnow hv => cases hnow with
+        | stmts => exact .stmts fun y hy => value (hv y hy)
+        | value => exact .value fun y hy => value (hv y hy)
+        | given hab => exact .given (value hab) fun y hy => value (hv y hy)
       | ends he =>
         cases he with
         | value hab => exact .ends (.value (by rw [hab.2.same hF.value_id hσ]; exact hab.later hL hn hh))
@@ -308,20 +309,16 @@ include hL hF hS hP hfine
 theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × Caches M} (h : Beside L F P near g₀ x m b) (hs : Skips Eq b b') :
     ∃ x' n, (reusing mem P).Plus x.1 x'.1 ∧ Beside L F P near g₀ x' n b' := by
   cases hs with
-  | @mk f s body rest around vQ w bQ k u₀ κ₀ now deps e hk he hd hsame =>
+  | @mk f s body rest around vQ w bQ k u₀ κ₀ now deps e pQ hk he hd hsame hpQ =>
   obtain ⟨⟨c, o⟩, ℓ⟩ := x
   obtain ⟨hc, hw⟩ := h
   obtain ⟨now', left⟩ := k
   simp only at hk
   subst hk
   have hconf := hc.conf
-  simp only at hconf
   cases hconf with
   | @function _ p _ u _ bP _ hp hwr hu hb =>
-  obtain ⟨v, rfl, hvars⟩ : ∃ v, p = .inside (.stmts (.scope s body :: rest)) around v ∧
-      VarsRel (Both L mem m u) (nowReads (Now.stmts (.scope s body :: rest)) ++ framesReads around) v vQ := by
-    cases hp with
-    | inside h => exact ⟨_, rfl, h⟩
+  obtain ⟨v, rfl, hvars⟩ := hp.code'
   have hout : Outside ⟨.function f (.inside (.stmts (.scope s body :: rest)) around v) u, bP⟩ := hw.resolve_right fun hw => hw.top.1 s body rest around v rfl
   obtain ⟨calls, made, kept⟩ := o
   have hcalls := hc.calls
@@ -356,7 +353,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
     have h₁ : ve y = vQ y := dependencies_eq hve (hsame ▸ hd) y hy
     have h₂ := hvars' y (depends_read hy)
     have h₃ := hvars y (by
-      simp only [nowReads, stmtsReads, stmtReads, List.mem_append]
+      simp only [stmtsReads, stmtReads, List.mem_append]
       exact .inl (.inl (.inr (depends_read hy))))
     have h₄ : r.vars' y = r.vars y := by
       obtain ⟨n, hn⟩ := hr.runs
@@ -378,14 +375,14 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
   have henter : step P (begins r.f r.scope r.body rest around v u bP) = .next ⟨.function r.f (.inside (.stmts r.body) (frames r.scope rest around) v) u, bP⟩ := rfl
   have hreal {n : Nat} {v' : Vars M} {u' : M.World} (h : Steps P n (bodyStart r.f r.body v u) (bodyEnd r.f v' u')) :
       ∃ o', Goes mem P x.1 (ends r.f r.scope rest around v' u' bP, o') ∧ o'.calls = c₀ :: cs := by
-    obtain ⟨d', o', hg, hp, extra, he, hn⟩ := goes_plugged h .zero (t := frames r.scope rest around) (below := bP) (f := r.f) (.self (around := [])) hinner
+    obtain ⟨d', o', hg, hp, extra, he, hn⟩ := goes_plugged h .zero (t := frames r.scope rest around) (below := bP) (f := r.f) (.self (around := []) (.body hfl.1.2 hnil v)) hinner
     have : extra = [] := List.length_eq_zero_iff.1 (by simpa [fns, layerFns, bodyEnd] using hn)
     subst this
     refine ⟨o', .next henter ?_, he⟩
     cases hp with
     | self => exact hg
     | above h => cases h
-  obtain ⟨v', u', s, hrun⟩ := rerun hF hr (x := x) hall hmeets fun hn t ht => by
+  obtain ⟨v', u', s, hrun⟩ := rerun hF hr hfl.1.2 hnil (x := x) hall hmeets fun hn t ht => by
     obtain ⟨o', hg, _⟩ := hreal hn
     exact ht _ (goes_later hg ℓ)
   have hrun : Rerun P mem r v u v' u' s := hrun
@@ -396,9 +393,9 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
   have hrest : mem.rest u' = mem.rest u := (hfine.made hreach rfl hn₂ hg).2
   have hwhole' : mem.Whole u' := by
     have hstart : WholeConf F (bodyStart r.f r.body v u) := by
-      refine .function (.inside fun y hy => ?_) rfl hu .nil
-      have hy : y ∈ stmtsReads r.body := by simpa only [nowReads, framesReads, List.append_nil] using hy
-      have := hvars y (by simp only [nowReads, stmtsReads, stmtReads, List.mem_append]; exact .inl (.inl (.inl hy)))
+      refine .function (.stmts fun y hy => ?_) rfl hu .nil
+      have hy : y ∈ stmtsReads r.body := by simpa only [framesReads, List.append_nil] using hy
+      have := hvars y (by simp only [stmtsReads, stmtReads, List.mem_append]; exact .inl (.inl (.inl hy)))
       revert this
       generalize v y = a, vQ y = b
       intro this
@@ -423,20 +420,10 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
     rw [← hσ] at ht ⊢
     obtain ⟨a, ha, rfl, e⟩ := back_moved (x := x) hrun ht
     rw [e]; exact ⟨hrun.new a ha, ha⟩
-  have hl₁ : Later P x ((ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ)), o'.with σ c₀ cs), ℓ) :=
-    .more .here (.replaced ho' hn₂ hg hrep hrℓ rfl rfl hmoved)
-  have hstep : step P (ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ))) =
-      .next ⟨.function r.f (done (v'.map (mem.onValue σ)) (frames r.scope rest around)) u', bP.map (·.on mem σ)⟩ := rfl
-  have hl₂ : Later P x ((⟨.function r.f (done (v'.map (mem.onValue σ)) (frames r.scope rest around)) u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs), ℓ) := hl₁.more (.step hstep)
-  have hplus : (reusing mem P).Plus x.1 (⟨.function r.f (done (v'.map (mem.onValue σ)) (frames r.scope rest around)) u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs) := by
-    refine (goes_star hg fun z hz t ht => common_leaves hc (goes_later hz ℓ) t ht).plus
-      ⟨(⟨.function r.f (done (v'.map (mem.onValue σ)) (frames r.scope rest around)) u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs),
-        ⟨(ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ)), o'.with σ c₀ cs), .objects ho' hrep .nothing, hstep, fun _ _ => rfl, rfl⟩, .here⟩
   -- and both are at the same place again
   obtain ⟨n, hn, hworld⟩ := hS.garbage hwr hu hrun.still hrest
-  have hblocks' : blocksAt (.inside (.stmts []) (frames r.scope rest around) (v'.map (mem.onValue σ))) = stmtsBlocks rest ++ framesBlocks around := rfl
-  refine ⟨((_, _), ℓ), n, hplus, ⟨hc.reach.trans P hl₂, fun r' hr' => (hc.runs r' hr').later hF hl₂, hc.order, ?_, ?_, ?_, ?_⟩, .inl ?_⟩
-  · refine .function (done_rel (both_agrees hL hF n u') _ fun y hy => ?_) hworld hwhole' (map_layers hL hF hn hgrow hold hb)
+  have hafter : VarsRel (Both L mem n u') (framesReads (frames r.scope rest around)) (v'.map (mem.onValue σ)) (vQ.setEach (outputs r.scope) e.gives) := by
+    intro y hy
     by_cases hyo : y ∈ outputs r.scope
     · rw [hgives, setEach_same _ _ hyo]
       have h₁ := hrun.vars y (outputs_read hyo)
@@ -458,7 +445,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
       show Maybe _ ((v' y).map (mem.onValue σ)) (vQ y)
       rw [steps_writes hfl.1.2 hnil hn₂ hyw]
       have := hvars y (by
-        simp only [frames, framesReads, frameReads, nowReads, stmtsReads, stmtReads, List.mem_append] at hy ⊢
+        simp only [frames, framesReads, frameReads, stmtsReads, stmtReads, List.mem_append] at hy ⊢
         rcases hy with hy | hy | hy
         · exact .inl (.inl (.inr hy))
         · exact .inl (.inr hy)
@@ -469,11 +456,32 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
       cases this with
       | none => exact .none
       | some hab => exact .some (by rw [hab.2.same hF.value_id hold]; exact hab.later hL hn hgrow)
+  have hpQ : done (vQ.setEach (outputs r.scope) e.gives) (frames r.scope rest around) = .goes pQ := hpQ
+  have hturns := done_rel (both_agrees hL hF n u') _ hafter
+  rw [hpQ] at hturns
+  generalize hpP : done (v'.map (mem.onValue σ)) (frames r.scope rest around) = y at hturns
+  cases hturns with
+  | @goes pP _ hpp =>
+  have hstep : step P (ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ))) = .next ⟨.function r.f pP u', bP.map (·.on mem σ)⟩ := step_goes hpP
+  have hpast : (o'.with σ c₀ cs).after P (ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ))) = o'.with σ c₀ cs := by
+    simp only [ends, Past.after, show (Tree.form M).turn (P r.f) (.inside (.stmts []) (frames r.scope rest around) (v'.map (mem.onValue σ))) = _ from hpP]
+  have hl₁ : Later P x ((ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ)), o'.with σ c₀ cs), ℓ) :=
+    .more .here (.replaced ho' hn₂ hg hrep hrℓ rfl rfl hmoved)
+  have hl₂ : Later P x ((⟨.function r.f pP u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs), ℓ) := by
+    have := hl₁.more (.step hstep)
+    rwa [hpast] at this
+  have hplus : (reusing mem P).Plus x.1 (⟨.function r.f pP u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs) := by
+    refine (goes_star hg fun z hz t ht => common_leaves hc (goes_later hz ℓ) t ht).plus
+      ⟨(⟨.function r.f pP u', bP.map (·.on mem σ)⟩, o'.with σ c₀ cs),
+        ⟨(ends r.f r.scope rest around (v'.map (mem.onValue σ)) u' (bP.map (·.on mem σ)), o'.with σ c₀ cs), .objects ho' hrep .nothing, hstep, fun _ _ => rfl, hpast.symm⟩, .here⟩
+  have hblocks' : blocksAt (.inside (.stmts []) (frames r.scope rest around) (v'.map (mem.onValue σ))) = stmtsBlocks rest ++ framesBlocks around := rfl
+  refine ⟨((_, _), ℓ), n, hplus, ⟨hc.reach.trans P hl₂, fun r' hr' => (hc.runs r' hr').later hF hl₂, hc.order, ?_, ?_, ?_, ?_⟩, .inl ?_⟩
+  · exact .function hpp hworld hwhole' (map_layers hL hF hn hgrow hold hb)
   · have hmade'' : ∀ f t, made f t → (o'.with σ c₀ cs).made f t := (goes_past hg).2
     have hkc := hk.later hL (ℓ' := ℓ) (fun _ h => h) hmade'' hgrow hn
     have hcode' : Code P r.f (.inside (.stmts []) (frames r.scope rest around) (v'.map (mem.onValue σ))) :=
       ⟨by rw [hblocks']; exact (List.sublist_cons_self _ _).trans hsub, rfl, framesFlat_cons.2 ⟨rfl, framesFlat_cons.2 ⟨hfl.2, hcode.2.2⟩⟩⟩
-    have hturn := hcode'.turn (p' := done (v'.map (mem.onValue σ)) (frames r.scope rest around)) rfl fun _ _ _ _ _ e => by cases e
+    have hturn := hcode'.turn (p' := pP) hpP fun _ _ _ _ _ e => by cases e
     have hks' := (hks.later hL (ℓ' := ℓ) (fun _ h => h) hmade'' hgrow hn).map (mem.onValue σ)
     rw [← map_fns] at hks'
     refine .cons (D := fun i => D i ∨ i = r.scope.id) ⟨hturn.1, fun b hb h => ?_, fun t ht => ?_, fun i e he => ?_, hkc.began, hkc.has⟩ hks'
@@ -493,7 +501,7 @@ theorem beside_skip {x : Track mem} {m : L.Match} {b b' : Conf (Tree.form M) × 
     · exact hc.kept t (by have := (goes_past hg).1; exact this ▸ ht)
     · exact ⟨r, hrℓ, (hmoved t' ht').2⟩
   · refine left_outside (P := P) (rest := rest) (around := around) (f := r.f) ⟨hfl.2, hcode.2.2⟩ (hout (r.f, _) List.mem_cons_self) (fun fp hfp => ?_)
-      (.goes (p := .ends (.value M.undefined)) trivial (.done trivial))
+      (.goes (.done hpP))
     rw [map_fns] at hfp
     obtain ⟨fp, hfp', rfl⟩ := List.mem_map.1 hfp
     obtain ⟨h₁, _, h₂⟩ := map_code (P := P) (mem.onValue σ) fp.1 fp.2

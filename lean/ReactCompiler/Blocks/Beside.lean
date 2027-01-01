@@ -142,11 +142,11 @@ theorem inner_step {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form
       | function => exact Nat.le_succ_of_le ih
       | instr => exact ih
   cases h with
-  | @self now around v w =>
+  | @self now around v w hf =>
     cases hx : turn (.inside now around v) with
     | goes p =>
       rw [step_goes hx] at hc; cases hc
-      have ho := turn_out t (now := now) (around := around) (v := v)
+      have ho := turn_out t (now := now) (around := around) (v := v) hf.2.1
       rw [hx] at ho
       generalize hy : turn (.inside now (around ++ t) v) = y at ho
       cases ho with
@@ -157,7 +157,7 @@ theorem inner_step {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form
     | runs =>
       rw [step_runs hx] at hc; cases hc
       have : (o.after P ⟨.function f (.inside now (around ++ t) v) w, below⟩) = o := by
-        simp only [Past.after, show (Tree.form M).turn (P f) (.inside now (around ++ t) v) = _ from runs_under hx]
+        simp only [Past.after, show (Tree.form M).turn (P f) (.inside now (around ++ t) v) = _ from runs_under hf.2.1 hx]
       rw [this]; exact hi
     | ends => rw [step_ends hx] at hc; cases hc
     | stops => rw [step_stops hx] at hc; cases hc
@@ -250,7 +250,7 @@ theorem InBlock.top {f : M.Fn} {p : At M} {u : M.World} {b : List (Layer (Tree.f
         cases this
       · rintro s v hl
         cases now with
-        | value => cases hl
+        | value | given => cases hl
         | stmts ss =>
           cases ss with
           | cons => cases hl
@@ -277,7 +277,7 @@ theorem InBlock.top {f : M.Fn} {p : At M} {u : M.World} {b : List (Layer (Tree.f
         | ends | stops => cases hl
         | inside now around' v' =>
           cases now with
-          | value => cases hl
+          | value | given => cases hl
           | stmts ss => cases ss with
             | cons => cases hl
             | nil => cases around' with

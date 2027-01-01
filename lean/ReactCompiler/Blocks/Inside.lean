@@ -13,18 +13,51 @@ open Tree
 
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
+/-! ## Code without blocks -/
+
+/-- There is no block in the code that is left. -/
+def FreeAt (p : At M) : Prop := blocksAt p = [] ∧ openAt p = [] ∧ match p with
+  | .inside now around _ => nowFlat now = true ∧ framesFlat around = true
+  | _ => True
+
+theorem FreeAt.less {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v v₀ : Vars M} {W : List Nat} {p : At M} (h : FreeAt (.inside now around v))
+    (hl : Less (codeBlocks now around) (openBlocks around) W v₀ p) : FreeAt p := by
+  cases p with
+  | inside => exact ⟨List.sublist_nil.1 (h.1 ▸ hl.1), List.sublist_nil.1 (h.2.1 ▸ hl.2.2.1), hl.2.1⟩
+  | _ => exact ⟨rfl, rfl, trivial⟩
+
+theorem FreeAt.turn {p p' : At M} (h : FreeAt p) (ht : turn p = .goes p') : FreeAt p' := by
+  cases p with
+  | inside now around v =>
+    rcases turn_less h.2.2.1 h.2.2.2 ht with ⟨s, body, rest, rfl, _⟩ | hl
+    · have := h.1; cases this
+    · exact h.less hl
+  | ends | stops => cases ht
+
+theorem FreeAt.after {p : At M} (h : FreeAt p) (e : End M.Value) : FreeAt (after p e) := by
+  cases p with
+  | inside now around v => exact h.less (after_less h.2.2.2 e)
+  | ends | stops => cases e <;> exact ⟨rfl, rfl, trivial⟩
+
+/-- The body of a block that has no others in it. -/
+theorem FreeAt.body {body : List (Stmt M.Op M.Ask)} (hb : stmtsFlat body = true) (hn : stmtsBlocks body = []) (v : Vars M) : FreeAt (.inside (.stmts body) [] v) :=
+  ⟨by show stmtsBlocks body ++ [] = []; rw [hn]; rfl, rfl, hb, rfl⟩
+
+/-! ## With more around it -/
+
 inductive PluggedLayers (t : List (Frame M.Op M.Ask)) (below : List (Layer (Tree.form M))) (f : M.Fn) : List (Layer (Tree.form M)) → List (Layer (Tree.form M)) → Prop where
-  | bottom {now around v} : PluggedLayers t below f [.function f (.inside now around v)] (.function f (.inside now (around ++ t) v) :: below)
+  | bottom {now around v} (hf : FreeAt (.inside now around v)) :
+      PluggedLayers t below f [.function f (.inside now around v)] (.function f (.inside now (around ++ t) v) :: below)
   | more {l ls ls'} (h : PluggedLayers t below f ls ls') : PluggedLayers t below f (l :: ls) (l :: ls')
 
 /-- The first is what runs in the body of a block of `f`, as if that were a function of its own. The second is the same with what is around it: `t` in the function, and `below`. -/
 inductive Plugged (t : List (Frame M.Op M.Ask)) (below : List (Layer (Tree.form M))) (f : M.Fn) : Conf (Tree.form M) → Conf (Tree.form M) → Prop where
-  | self {now around v w} : Plugged t below f ⟨.function f (.inside now around v) w, []⟩ ⟨.function f (.inside now (around ++ t) v) w, below⟩
+  | self {now around v w} (hf : FreeAt (.inside now around v)) : Plugged t below f ⟨.function f (.inside now around v) w, []⟩ ⟨.function f (.inside now (around ++ t) v) w, below⟩
   | above {now ls ls'} (h : PluggedLayers t below f ls ls') : Plugged t below f ⟨now, ls⟩ ⟨now, ls'⟩
 
 /-- The function has left the block: it goes on with what is around the block, or has ended. -/
 inductive Left (P : Program (Tree.form M)) (t : List (Frame M.Op M.Ask)) (below : List (Layer (Tree.form M))) (f : M.Fn) : Conf (Tree.form M) → Prop where
-  | goes {p q w} (hp : Over p) (h : Out t p q) : Left P t below f ⟨.function f q w, below⟩
+  | goes {q w} (h : Leaves t q) : Left P t below f ⟨.function f q w, below⟩
   | ends {e w d} (h : goesBack P e w below = .next d) : Left P t below f d
 
 section
@@ -35,19 +68,19 @@ theorem Plugged.world {c d : Conf (Tree.form M)} (h : Plugged t below f c d) : d
 theorem goesBack_plugged {ls ls' : List (Layer (Tree.form M))} (h : PluggedLayers t below f ls ls') (e : End M.Value) (w : M.World) :
     ∃ c d, goesBack P e w ls = .next c ∧ goesBack P e w ls' = .next d ∧ (Plugged t below f c d ∨ (∃ p, c = ⟨.function f p w, []⟩ ∧ Over p) ∧ Left P t below f d) := by
   cases h with
-  | @bottom now around v =>
+  | @bottom now around v hf =>
     refine ⟨_, _, rfl, rfl, ?_⟩
     have ho := after_out t (now := now) (around := around) (v := v) e
+    have hf := hf.after e
     show Plugged t below f ⟨.function f (after (.inside now around v) e) w, []⟩ ⟨.function f (after (.inside now (around ++ t) v) e) w, below⟩ ∨
       (∃ p, (⟨.function f (after (.inside now around v) e) w, []⟩ : Conf (Tree.form M)) = ⟨.function f p w, []⟩ ∧ Over p) ∧
         Left P t below f ⟨.function f (after (.inside now (around ++ t) v) e) w, below⟩
+    revert hf
     generalize after (.inside now around v) e = p, after (.inside now (around ++ t) v) e = q at ho
-    cases p with
-    | inside => cases ho with
-      | inside => exact .inl .self
-      | _ h => cases h
-    | ends e => exact .inr ⟨⟨_, rfl, trivial⟩, .goes (p := .ends e) trivial ho⟩
-    | stops => exact .inr ⟨⟨_, rfl, trivial⟩, .goes (p := .stops) trivial ho⟩
+    intro hf
+    cases ho with
+    | inside => exact .inl (.self hf)
+    | left hp hq => exact .inr ⟨⟨_, rfl, hp⟩, .goes hq⟩
   | more h => rename_i l ls ls'; cases l with
     | function => exact ⟨_, _, rfl, rfl, .inl (.above h)⟩
     | instr => exact ⟨_, _, rfl, rfl, .inl (.above h)⟩
@@ -61,21 +94,21 @@ theorem plugged_step {c d : Conf (Tree.form M)} (h : Plugged t below f c d) {d' 
     rw [hd] at h₂; cases h₂
     exact h₃.imp (fun h => ⟨c₁, hc.trans h₁, h⟩) And.right
   cases h with
-  | @self now around v w =>
-    have ho := turn_out t (now := now) (around := around) (v := v)
+  | @self now around v w hf =>
+    have ho := turn_out t (now := now) (around := around) (v := v) hf.2.1
     generalize hx : turn (.inside now around v) = x, hy : turn (.inside now (around ++ t) v) = y at ho
+    have left (hr : ∀ op vs, y ≠ .runs op vs) (h : ∀ q, y = .goes q → Leaves t q) : Left P t below f d' := by
+      cases y with
+      | goes q => rw [step_goes hy] at hd; cases hd; exact .goes (h q rfl)
+      | runs op vs => exact absurd rfl (hr op vs)
+      | ends => rw [step_ends hy] at hd; exact .ends hd
+      | stops => rw [step_stops hy] at hd; cases hd
     cases ho with
-    | @goes p q ho =>
-      rw [step_goes hy] at hd; cases hd
-      cases p with
-      | inside => cases ho with
-        | inside => exact .inl ⟨_, step_goes hx, .self⟩
-        | _ h => cases h
-      | ends e => exact .inr (.goes (p := .ends e) trivial ho)
-      | stops => exact .inr (.goes (p := .stops) trivial ho)
-    | runs => rw [step_runs hy] at hd; cases hd; exact .inl ⟨_, step_runs hx, .above .bottom⟩
+    | goes => rw [step_goes hy] at hd; cases hd; exact .inl ⟨_, step_goes hx, .self (hf.turn hx)⟩
+    | runs => rw [step_runs hy] at hd; cases hd; exact .inl ⟨_, step_runs hx, .above (.bottom hf)⟩
     | ends => rw [step_ends hy] at hd; exact .inr (.ends hd)
-    | stops => rw [step_stops hy] at hd; cases hd
+    | stops hr h => exact .inr (left hr h)
+    | left hr h => exact .inr (left hr h)
   | @above now ls ls' h =>
     cases now with
     | function g p w =>
@@ -113,20 +146,13 @@ theorem step_plugged {c c' d : Conf (Tree.form M)} (h : Plugged t below f c d) (
     · exact ⟨d₁, hd.trans h₂, h₃⟩
     · exact (over_rests hp hr).elim
   cases h with
-  | @self now around v w =>
-    have ho := turn_out t (now := now) (around := around) (v := v)
+  | @self now around v w hf =>
+    have ho := turn_out t (now := now) (around := around) (v := v) hf.2.1
     generalize hx : turn (.inside now around v) = x, hy : turn (.inside now (around ++ t) v) = y at ho
     cases ho with
-    | @goes p q ho =>
-      rw [step_goes hx] at hc; cases hc
-      cases p with
-      | inside => cases ho with
-        | inside => exact ⟨_, step_goes hy, .self⟩
-        | _ h => cases h
-      | ends e => exact (over_rests (p := .ends e) trivial hr).elim
-      | stops => exact (over_rests (p := .stops) trivial hr).elim
-    | runs => rw [step_runs hx] at hc; cases hc; exact ⟨_, step_runs hy, .above .bottom⟩
-    | ends => rw [step_ends hx] at hc; cases hc
+    | goes => rw [step_goes hx] at hc; cases hc; exact ⟨_, step_goes hy, .self (hf.turn hx)⟩
+    | runs => rw [step_runs hx] at hc; cases hc; exact ⟨_, step_runs hy, .above (.bottom hf)⟩
+    | ends | left => rw [step_ends hx] at hc; cases hc
     | stops => rw [step_stops hx] at hc; cases hc
   | @above now ls ls' h =>
     cases now with
@@ -150,57 +176,34 @@ end
 /-! ## The blocks that are open -/
 
 /-- What is around the block has no open block, so after the block there is none. -/
-theorem out_open {s : Scope M.Ask} {tail : List (Frame M.Op M.Ask)} (hf : framesFlat tail = true) {p q : At M} (hp : Over p) (h : Out (.scope s :: tail) p q) :
+theorem leaves_open {s : Scope M.Ask} {tail : List (Frame M.Op M.Ask)} (hf : framesFlat tail = true) {q : At M} (h : Leaves (.scope s :: tail) q) :
     (openAt q).Sublist (openBlocks tail) := by
   have of {v : Vars M} {p : At M} (h : LessOf tail v p) : (openAt p).Sublist (openBlocks tail) := by
     cases p with
     | inside => exact h.2.2.1
     | _ => exact List.nil_sublist _
   cases h with
-  | inside => exact hp.elim
-  | stops | ends => exact List.nil_sublist _
-  | give => exact List.nil_sublist _
-  | @done _ v _ =>
-    unfold done
-    split
-    · exact of (done_less tail v hf)
-    · split
+  | over h => cases q with
+    | inside => exact h.elim
+    | _ => exact List.nil_sublist _
+  | @done v p h =>
+    simp only [done] at h
+    cases hs : s.earlyReturn with
+    | none => rw [hs] at h; cases h; exact .refl _
+    | some r =>
+      rw [hs] at h
+      rcases choose_goes h with rfl | rfl
       · exact List.nil_sublist _
-      · split
-        · split <;> exact List.nil_sublist _
-        · exact of (done_less tail v hf)
-  | @throws _ a v _ => exact of (throws_less tail v a hf)
-  | @breaks _ l v _ => exact of (breaks_less l tail v hf)
-  | @continues _ l v _ => exact of (continues_less l tail v hf)
+      · exact .refl _
+  | give h => cases h
+  | @throws x handler around v a h => exact of (catches_less v a hf h)
+  | @breaks l around v h => exact of (breaks_less v hf h)
+  | @continues l loop around v h => exact of (continues_less v hf h)
 
 /-- No function that is running is in a block. -/
 def Outside (c : Conf (Tree.form M)) : Prop := ∀ fp ∈ fns c, openAt fp.2 = []
 
-/-- There is no block in the code that is left. -/
-def FreeAt (p : At M) : Prop := blocksAt p = [] ∧ openAt p = [] ∧ match p with
-  | .inside now around _ => nowFlat now = true ∧ framesFlat around = true
-  | _ => True
-
 def Free (c : Conf (Tree.form M)) : Prop := ∀ fp ∈ fns c, FreeAt fp.2
-
-theorem FreeAt.less {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v v₀ : Vars M} {W : List Nat} {p : At M} (h : FreeAt (.inside now around v))
-    (hl : Less (codeBlocks now around) (openBlocks around) W v₀ p) : FreeAt p := by
-  cases p with
-  | inside => exact ⟨List.sublist_nil.1 (h.1 ▸ hl.1), List.sublist_nil.1 (h.2.1 ▸ hl.2.2.1), hl.2.1⟩
-  | _ => exact ⟨rfl, rfl, trivial⟩
-
-theorem FreeAt.turn {p p' : At M} (h : FreeAt p) (ht : turn p = .goes p') : FreeAt p' := by
-  cases p with
-  | inside now around v =>
-    rcases turn_less h.2.2.1 h.2.2.2 ht with ⟨s, body, rest, rfl, _⟩ | hl
-    · have := h.1; cases this
-    · exact h.less hl
-  | ends | stops => cases ht
-
-theorem FreeAt.after {p : At M} (h : FreeAt p) (e : End M.Value) : FreeAt (after p e) := by
-  cases p with
-  | inside now around v => exact h.less (after_less h.2.2.2 e)
-  | ends | stops => cases e <;> exact ⟨rfl, rfl, trivial⟩
 
 /-- What holds of the places of all functions that are running holds after a step, when it's so for a function that begins, after a turn, and when an instruction has ended. -/
 theorem fns_step {S : At M → Prop} {c c' : Conf (Tree.form M)} (h : ∀ fp ∈ fns c, S fp.2) (hs : step P c = .next c')
@@ -286,10 +289,10 @@ theorem left_outside {s : Scope M.Ask} {rest : List (Stmt M.Op M.Ask)} {around :
     (hf : stmtsFlat rest = true ∧ framesFlat around = true) (ha : openBlocks around = []) (hb : ∀ fp ∈ layerFns below, openAt fp.2 = [] ∧ Code P fp.1 fp.2)
     {d : Conf (Tree.form M)} (h : Left P (frames s rest around) below f d) : Outside d := by
   cases h with
-  | @goes p q w hp ho =>
+  | @goes q w ho =>
     intro fp hfp
     rcases List.mem_cons.1 hfp with rfl | hfp
-    · have := out_open (tail := .stmts rest :: around) (framesFlat_cons.2 ⟨hf.1, hf.2⟩) hp ho
+    · have := leaves_open (tail := .stmts rest :: around) (framesFlat_cons.2 ⟨hf.1, hf.2⟩) ho
       exact List.sublist_nil.1 (by rwa [show openBlocks (Frame.stmts rest :: around) = [] from ha] at this)
     · exact (hb fp hfp).1
   | @ends e w d h =>

@@ -160,7 +160,7 @@ theorem step_both {m : L.Match} {c d : Conf (Tree.form M)} (hc : ConfBoth L F m 
       cases hst with
       | calls hl hvs hw hwt =>
         obtain ⟨hwu, hv, hwg⟩ := hF.calls_whole hu hn
-        exact .next hs hl (.function (.inside (VarsRel.setAll _ (fun _ _ => .none) (both_pairs.2 ⟨hvs, hv⟩))) hw hwu
+        exact .next hs hl (.function (.stmts (VarsRel.setAll _ (fun _ _ => .none) (both_pairs.2 ⟨hvs, hv⟩))) hw hwu
           (.cons (.instr hwt hwg) (LayerBoth.later hL hl (has hn rfl) hb)))
     | ends e u =>
       rw [hn] at hst hs
@@ -203,7 +203,7 @@ def Code (P : Program (Tree.form M)) (f : M.Fn) (p : At M) : Prop :=
     | .inside now around _ => nowFlat now = true ∧ framesFlat around = true
     | _ => True
 
-theorem Code.less {f : M.Fn} {now : Tree.Now M.Op M.Ask} {around : List (Frame M.Op M.Ask)} {v v₀ : Vars M} {os : List (Scope M.Ask)} {W : List Nat} {p : At M}
+theorem Code.less {f : M.Fn} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v v₀ : Vars M} {os : List (Scope M.Ask)} {W : List Nat} {p : At M}
     (h : Code P f (.inside now around v)) (hl : Less (codeBlocks now around) os W v₀ p) : Code P f p ∧ (blocksAt p).Sublist (codeBlocks now around) ∧ (openAt p).Sublist os := by
   cases p with
   | inside => exact ⟨⟨hl.1.trans h.1, hl.2.1⟩, hl.1, hl.2.2.1⟩
@@ -315,11 +315,11 @@ structure Setup (L : Likeness M) (mem : Memory M) (P : Program (Tree.form M)) (n
   near_alike : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → near u' w' → near u w
 
 section
-variable (hL : L.Lawful) (hF : F.Lawful) (hP : Setup L mem P near)
-include hL hF hP
+variable (hL : L.Lawful) (hF : F.Lawful)
+include hL hF
 
 /-- After a step of an instruction. -/
-theorem calls_instr {g h : M.Going} {b b' : List (Layer (Tree.form M))} (hc : ConfBoth L F m ⟨.instr g, b⟩ ⟨.instr h, b'⟩) {c' d' : Conf (Tree.form M)}
+theorem calls_instr (hP : Setup L mem P near) {g h : M.Going} {b b' : List (Layer (Tree.form M))} (hc : ConfBoth L F m ⟨.instr g, b⟩ ⟨.instr h, b'⟩) {c' d' : Conf (Tree.form M)}
     (hs : step P ⟨.instr g, b⟩ = .next c') (hd : step P ⟨.instr h, b'⟩ = .next d') (hn : L.later m n) (hc' : ConfBoth L F n c' d') {o : Past mem} {k : Caches M} {κ : Cache M}
     (hg : k.Gives near ⟨.instr h, b'⟩ κ) (hk : CallsOK L mem P near ℓ o.made (mem.world g) m (layerFns b) o.calls k.now) (hl : LeftOK L mem near ℓ o.made m k.left) :
     CallsOK L mem P near ℓ (o.after P ⟨.instr g, b⟩).made (c'.world mem) n (fns c') (o.after P ⟨.instr g, b⟩).calls (k.after κ ⟨.instr h, b'⟩).now ∧
