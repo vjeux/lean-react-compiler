@@ -205,7 +205,7 @@ theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt
       rw [hF.world_start]; rfl
     | returns _ hb => rw [goesBack_world hF hb] at hne; exact hne rfl
   | instr g' =>
-    have hsees := K.looks h rfl
+    have hsees := K .looks h rfl
     have hwhole : F.whole g' := by cases hw with | instr _ hu _ => exact hu
     have seen {w : M.World} (hg : (M.step g').world? mem = some w) (hc : c.world mem = w) : n.own t ∨ mem.New (y.1.world mem) (mem.world g') t := by
       rcases hF.changed_seen hsees hwhole hg ht (hc ▸ hne) with hv | hv
@@ -213,7 +213,7 @@ theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt
       · exact hv
     cases writes_moves hs with
     | next hg => exact seen (by rw [hg]; rfl) rfl
-    | gets hg => exact absurd hg (K.asks h rfl)
+    | gets hg => exact absurd hg (K .asks h rfl)
     | calls hg => exact seen (by rw [hg]; rfl) rfl
     | ends hg hb => exact seen (by rw [hg]; rfl) (goesBack_world hF hb)
 
@@ -243,7 +243,7 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
     · have hne' : mem.cell (c.world mem) t ≠ mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t := by rw [hbefore]; exact hne
       have hnew {q : Prop} (h' : mem.New (y.1.world mem) ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t) : q := absurd ht (hyw ▸ h'.1)
       refine ⟨(K.changes hF (hworks hh) hw (After.trans h.top.since h.after) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
-      have := K.quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
+      have := K .quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
       rw [hfn] at this
       exact this.elim hnew id
     · exact h.changes hh ht hbefore
@@ -278,7 +278,7 @@ theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
   obtain ⟨a, r, hns, hlen⟩ := hi.notes
   have hafter : After P y (c, o.after P ⟨now, above ++ .function f p :: b⟩) := h.after.more (.writes hs hk)
   rcases inner_goes hF (role := role) (render := render) hi hl (fun t ht => h.has t ht) hs (fun hh g' f' us u hg' hc =>
-      K.alone ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩ hg' hc)
+      K .alone ⟨hT, by rw [hns]; exact List.mem_append_right _ List.mem_cons_self, by rw [hfn]; exact hrender, h.now, by rw [hfn]; exact hh⟩ hg' hc)
       (x' := (c, o.after P ⟨now, above ++ .function f p :: b⟩)) with ⟨now', above', rfl, hi'⟩ | ⟨rfl, g', e, w', rfl, hg', rfl⟩
   · rcases holds_step hF h.holds h.layers h.stays.closed hs with ⟨now'', above'', he, h₁, h₂, h₃⟩ | ⟨_, e, w', hb, _, _, _⟩
     · have he₁ : now' = now'' := congrArg Conf.now he

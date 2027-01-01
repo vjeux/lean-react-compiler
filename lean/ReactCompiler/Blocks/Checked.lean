@@ -195,7 +195,7 @@ theorem check_sound {near : M.World → M.World → Prop} (hwhole : F.whole g) :
   · obtain ⟨ns₀, h⟩ := hright hl
     obtain ⟨κ₀, n₀, hfixed, hsince, x, ns, κ, m, p, vs, w₀, y, hnow, hworld, hworks, hyw, hm, hhas, hown, hmine, hhas', hholds, hclosed, hgiven⟩ := block_instr hF K hcheck hplain h hs hc
     have hsteady := fun {t : mem.Ref} (ht : Settled P G role render F (begins f s body rest around vars w below, o) ns₀ t) => settled_steady hF K hcheck hplain h ht
-    have hsees := hF.sees_holds (K.looks hworks hnow) hholds hclosed
+    have hsees := hF.sees_holds (K .looks hworks hnow) hholds hclosed
     have hxw : x.1.world mem = mem.world g' := by
       obtain ⟨⟨now, b⟩, o'⟩ := x
       simp only at hnow; subst hnow; rfl
@@ -219,10 +219,10 @@ theorem check_sound {near : M.World → M.World → Prop} (hwhole : F.whole g) :
       · exact hv.2
   · obtain ⟨ns₀, h⟩ := hright hl
     obtain ⟨κ₀, n₀, _, _, x, ns, κ, m, p, vs, w₀, y, hnow, _, hworks, _⟩ := block_instr hF K hcheck hplain h hs hc
-    exact hplain _ (K.alone hworks hnow hcall)
+    exact hplain _ (K .alone hworks hnow hcall)
   · obtain ⟨ns₀, h⟩ := hright hl
     obtain ⟨κ₀, n₀, _, _, x, ns, κ, m, p, vs, w₀, y, hnow, _, hworks, _⟩ := block_instr hF K hcheck hplain h hs hc
-    exact K.asks hworks hnow hn
+    exact K .asks hworks hnow hn
   · obtain ⟨ns₀, h⟩ := hright hl
     obtain ⟨ns', _, h', hnew, hrest, _⟩ := right_block hF K hcheck hplain h hs hg c.began
     exact ⟨fun t ht => settled_steady hF K hcheck hplain h' (hnew t ht), hrest⟩
@@ -231,7 +231,7 @@ theorem check_sound {near : M.World → M.World → Prop} (hwhole : F.whole g) :
     subst hrf hrs
     obtain ⟨_, hnone, p, b, o', hstart, hthen⟩ := h.runs r hr
     obtain ⟨κ₀, here₀, sites₀, n₀, p₀, hst⟩ := h.stands (.inl ⟨_, _, rfl, rfl⟩) hf
-    refine ⟨fun x hx => ?_, K.meets hstart hthen hf⟩
+    refine ⟨fun x hx => ?_, K .meets hstart hthen hf⟩
     cases hst with
     | works hw _ hk =>
       exfalso

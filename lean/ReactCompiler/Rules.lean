@@ -136,39 +136,55 @@ structure Works (role : M.Fn → F.Place → Role) (render : M.Fn → Prop) (g :
   now : n.now = some (p, vs, y)
   noHook : (role n.fn p).isHook = false
 
-/-- `P` keeps the rules when `g` uses it. -/
-structure Kept (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Prop where
+/-- The rules that the theorem about the blocks relies on. What each of them says is in `Rule.Says`. -/
+inductive Rule where
   /-- "Components must be idempotent", "Props and state are immutable": a render looks only at what nobody changes, from its beginning on, or from when it came from a hook, and at what it
   has made itself. So it reads no variable of the module that is changed some day, and no ref. Whoever changes something looks at it, so a render changes only what it has made itself
   (`Kept.changes`). -/
-  looks : ∀ {x ns n p vs y g'}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' →
-    A.sees (fun r => (mem.Has (n.since.1.world mem) r ∧ ¬n.own r ∧ Fixed P n.since r) ∨ n.own r ∨ mem.New (y.1.world mem) (x.1.world mem) r) g'
-
+  | looks
   /-- What makes something, or only looks, changes nothing that was there, and `a.b = c` only `a`: a getter, `valueOf` and the like have no effects. -/
-  quiet : ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → role n.fn p ≠ .calls → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
+  | quiet
+  /-- What one reads was there before. -/
+  | reads
+  /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
+  | given
+  /-- Nobody changes an element, or a function that a render has made. -/
+  | elements
+  /-- When a render has ended, nobody changes what it has made. It gave it to React or to another component, or nobody has it. -/
+  | ended
+  /-- "Never call component functions directly", "Only call Hooks at the top level": in a render nobody calls a component or a hook, but the render itself with an instruction for it. -/
+  | alone
+  /-- A render asks the outside for nothing. -/
+  | asks
+  /-- "Side effects must run outside of render": after an instruction that calls no hook everything beside the objects is as it was, and the same one is running. -/
+  | rest
+  /-- To its instructions it makes no difference who called a component. -/
+  | meets
+deriving DecidableEq, Repr
+
+/-- What a rule says of `P` when `g` uses it. -/
+def Rule.Says (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Rule → Prop
+  | .looks => ∀ {x ns n p vs y g'}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' →
+    A.sees (fun r => (mem.Has (n.since.1.world mem) r ∧ ¬n.own r ∧ Fixed P n.since r) ∨ n.own r ∨ mem.New (y.1.world mem) (x.1.world mem) r) g'
+  | .quiet => ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → role n.fn p ≠ .calls → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
     mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → mem.New (y.1.world mem) (x.1.world mem) r ∨
       role n.fn p = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v r
-  /-- What one reads was there before. -/
-  reads : ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
+  | .reads => ∀ {x ns n p vs y g' v w}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .reads → x.1.now = .instr g' → M.step g' = .ends (.value v) w →
     Only mem.onValue (mem.Has (y.1.world mem)) v
-  /-- "Values are immutable after being passed to JSX", "Return values and arguments to Hooks are immutable": nobody changes what a render has made and gives to one of these. -/
-  given : ∀ {f p w b o ns n op vs}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
+  | .given => ∀ {f p w b o ns n op vs}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .runs op vs →
     role f p = .shows ∨ role f p = .hook → ∀ r, n.own r → Reach mem w vs r → Fixed P (⟨.function f p w, b⟩, o) r
-  /-- Nobody changes an element, or a function that a render has made. -/
-  elements : ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →
+  | .elements => ∀ {x ns n p vs y g' e w c}, Works mem P role render g x (n :: ns) n p vs y → role n.fn p = .shows ∨ role n.fn p = .closes → x.1.now = .instr g' →
     M.step g' = .ends e w → Writes P x.1 c → ∀ r, mem.New (y.1.world mem) w r → Fixed P (c, x.2.after P x.1) r
-  /-- When a render has ended, nobody changes what it has made. It gave it to React or to another component, or nobody has it. -/
-  ended : ∀ {f p w b o ns n e}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .ends e → ∀ r, n.own r →
+  | .ended => ∀ {f p w b o ns n e}, Told (mem := mem) P role g (⟨.function f p w, b⟩, o) (n :: ns) → render f → F.turn (P f) p = .ends e → ∀ r, n.own r →
     Fixed P (⟨.function f p w, b⟩, o) r
-  /-- "Never call component functions directly", "Only call Hooks at the top level": in a render nobody calls a component or a hook, but the render itself with an instruction for it. -/
-  alone : ∀ {x ns n p vs y g' f us w}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' = .calls f us w → ¬render f
-  /-- A render asks the outside for nothing. -/
-  asks : ∀ {x ns n p vs y g' k}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' ≠ .needs k
-  /-- "Side effects must run outside of render": after an instruction that calls no hook everything beside the objects is as it was, and the same one is running. -/
-  rest : ∀ {x ns n p vs y g' e w}, Works mem P role render g x (n :: ns) n p vs y → x.1.now = .instr g' → M.step g' = .ends e w → mem.rest w = mem.rest (y.1.world mem)
-  /-- To its instructions it makes no difference who called a component. -/
-  meets : ∀ {f p p' w w' b b' o o'}, After (mem := mem) P (⟨.instr g, []⟩, .none mem) (⟨.function f p w, b⟩, o) → After P (⟨.function f p w, b⟩, o) (⟨.function f p' w', b'⟩, o') →
-    render f → A.meets id (mem.rest w) (mem.rest w')
+  | .alone => ∀ {x ns n p vs y g' f us w}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' = .calls f us w → ¬render f
+  | .asks => ∀ {x ns n p vs y g' k}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' ≠ .needs k
+  | .rest => ∀ {x ns n p vs y g' e w}, Works mem P role render g x (n :: ns) n p vs y → x.1.now = .instr g' → M.step g' = .ends e w → mem.rest w = mem.rest (y.1.world mem)
+  | .meets => ∀ {f p p' w w' b b' o o'}, After (mem := mem) P (⟨.instr g, []⟩, .none mem) (⟨.function f p w, b⟩, o) →
+    After P (⟨.function f p w, b⟩, o) (⟨.function f p' w', b'⟩, o') → render f → A.meets id (mem.rest w) (mem.rest w')
+
+/-- `P` keeps the rules when `g` uses it. -/
+def Kept (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Prop := ∀ r : Rule, r.Says P role A render g
 
 end
 
