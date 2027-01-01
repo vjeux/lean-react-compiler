@@ -68,8 +68,8 @@ structure Footing (mem : Memory M) where
   holds : (mem.Ref → Prop) → M.Going → Prop
   /-- Whoever knows only these objects can make the next step. -/
   sees : (mem.Ref → Prop) → M.Going → Prop
-  /-- To the instructions of a block there is no difference in who is running. -/
-  meets : mem.Rest → mem.Rest → Prop
+  /-- To the instructions of a block there is no difference in who is running, when an object of the first one is where `s` says in the second one. -/
+  meets : (mem.Ref → mem.Ref) → mem.Rest → mem.Rest → Prop
   /-- The same instruction, in two worlds where these objects are the same. `s` says where an object of the first one is in the second one. -/
   going : (mem.Ref → mem.Ref) → (mem.Ref → Prop) → M.Going → M.Going → Prop
   /-- The same while both wait for a function. -/
@@ -81,7 +81,7 @@ variable {mem : Memory M}
 /-- Two worlds that are the same as far as these objects go. -/
 structure Footing.Fits (F : Footing mem) (s : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (u w : M.World) : Prop where
   cells : ∀ r, V r → mem.cell w (s r) = (mem.cell u r).map (mem.onCell s)
-  rest : F.meets (mem.rest u) (mem.rest w)
+  rest : F.meets s (mem.rest u) (mem.rest w)
 
 /-- After a step from `u` to `u'`, and the same one from `w` to `w'`: where the new objects are, and what hasn't changed in the second world. -/
 structure Extends (s s' : mem.Ref → mem.Ref) (V : mem.Ref → Prop) (u u' w w' : M.World) : Prop where
