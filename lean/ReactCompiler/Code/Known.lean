@@ -52,11 +52,17 @@ def nameOf (s : Utf16) : Option String :=
   let x := Facts.Source.toText s.units
   if Utf16.ofString x = s then some x else none
 
-/-- `o["k"]` is `o.k`. -/
+/-- The property that a constant key is. -/
+def Primitive.property? : Primitive → Option Property
+  | .string s => (nameOf s).map .name
+  | .number (.rational (.ofNat i) 1) => some (.index i)
+  | _ => none
+
+/-- `o["k"]` is `o.k`, and a key that is an index is part of the instruction, too. -/
 def Op.turn : Op → List (Option Primitive) → Option (Op × List Nat)
-  | .computedLoad, [_, some (.string s)] => (nameOf s).map fun x => (.propertyLoad (.name x), [0])
-  | .computedStore, [_, some (.string s), _] => (nameOf s).map fun x => (.propertyStore (.name x), [0, 2])
-  | .computedDelete, [_, some (.string s)] => (nameOf s).map fun x => (.propertyDelete (.name x), [0])
+  | .computedLoad, [_, some k] => k.property?.map fun p => (.propertyLoad p, [0])
+  | .computedStore, [_, some k, _] => k.property?.map fun p => (.propertyStore p, [0, 2])
+  | .computedDelete, [_, some k] => k.property?.map fun p => (.propertyDelete p, [0])
   | _, _ => none
 
 def knows : Knows Op Ask where
@@ -174,23 +180,28 @@ theorem nameOf_eq {s : Utf16} {x : String} (h : nameOf s = some x) : Utf16.ofStr
   · cases h; assumption
   · cases h
 
+theorem property_value {p : Primitive} {q : Property} (h : p.property? = some q) : (p.value : Value M) = q.value := by
+  unfold Primitive.property? at h
+  split at h
+  · obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 h
+    rw [← nameOf_eq hx]; rfl
+  · cases h; rfl
+  · cases h
+
 /-- The new instruction begins as the old one would. -/
 theorem turn_plan {op op' : Op} {cs : List (Option Primitive)} {keep : List Nat} {vs : List (Value M)} (h : op.turn cs = some (op', keep)) (hf : Fits Primitive.value cs vs) :
     op.plan vs = op'.plan (picks keep vs) := by
   unfold Op.turn at h
   split at h
-  · obtain ⟨x, hx, e⟩ := Option.map_eq_some_iff.1 h
+  · obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 h
     cases e
-    rw [← nameOf_eq hx] at hf
-    cases hf with | any hf | const hf => cases hf with | const hf => cases hf; rfl
-  · obtain ⟨x, hx, e⟩ := Option.map_eq_some_iff.1 h
+    cases hf with | any hf | const hf => cases hf with | const hf => cases hf; simp only [Op.plan, property_value hp]; rfl
+  · obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 h
     cases e
-    rw [← nameOf_eq hx] at hf
-    cases hf with | any hf | const hf => cases hf with | const hf => cases hf with | any hf | const hf => cases hf; rfl
-  · obtain ⟨x, hx, e⟩ := Option.map_eq_some_iff.1 h
+    cases hf with | any hf | const hf => cases hf with | const hf => cases hf with | any hf | const hf => cases hf; simp only [Op.plan, property_value hp]; rfl
+  · obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 h
     cases e
-    rw [← nameOf_eq hx] at hf
-    cases hf with | any hf | const hf => cases hf with | const hf => cases hf; rfl
+    cases hf with | any hf | const hf => cases hf with | const hf => cases hf; simp only [Op.plan, property_value hp]; rfl
   · cases h
 
 end

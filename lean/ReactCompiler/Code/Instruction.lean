@@ -94,10 +94,8 @@ def Global.name : Global → String
 inductive FunctionForm where
   /-- `() => …` -/
   | arrow
-  /-- `function () { … }` -/
+  /-- `function () { … }`, and a function declaration -/
   | expression
-  /-- `function f() { … }` -/
-  | declaration
   /-- `{ f() { … } }` -/
   | method
 deriving DecidableEq, Repr, Inhabited

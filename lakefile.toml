@@ -10,7 +10,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "lean-web-facts"
 git = "https://github.com/vjeux/lean-web-facts"
-rev = "ba040327795cc78df815c817b42768a40e4df796"
+rev = "27e37eeee60ca64920a217ae64a333606d2ab59f"
 
 # The compiler and its proofs: every module of lean/ReactCompiler.
 [[lean_lib]]
@@ -28,3 +28,9 @@ globs = ["Tests.+"]
 name = "react-compiler-check"
 srcDir = "lean"
 root = "Tests.Main"
+
+# The compiler as a program: `lake exe react-compiler in.js -o out.js`.
+[[lean_exe]]
+name = "react-compiler"
+srcDir = "lean"
+root = "Main"

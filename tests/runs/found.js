@@ -23,6 +23,12 @@ function chainOfUpdate(q) { return (q[K("k")] &&= 1)?.a.a; }
 function chainOfPattern(p) { return ({ a: gb } = p)?.a.k; }
 // A key stands where it becomes text.
 function keyThenPattern(p, q) { return { [K("a")]: q, [K("k")]: see(1), k: ({ m: gb } = p), b: !q }; }
+// A variable can't be written before its declaration, and not only read.
+function writtenEarly() { for (let i = 0; i < 1; i++) { if ({ b: c } = 2) see(1); let c; } return 1; }
+function updatedEarly() { c++; let c = 1; return c; }
+function loopsEarly(p) { for (c in p) see(c); let c = 1; return c; }
+function typeofEarly() { const t = typeof c; let c = 1; return [t, c]; }
+function laterBlock(p) { let c = 0; { c = 5; } { if (p) { c = 1; } let d = c; c = d + 1; } return c; }
 // A variable that has no value yet is read for that alone.
 function readEarly() { const f = () => { c; }; see(1); f(); let c = 1; c = 2; return f; }
 function outsideAlone() { nowhere; return 1; }
@@ -30,6 +36,12 @@ function outsideAlone() { nowhere; return 1; }
 function namedByKey() { const o = { [K("a")]: (0, (b) => null) }; return o.a; }
 // A function declaration is a variable.
 function writtenFunction(p) { const r = []; function f() {} ({ m: f } = p); r.push(f); for (f in p) r.push(f); return r; }
+// A block of `catch` can't declare the name of its variable.
+function nameInCatch(p) { try { p.m.k; } catch (x) { { const x = see(1); return x; } } return 2; }
+// Nobody uses `f`, but its name can be seen, and what it captures is still captured.
+function unusedFunctions(p) { const f = (a) => p; const g = function () { let k = p; return 1; }; return p; }
+// A variable that isn't there is an error also when it's the last part of an expression that nobody uses.
+function unusedParts(p) { p, Math; p, missing; return p; }
 // In a `try` each instruction has a block of its own.
 function inTry(r) { try { see((Math) ?? (r)); see((void 0) && (r)); return ga.m?.(r); } catch (e) { return 1; } }
 
@@ -40,5 +52,7 @@ attempt(() => keyAfterSpread({ get a() { return see(1); } }, K("k")));
 attempt(() => laterParameter(void 0, 1)); attempt(() => laterParameter(2, 1)); attempt(() => bodyVariable()); attempt(() => sameParameter(1));
 attempt(() => chainOfUpdate({ k: { a: { a: 5 } } })); attempt(() => chainOfUpdate({})); attempt(() => chainOfUpdate({ k: 3 }));
 attempt(() => chainOfPattern({ a: { k: 1 } })); attempt(() => chainOfPattern({ a: 1 }));
+attempt(writtenEarly); attempt(updatedEarly); attempt(() => loopsEarly({ a: 1 })); attempt(typeofEarly); attempt(() => laterBlock(true)); attempt(() => laterBlock(false));
 attempt(() => keyThenPattern({ m: 4 }, 5)); attempt(() => readEarly()); attempt(() => outsideAlone()); attempt(() => namedByKey());
+attempt(() => nameInCatch({})); attempt(() => nameInCatch({ m: 1 })); attempt(() => unusedFunctions(1)); attempt(() => unusedParts(1));
 attempt(() => writtenFunction({ m: 1, n: 2 })); attempt(() => inTry(3)); attempt(() => { ga = { m(x) { return see(x); } }; return inTry(3); });

@@ -242,26 +242,22 @@ theorem Moved.activations {c d : Config S.M S.H} (h : S.Moved F c d) (hF : F.Pur
 theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn S.P c ≠ .stops) (hd : goOn S.P d ≠ .stops) :
     Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn S.P c) (goOn S.P d) := by
   have full : isFull d = isFull c := by
-    unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (nothing_clearDepth _)]
+    unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (by cases c.context with | nil => rfl | cons r cx => exact clear_none _)]
   unfold goOn at hc hd ⊢
   rw [full] at hd ⊢
   cases hf : isFull c with
   | true => rw [hf] at hc; exact absurd rfl hc
   | false =>
     rw [hf] at hc hd
-    have hg := step_goes (K := Knowledge.nothing) S.P (S.fills F) hF.knows (S.blind F hF) (fun _ h => h) h
-    have own : Knowledge.nothing.step S.P S.H d = Machine.step S.P S.H d := by
-      rcases step_own (P := S.P) d with ⟨why, x, e⟩ | e
-      · simp only [e] at hd; exact absurd rfl hd
-      · exact e
-    rw [← own] at hg
+    have hg := step_goes (K := Knowledge.nothing) S.P (S.fills F) hF.knows (S.blind F hF) (fun h => h) h fun _ => S.plain
+    rw [← step_nothing S.plain d] at hg
     simp only
     cases hx : Knowledge.nothing.step S.P S.H c with
     | next x => obtain ⟨y, hy, hu⟩ := hg.next x hx; rw [hy]; exact .next hu
     | needs x k =>
       obtain ⟨y, l, hy, hu⟩ := hg.needs x k hx
       rw [hy]
-      exact .needs fun ch => hu ch ch rfl
+      exact .needs fun ch => hu.2 ch ch rfl
     | done v x => obtain ⟨y, hy, hu⟩ := hg.done v x hx; rw [hy]; exact .ends (.value (onVal_eq hF v).symm) (Moved.world hu)
     | stop why x => rw [hx] at hc; exact absurd rfl hc
 
@@ -373,7 +369,7 @@ theorem going_steps {m : Match} {g h : Config S.M S.H} (hg : S.likeness.going m 
   · have hh' : S.GoesOn h := fun n x hx => hg (c ++ n) x (hc.append hx)
     rw [step_eq hg, step_eq hh']
     have there := (hg [] g rfl).2
-    have has := go_has S.cells S.inside g
+    have has := go_has S.plain S.cells S.inside g
     have frames : Chain Moves c g.frames h.frames := Chain.map (f := Config.frames) (fun F hF _ _ h => Moved.activations h hF) hc
     have := chain_moves hc hg
     revert this there has

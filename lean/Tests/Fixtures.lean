@@ -48,6 +48,12 @@ structure Outcome where
   faults : List String := []
   /-- Why no text comes out of its graphs. -/
   unprinted : Option String := none
+  /-- Why it is left alone by the whole compiler. -/
+  refused : Option String := none
+
+def reason {α : Type} : Except String α → Option String
+  | .ok _ => none
+  | .error e => some e
 
 def outcomes (source : String) : Except String (List Outcome) := do
   let m ← read source
@@ -57,9 +63,19 @@ def outcomes (source : String) : Except String (List Outcome) := do
       let name := t.name.getD ""
       modify ((match lower t.func t.isExpr outside with
         | .error e => { name, why := some e }
-        | .ok l => { name, why := none, functions := l.functions.length, faults := faults l, unprinted := match again name l with | .ok _ => none | .error e => some e }) :: ·)
+        | .ok l => { name, why := none, functions := l.functions.length, faults := faults l, unprinted := reason (again name l), refused := reason (compileFunction outside true t) }) :: ·)
     return t.func
   return ((eachTop compile m).run []).2.reverse
+
+/-- `react-compiler-check refused <directory>` names the functions that the whole compiler leaves alone although they have a graph. -/
+def refused (dir : String) : IO UInt32 := do
+  for f in ← files dir do
+    let source ← IO.FS.readFile f
+    if let .ok (_, said) := compileText (mode source) source then
+      if said.any fun (_, v) => v matches .alone "the module that comes out can't be read again" then IO.println s!"{f.fileName.getD ""} can't be read again"
+    let .ok os := outcomes source | continue
+    for o in os do if let some why := o.refused then IO.println s!"{f.fileName.getD ""} {o.name}: {why}"
+  return 0
 
 /-- How often each thing occurs, the most frequent first. -/
 def counted (xs : List String) : List (String × Nat) :=
@@ -76,6 +92,7 @@ def main (dir : String) : IO UInt32 := do
     let mut inner := 0
     let mut alone := []
     let mut unprinted := []
+    let mut refused := []
     let mut wrong := #[]
     for f in here do
       match outcomes (← IO.FS.readFile f) with
@@ -83,6 +100,7 @@ def main (dir : String) : IO UInt32 := do
       | .ok os => for o in os do
         for w in o.faults do wrong := wrong.push s!"{f}: {o.name}: {w}"
         if let some why := o.unprinted then unprinted := why :: unprinted
+        if let some why := o.refused then refused := why :: refused
         match o.why with
         | none => compiled := compiled + 1; inner := inner + o.functions
         | some why => alone := why :: alone
@@ -90,6 +108,8 @@ def main (dir : String) : IO UInt32 := do
     for (why, n) in counted alone do IO.println s!"  {n}  {why}"
     IO.println s!"  {compiled - unprinted.length} of these come back as text"
     for (why, n) in counted unprinted do IO.println s!"  {n}  {why}"
+    IO.println s!"  {compiled - refused.length} go through the compiler"
+    for (why, n) in counted refused do IO.println s!"  {n}  {why}"
     for b in unread ++ wrong do IO.println s!"  {b}"
     bad := bad + wrong.size
   return if bad == 0 then 0 else 1
