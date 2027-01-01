@@ -168,7 +168,7 @@ esbuild app.js --bundle --format=esm --external:react --external:react-dom --out
 lake build react-compiler && lake exe react-compiler --direct all.js -o out.js
 ```
 
-No library has a case of its own. [Small apps](tests/libraries/list.js) with 23 popular ones do the same with React DOM and without, in Chromium, after each step of what somebody does in them. Some of them, minified:
+No library has a case of its own. [Small apps](tests/libraries/list.js) with 23 popular ones do the same with React DOM and without, in Chromium, Firefox and WebKit, after each step of what somebody does in them. That's tried and not proved. Some of them, minified:
 
 | An app with | with React DOM | without React |
 |---|---|---|
