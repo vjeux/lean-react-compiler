@@ -17,7 +17,7 @@ variable {Op Ask : Type} (look : Action Op → Look)
 /-- It only loads something, or keeps what was loaded. -/
 partial def isLoad : Value Op Ask → Bool
   | .action a => match look a with
-    | .load _ | .store .. | .primitive _ | .loadGlobal _ | .loadProperty .. | .loadElement .. => true
+    | .load _ | .store .. | .primitive .. | .loadGlobal _ | .loadProperty .. | .loadElement .. => true
     | _ => false
   | .optional _ _ o rest => isLoad o.value && isLoad rest
   | _ => false

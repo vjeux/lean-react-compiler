@@ -67,15 +67,25 @@ structure Sources where
   collections : TreeMap Nat Place := {}
   /-- The functions of React that make elements. -/
   runtime : TreeMap Nat Unit := {}
+  /-- The variables that get their place directly before their value: nobody needs them before the declaration. -/
+  atOnce : TreeMap Nat Unit := {}
 
-def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (init := {}) fun s f => f.blocks.foldl (init := s) fun s b => b.instrs.foldl (init := s) fun s i => match i.action with
-  | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
-  | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
-  | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
-  | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
-  | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
-    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
-  | _ => s
+/-- With what the instructions of a block say. -/
+def Sources.add (s : Sources) : List (Graph.Instr Op) → Sources
+  | [] => s
+  | i :: is => add (match i.action with
+    | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
+    | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
+    | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
+    | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
+    | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
+      if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
+    | .op (.declareContext _) _ _ _ => match is with
+      | ⟨_, _, .op (.storeContext _) (x :: _) _ _, _⟩ :: _ => if x.decl = i.lvalue.decl then { s with atOnce := s.atOnce.insert x.decl () } else s
+      | _ => s
+    | _ => s) is
+
+def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (fun s f => f.blocks.foldl (fun s b => s.add b.instrs) s) {}
 
 /-- `jsx(tag, { … }, key)`: the children are a property there, and an array when there are several. -/
 def Sources.jsx (s : Sources) (tag : Option Place) (name : String) (members : List (Option String × Place)) (object key : Option Place) : Look :=
@@ -103,10 +113,11 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
   | .declare k x => .declare k x
   | .op o xs kind targets => match o, xs, targets with
     | .primitive (.string t), _, _ => .primitive (some (Facts.Source.toText (Ecma.Utf16.units t)))
-    | .primitive _, _, _ => .primitive
+    | .primitive p, _, _ => .primitive none (p matches .undefined | .null)
     | .jsxText _, _, _ => .jsxText
     | .binary o, [x, y], _ => .binary o.text x y
-    | .unary _, [x], _ | .toText, [x], _ | .toKey, [x], _ => .unary x
+    | .unary o, [x], _ => .unary (match o with | .plus | .numeric => "+" | .minus => "-" | .not => "!" | .complement => "~" | .typeof => "typeof" | .void => "void") x
+    | .toText, [x], _ | .toKey, [x], _ => .unary "" x
     | .typeCast, [x], _ => .typeCast x
     | .call is, f :: xs, _ => match s.runtime[f.decl]?, Item.args is xs with
       | some _, .one tag :: .one props :: more => s.element tag props more
@@ -150,7 +161,7 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .getProperties, [x], _ => .getProperties x
     | .nextPropertyOf, [x], [y] => .advance x none y
     | .update .., [x], [y] => .update y x
-    | .declareContext isHoisted, _, _ => .declareContext (if isHoisted then kind else .let) i.lvalue
+    | .declareContext isHoisted, _, _ => .declareContext (if isHoisted && !s.atOnce.contains i.lvalue.decl then kind else .let) i.lvalue
     | .loadContext, [x], _ => .loadContext x
     | .storeContext _, [x, y], _ => .storeContext kind x y
     | .updateContext .., [x], _ => .updateContext x
@@ -213,7 +224,7 @@ where plain : Rules.Role := if (l.over types).any (!calm.contains ·.decl) then 
   | .call f args | .callMethod _ f args | .new f args => (known types f args).getD .calls
   | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
   -- whatever the operands are, the value is a primitive one
-  | .primitive _ | .jsxText | .binary .. | .unary _ | .template _ | .update .. => .computes
+  | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes
   | _ => .reads
 
 end ReactCompiler.Code

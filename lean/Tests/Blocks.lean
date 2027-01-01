@@ -151,6 +151,8 @@ structure Counts where
   stopped : List String := []
   /-- Versions that aren't accepted, with the pass. -/
   refused : List String := []
+  /-- What is wrong in the source, with the function. The compiler leaves these functions alone. Here they go on, for the blocks that they'd have. -/
+  mistakes : List (String × List String) := []
   /-- Blocks that were chosen, and those that can be remembered. -/
   chosen : Nat := 0
   remembered : Nat := 0
@@ -174,11 +176,12 @@ def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Boo
   let named (d : Nat) : Bool := (l.names.lookup d).isSome
   modify fun c => { c with functions := c.functions + 1 }
   match passes {} (fun d => l.names.lookup d) fs with
-  | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {e}"] }
+  | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {", ".intercalate (e.map (·.reason))}"] }
   | .ok p =>
     let some t := p.trees.lookup l.main | return
     let r := remember named p.look p.role t
-    if let .error why := accept fs p l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {why}"] }
+    if !p.mistakes.isEmpty then modify fun c => { c with mistakes := c.mistakes ++ [(name, (p.mistakes.map (·.reason)).eraseDups)] }
+    if let .error why := accept fs { p with mistakes := [] } l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {", ".intercalate (why.map (·.reason))}"] }
     let ids := (stmtsBlocks t.body).map (·.1.id)
     if ids.isEmpty then return
     modify fun c => { c with withBlocks := c.withBlocks + 1, chosen := c.chosen + ids.length }
@@ -238,6 +241,8 @@ def main (dir : String) (only : Option String := none) : IO UInt32 := do
   (reasons c.alone).forM (IO.println ·)
   IO.println "why a block can't be:"
   (reasons c.why).forM (IO.println ·)
+  IO.println s!"{c.mistakes.length} functions with a mistake, which the compiler leaves alone:"
+  (reasons c.mistakes).forM (IO.println ·)
   return 0
 
 end Tests.Blocks
