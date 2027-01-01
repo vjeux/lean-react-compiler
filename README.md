@@ -150,16 +150,16 @@ The last one has to give up one block more here: when the element `<List items={
 
 ## Without React
 
-**Some apps need no React at all.** With `--direct` the JavaScript of a component stays, and its JSX becomes templates. The elements of a template are made once, and after that only the values that have changed are written. What the page needs for that is [8 KB](direct/index.js):
+**Some apps need no React at all.** With `--direct` the JavaScript of a component stays, and its JSX becomes templates. The elements of a template are made once, and after that only the values that have changed are written. What the page needs for that is in [direct/index.js](direct/index.js), and an app gets only the parts of it that it uses:
 
 | [An app](tests/page/tea.jsx) whose list changes with each click | with React DOM 19.3.1 | without |
 |---|---|---|
-| its script, minified | 224 KB | 8.2 KB |
-| a click, in steps of ECMA-262 | 4.9 to 5.0 million | 1.1 million |
+| its script, minified | 224 KB | 9.9 KB |
+| a click, in steps of ECMA-262 | 4.9 to 5.0 million | 1.1 to 1.2 million |
 
-The check says that nobody can see a difference, however often they click. In place of a real browser both pages have [a small one](tests/page/browser.js) in JavaScript, which has clicks and little else. The check says the same of an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). Nothing is taken for granted of React there, since the real one is on the page that it compares with. 10,000 apps that were made by chance do the same with React and without, too, down to the order in which effects run.
+The check says that nobody can see a difference, however often they click. In place of a real browser both pages have [a small one](tests/page/browser.js) in JavaScript, which has clicks and little else. The check says the same of an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). Nothing is taken for granted of React there, since the real one is on the page that it compares with. 10,000 apps that were made by chance do the same with React and without, too, down to the order in which effects run. In Chromium each attribute that React DOM knows gets [the same out of each kind of value](tests/page/attributes.js), and [a page of form fields](tests/page/fields.js) does the same with the same keys and clicks.
 
-An app that uses something that isn't done yet keeps React, and the compiler says what it is: form fields, `style`, components from another module, error boundaries and `Suspense` are among these ([spec 003](specs/003-without-react/spec.md)). [Written by hand](tests/page/tea.direct.js) the same app has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
+An app that uses something that isn't done yet keeps React, and the compiler says what it is: components from another module, error boundaries and `Suspense` are among these ([spec 003](specs/003-without-react/spec.md)). Of the 740 components in the tests of React Compiler 501 need no React, and 223 more need it only for something of another module. [Written by hand](tests/page/tea.direct.js) the same app has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
 
 ## What is proved of what
 

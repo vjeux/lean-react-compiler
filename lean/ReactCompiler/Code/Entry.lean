@@ -136,7 +136,12 @@ def callsOf (f : Func) : List String := ownIn (fun | .call (.name x) _ _ | .tagg
 /-- The functions of a module that have hooks, and aren't hooks by their names. One that calls such a function is one of these, too. -/
 def hiddenHooks (tops : List Top) : List String :=
   let has (f : Func) (found : List String) : Bool := !(ownIn (fun | .call g _ _ => if isHook g then [()] else [] | _ => []) f).isEmpty || (callsOf f).any found.contains
-  tops.foldl (init := []) fun found _ => tops.filterMap fun t => t.name.filter fun x => !isHookName x && has t.func found
+  let rec go : Nat → List String → List String
+    | 0, found => found
+    | n + 1, found =>
+      let more := tops.filterMap fun t => t.name.filter fun x => !isHookName x && has t.func found
+      if more == found then found else go n more
+  go tops.length []
 
 partial def callsVisit (_ : Unit) : Visit (StateM (Std.HashSet String)) where
   expr e := do

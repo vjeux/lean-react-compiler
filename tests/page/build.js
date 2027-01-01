@@ -75,7 +75,13 @@ async function direct(written, runtime = text("../../direct/index.js")) {
   return { page: withoutReact(await bundle(code, entry, modules)), bytes: (await bundle(code, entry, modules, true)).length };
 }
 
-module.exports = { withoutJsx, compiledHere, real, direct };
+// Two scripts that show an app in `root`, for a real browser: with React DOM, and without React.
+async function scripts(written, runtime = text("../../direct/index.js")) {
+  const entry = (module) => `import app from "app"; import { createRoot } from "${module}"; createRoot(root).render(app);`;
+  return [await bundle(written, entry("react-dom/client"), {}), await bundle(compiledHere(written, "--direct"), entry("react-compiler/direct"), { "react-compiler/direct": runtime })];
+}
+
+module.exports = { withoutJsx, compiledHere, real, direct, scripts };
 
 async function main(out, react = "small") {
   const page = { small, real }[react];
