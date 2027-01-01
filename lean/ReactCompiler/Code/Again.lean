@@ -43,12 +43,17 @@ def renumber (map : HashMap Fn Fn) (g : Graph.Function Op Ask) : Graph.Function 
     | .op o args kind targets => .op (op o) args kind targets
     | a => a } } }
 
+/-- The instructions of the text beside those of the trees. The text leaves out what does nothing, like `-0;`. -/
+def beside : List (Action Op) → List (Action Op) → List (Action Op × Action Op)
+  | _, [] | [], _ => []
+  | a :: new, b :: old => if (match a, b with | .op o .., .op o' .. => o == o' | _, _ => false) then (a, b) :: beside new old else beside (a :: new) old
+
 /-- What the instructions of the text are for the rules of React. Those that do something are the ones of the trees, in the same order. The variables of the text have numbers from `free` on,
 and no other ones have such a number. What React has got (`Place.given`) makes no difference. -/
 def rolesAgain (role : Action Op → Rules.Role) (free : Nat) (old new : List (Tree.Function Op Ask)) : Action Op → Rules.Role :=
   let plain (a : Action Op) : Action Op := a.mapReads fun x => { x with given := false }
   let doings (ts : List (Tree.Function Op Ask)) : List (Action Op) := ts.flatMap fun t => ((actionsOf t).filter fun | .op o .. => !o.isIdle | _ => false).map plain
-  let both := (doings new).zip (doings old)
+  let both := beside (doings new) (doings old)
   let other (a : Action Op) : Rules.Role := match a with
     | .op o .. => if o.isIdle then .computes else .calls
     | _ => .reads

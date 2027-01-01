@@ -8,6 +8,7 @@ import ReactCompiler.Small.Runs
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code Tree Rules Blocks
 
 variable (P : Prog)

@@ -1,6 +1,6 @@
 import Facts.Step
 import ReactCompiler.Code.Chains
-import ReactCompiler.Code.Inside
+import Facts.Memory.Inside
 import ReactCompiler.Code.Steps
 
 /-!
@@ -18,14 +18,14 @@ Four things are not the machine's own:
   that nobody can tell from this one. No such configuration is known, and there is none when the facts say that the two do the same in both directions.
 - **It stops when the stack of execution contexts is full**, since the compiler can make it less deep, and when a value says that it is *undefined* although it is an object (Annex B.3.6),
   since a question about a value is asked without the store.
-- **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Setting.inside`), so this is only about worlds that no program comes to.
+- **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Facts.Memory.came`), so this is only about worlds that no program comes to.
 
 `running` is the same without the second and the fourth condition, so that it can be computed.
 -/
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 open EcmaEngine (withAnswers)
 
 /-- The machine that runs: a model, the standard with the algorithms of `Steps`, and the host, which must not see where the objects are. -/
@@ -45,9 +45,11 @@ structure Setting where
   hostMoved_on : ∀ {F : Filling M.toSorts} (h : H.State), F.Pure → hostMoved F h (Holds.on F.addr h)
   blind : ∀ F, F.Pure → HostGoes H H (fun _ _ => Eq) F (moved F) fun _ _ => hostMoved F
   cells : CellLaws M
-  inside : Inside H P
+  /-- What the implementation and the host give has nothing of others in it. -/
+  answers : AnswersInside M
+  keeps : Reach.HostKeeps H
   /-- A store with more in it has the same cells where they were, when nothing leads out of the first one. -/
-  more : ∀ {σ τ : M.Store}, (∀ r x, cellAt σ r = some x → ∀ t ∈ Holds.refs x, Has σ t) → (∀ r, Has σ r → cellAt τ r = cellAt σ r) →
+  more : ∀ {σ τ : M.Store}, (∀ r x, cellAt σ r = some x → ∀ t ∈ Holds.refs x, Has σ t) → (∀ r, Has σ r → Has τ r) → (∀ r, Has σ r → cellAt τ r = cellAt σ r) →
     ∃ F : Filling M.toSorts, F.Pure ∧ moved F σ τ ∧ ∀ r, Has σ r → F.addr r = r
 
 attribute [instance] Setting.holds

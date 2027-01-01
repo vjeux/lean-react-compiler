@@ -13,7 +13,7 @@ What isn't here yet: arithmetic with constants, and instructions that only make 
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine
+open Ecma Ecma.Machine Facts.Memory
 open Ecma.Notation (NumberLit)
 
 /-! ## What is known -/

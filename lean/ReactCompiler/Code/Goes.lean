@@ -9,7 +9,7 @@ The steps of an instruction are those of the machine, but for a few (`go`). So t
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 section
 variable {M : Model} {H : HostOps M} {T : Ref → Prop}
@@ -128,7 +128,7 @@ def Gone (T : Ref → Prop) (c : Config M H) : Comes M H → Prop
   | .ends e w => (∀ r ∈ e.what.refs, AndNew T c.store w.store r) ∧ Stays T (world c) w
   | .stops => True
 
-theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hP : Inside H P) {c : Config M H} (hf : ∀ r ∈ Holds.refs c.frames, T r) (hs : Shut T c.store) (hw : (world c).Has T) :
+theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hA : AnswersInside M) (hH : Reach.HostKeeps H) {c : Config M H} (hf : ∀ r ∈ Holds.refs c.frames, T r) (hs : Shut T c.store) (hw : (world c).Has T) :
     Gone T c (go P c) := by
   have self : Stays T (world c) (world c) := .of_store hw (.refl hs) rfl rfl rfl
   have other : Gone T c (goOn P c) := by
@@ -136,7 +136,7 @@ theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (h
     split
     · trivial
     · rw [step_nothing plain c]
-      have := hP T c hf hs hw
+      have := came hM hA hH (P := P) hf hs hw
       revert this
       generalize Machine.step P H c = y
       intro h
@@ -202,12 +202,12 @@ theorem go_inside {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (h
       · exact other
 
 /-- No object goes away. -/
-theorem go_has {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hP : Inside H P) (c : Config M H) : match go P c with
+theorem go_has {P : Machine.Program} (plain : IsPlain P) (hM : CellLaws M) (hA : AnswersInside M) (hH : Reach.HostKeeps H) (c : Config M H) : match go P c with
     | .next d => ∀ r, Has c.store r → Has d.store r
     | .needs k => ∀ x d, k x = some d → ∀ r, Has c.store r → Has d.store r
     | .calls _ _ w | .ends _ w => ∀ r, Has c.store r → Has w.store r
     | .stops => True := by
-  have := go_inside (T := fun _ => True) plain hM hP (c := c) (fun _ _ => trivial) (fun _ _ _ _ => trivial) ⟨fun _ _ => trivial, trivial, fun _ _ => trivial⟩
+  have := go_inside (T := fun _ => True) plain hM hA hH (c := c) (fun _ _ => trivial) (fun _ _ _ _ => trivial) ⟨fun _ _ => trivial, trivial, fun _ _ => trivial⟩
   revert this
   generalize go P c = x
   intro h

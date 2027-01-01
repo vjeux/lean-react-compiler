@@ -12,6 +12,7 @@ Somebody else has to call the component (`react`).
 
 namespace ReactCompiler.Small
 
+open Facts.Memory (Holds)
 open Code
 
 /-! ## Values -/

@@ -11,7 +11,7 @@ look at nothing.
 
 namespace ReactCompiler.Code.Setting
 
-open Ecma Ecma.Machine Facts ReactCompiler.Rules
+open Ecma Ecma.Machine Facts Facts.Memory ReactCompiler.Rules
 
 variable {S : Setting}
 

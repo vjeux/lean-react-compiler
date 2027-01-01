@@ -1,5 +1,5 @@
 import Facts.Filling
-import ReactCompiler.Code.Objects
+import Facts.Memory.Objects
 import ReactCompiler.Core
 
 /-!
@@ -11,7 +11,7 @@ directions. What such a chain says about single objects is a `Match`: which obje
 
 namespace ReactCompiler.Code
 
-open Ecma Ecma.Machine Facts
+open Ecma Ecma.Machine Facts Facts.Memory
 
 /-- All the objects of something are elsewhere. One of the two things has them where the other one says, and maybe more in its store. -/
 structure Link (M : Model) where
@@ -65,14 +65,14 @@ theorem along_eq : ∀ {c : List (Link M)} {a b b' : Ref}, Along c a b → Along
     have hx : x = _ := hx
     have hy : y = _ := hy
     subst hx; subst hy; exact along_eq h h'
-  | ⟨F, _, false⟩ :: _, _, _, _, ⟨x, hx, h⟩, ⟨y, hy, h'⟩ => by
-    cases F.addr_inj (Eq.trans (Eq.symm hx) hy : F.addr x = F.addr y); exact along_eq h h'
+  | ⟨F, hF, false⟩ :: _, _, _, _, ⟨x, hx, h⟩, ⟨y, hy, h'⟩ => by
+    cases F.addr_alone (hF.shared y) (Eq.trans (Eq.symm hx) hy : F.addr x = F.addr y); exact along_eq h h'
 
 /-- Two objects stay two. -/
 theorem along_apart : ∀ {c : List (Link M)} {a a' b : Ref}, Along c a b → Along c a' b → a = a'
   | [], _, _, _, e, e' => Eq.trans e e'.symm
-  | ⟨F, _, true⟩ :: _, _, _, _, ⟨x, hx, h⟩, ⟨y, hy, h'⟩ => by
-    cases along_apart h h'; exact F.addr_inj (Eq.trans (Eq.symm hx) hy)
+  | ⟨F, hF, true⟩ :: _, _, _, _, ⟨x, hx, h⟩, ⟨y, hy, h'⟩ => by
+    cases along_apart h h'; exact F.addr_alone (hF.shared _) (Eq.trans (Eq.symm hx) hy)
   | ⟨F, _, false⟩ :: _, _, _, _, ⟨x, hx, h⟩, ⟨y, hy, h'⟩ => by
     cases along_apart h h'; exact Eq.trans hx (Eq.symm hy)
 
@@ -80,15 +80,15 @@ open Classical in
 /-- Where an object was before it was moved. -/
 noncomputable def before {S : Sorts} (F : Filling S) (r : Ref) : Ref := if h : ∃ a, F.addr a = r then h.choose else r
 
-theorem before_addr {S : Sorts} (F : Filling S) (a : Ref) : before F (F.addr a) = a := by
+theorem before_addr {S : Sorts} {F : Filling S} (hF : F.Pure) (a : Ref) : before F (F.addr a) = a := by
   unfold before
   rw [dite_eq_left ⟨a, rfl⟩]
-  exact F.addr_inj (Exists.choose_spec (⟨a, rfl⟩ : ∃ b, F.addr b = F.addr a))
+  exact F.addr_alone (hF.shared a) (Exists.choose_spec (⟨a, rfl⟩ : ∃ b, F.addr b = F.addr a))
 
 /-- What a chain says about a thing is what it says about the objects in it. -/
 theorem chain_on {X : Type} [Holds X] : ∀ {c : List (Link M)} {x z : X}, Chain Moves c x z ↔ ∃ f, (∀ r ∈ Holds.refs x, Along c r (f r)) ∧ z = Holds.on f x
   | [], x, z => ⟨fun e => ⟨id, fun _ _ => rfl, by rw [Holds.on_id]; exact Eq.symm e⟩, fun ⟨f, h, e⟩ => by rw [e]; exact (Holds.on_same fun r hr => (h r hr).symm).symm⟩
-  | ⟨F, _, true⟩ :: c, x, z => by
+  | ⟨F, hF, true⟩ :: c, x, z => by
     constructor
     · rintro ⟨y, hy, h⟩
       have hy : y = Holds.on F.addr x := hy
@@ -102,10 +102,10 @@ theorem chain_on {X : Type} [Holds X] : ∀ {c : List (Link M)} {x z : X}, Chain
         have hb : b = F.addr r := hb
         subst hb
         show Along c (F.addr r) (f (before F (F.addr r)))
-        rw [before_addr]; exact h
+        rw [before_addr hF]; exact h
       · rw [e, Holds.on_on]
-        exact Holds.on_congr fun r _ => by simp only [Function.comp, before_addr]
-  | ⟨F, _, false⟩ :: c, x, z => by
+        exact Holds.on_congr fun r _ => by simp only [Function.comp, before_addr hF]
+  | ⟨F, hF, false⟩ :: c, x, z => by
     constructor
     · rintro ⟨y, hy, h⟩
       have hy : x = Holds.on F.addr y := hy
@@ -113,14 +113,14 @@ theorem chain_on {X : Type} [Holds X] : ∀ {c : List (Link M)} {x z : X}, Chain
       obtain ⟨f, hf, e⟩ := chain_on.1 h
       refine ⟨f ∘ before F, fun t ht => ?_, ?_⟩
       · obtain ⟨r, hr, rfl⟩ := Holds.mem_on.1 ht
-        exact ⟨r, rfl, by show Along c r (f (before F (F.addr r))); rw [before_addr]; exact hf r hr⟩
+        exact ⟨r, rfl, by show Along c r (f (before F (F.addr r))); rw [before_addr hF]; exact hf r hr⟩
       · rw [e, Holds.on_on]
-        exact Holds.on_congr fun r _ => by simp only [Function.comp, before_addr]
+        exact Holds.on_congr fun r _ => by simp only [Function.comp, before_addr hF]
     · rintro ⟨f, hf, e⟩
       have back : ∀ r ∈ Holds.refs x, F.addr (before F r) = r := fun r hr => by
         obtain ⟨b, hb, _⟩ := hf r hr
         have hb : r = F.addr b := hb
-        rw [hb, before_addr]
+        rw [hb, before_addr hF]
       refine ⟨Holds.on (before F) x, ?_, chain_on.2 ⟨f ∘ F.addr, fun t ht => ?_, ?_⟩⟩
       · show x = Holds.on F.addr (Holds.on (before F) x)
         rw [Holds.on_on]; exact (Holds.on_same back).symm
@@ -129,7 +129,7 @@ theorem chain_on {X : Type} [Holds X] : ∀ {c : List (Link M)} {x z : X}, Chain
         have hb : r = F.addr b := hb
         subst hb
         show Along c (before F (F.addr b)) (f (F.addr (before F (F.addr b))))
-        rw [before_addr]; exact h
+        rw [before_addr hF]; exact h
       · rw [e, Holds.on_on]
         exact Holds.on_congr fun r hr => by rw [Function.comp, Function.comp, back r hr]
 

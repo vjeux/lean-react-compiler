@@ -13,6 +13,7 @@ instruction has done with what its role says of it.
 namespace Tests.Roles
 
 open Ecma Ecma.Machine
+open Facts.Memory (World Holds cellAt)
 open ReactCompiler ReactCompiler.Code ReactCompiler.Rules
 
 /-- An instruction that is running. -/

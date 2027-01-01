@@ -1,4 +1,5 @@
 import Tests.Fixtures
+import Tests.Components
 import Tests.Random
 import Tests.Passes
 import Tests.Blocks
@@ -14,6 +15,7 @@ import Tests.Runs
   these differ.
 - `lake exe react-compiler-check print <file.js>` prints a script with the functions that come out.
 - `lake exe react-compiler-check random <first> <count>` does the same as `runs` with functions that are made by chance. Each has a number, and the same number gives the same function.
+- `lake exe react-compiler-check components <first> <count>` renders components that are made by chance, as they are and with the blocks that they remember. `component <number>` prints one of them.
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
 - `lake exe react-compiler-check flow <directory>` runs the passes of control flow on all of these, and counts what the check refuses.
 - `lake exe react-compiler-check blocks <directory>` runs all passes on them, and counts the blocks that a function can remember, and why it can't remember others. With the beginning of a
@@ -62,6 +64,10 @@ def main (args : List String) : IO UInt32 := do
     for (x, f) in fs do IO.println s!"{x}: {Facts.Source.toText (Facts.Syntax.print [.func f])}"
     return 0
   | ["random", first, count] => Random.main (first.toNat?.getD 0) (count.toNat?.getD 0)
+  | ["components", first, count] => Components.main (first.toNat?.getD 0) (count.toNat?.getD 0)
+  | ["component", seed] =>
+    IO.println s!"{Components.component (seed.toNat?.getD 0)}\n{"\n".intercalate (Components.props (seed.toNat?.getD 0))}"
+    return 0
   | ["fixtures", dir] => Fixtures.main dir
   | ["refused", dir] => Fixtures.refused dir
   | ["flow", dir] => Passes.main dir
@@ -73,7 +79,7 @@ def main (args : List String) : IO UInt32 := do
   | ["original", dir] => Original.main dir none 12
   | ["original", dir, name] => Original.main dir (some name) 1000
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check roles <file.js>...\n       react-compiler-check roles random <first> <count>\n       react-compiler-check needs <directory>\n       react-compiler-check original <directory> [<file>]"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check components <first> <count>\n       react-compiler-check component <number>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check roles <file.js>...\n       react-compiler-check roles random <first> <count>\n       react-compiler-check needs <directory>\n       react-compiler-check original <directory> [<file>]"
     return 2
 where
   /-- The functions of a script as graphs, and what comes out for each. It says which ones are left alone. -/
