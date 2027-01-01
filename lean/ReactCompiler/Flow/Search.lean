@@ -19,7 +19,11 @@ structure Hints (P Q : Type) where
   /-- A point of the second one at which ways come together. -/
   head : Q → Bool
   /-- The first one is where the second one is, when that is at such a point. -/
-  synced : P → Q → Bool
+  synced : P → Q → Bool := fun _ _ => true
+  /-- Or it goes on as far as it can by itself, when one can't tell from the points. -/
+  ahead : Bool := false
+  /-- Whether instructions can be missing in the second one. -/
+  drops : Bool := true
   /-- A number for a point of the second one. Different points can have the same. -/
   key : Q → Nat
   /-- The variables that matter from here on, of the first one and of the second one. -/
@@ -36,22 +40,32 @@ open Check
 variable {M : Meaning} {N : Known M} {P Q : Type} [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask]
   (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (h : Hints P Q)
 
+/-- The answer is known. -/
+def asked (facts : List (Nat × N.Const)) (ask : M.Ask) (x : Nat) : Bool := ((facts.lookup x).bind (N.answer ask)).isSome
+
+/-- The first one can go on by itself. -/
+def goes (s : State N P Q) : Bool := match c.act s.left with
+  | .goes _ => true
+  | .asks ask x _ _ => asked s.facts.left ask x
+  | .runs op args .. => (N.gives op (args.map (s.facts.left.lookup ·))).isSome
+  | _ => false
+
+/-- It can do so whatever is known. So it comes to the same point on all ways. -/
+def drifts (s : State N P Q) : Bool := match c.act s.left with
+  | .goes _ => true
+  | .runs op args .. => (N.gives op (args.map fun _ => none)).isSome
+  | _ => false
+
 /-- Whether it's at an entry. -/
-def arrives (turned moved : Bool) (s : State N P Q) : Bool := turned && moved && h.head s.right && h.synced s.left s.right
+def arrives (turned moved : Bool) (s : State N P Q) : Bool := turned && moved && h.head s.right && if h.ahead then !drifts c s else h.synced s.left s.right
 
 /-- Who goes on, when it's at no entry. -/
 def choose (turned moved : Bool) (s : State N P Q) : Step :=
   let a := c.act s.left
   let b := d.act s.right
-  let asked (facts : List (Nat × N.Const)) (ask : M.Ask) (x : Nat) : Bool := ((facts.lookup x).bind (N.answer ask)).isSome
-  /- the first one can go on by itself -/
-  let goes : Bool := match a with
-    | .goes _ => true
-    | .asks ask x _ _ => asked s.facts.left ask x
-    | .runs op args .. => (N.gives op (args.map (s.facts.left.lookup ·))).isSome
-    | _ => false
+  let goes := goes c s
   let drops : Bool := match a with
-    | .runs op .. => N.idle op
+    | .runs op .. => h.drops && N.idle op
     | _ => false
   let next : Step := match b with
     | .goes _ => .right
@@ -65,13 +79,13 @@ def choose (turned moved : Bool) (s : State N P Q) : Step :=
     | _ => if goes || drops then .left else .both
   match a with
   | .stops => .left
-  | _ => if moved && h.head s.right && (if turned then !h.synced s.left s.right else goes) then .left else next
+  | _ => if moved && h.head s.right && (if h.ahead then drifts c s else if turned then !h.synced s.left s.right else goes) then .left else next
 
 /-- Where a way from here arrives, or why it can't go on. As `Check.check`. -/
 def explore : Nat → (turned moved : Bool) → State N P Q → Except String (List (State N P Q))
   | 0, _, _, _ => .error "too long"
   | n + 1, turned, moved, s =>
-    if arrives h turned moved s then .ok [s]
+    if arrives c h turned moved s then .ok [s]
     else match choose c d h turned moved s with
     | .arrive _ => .error "arrive"
     | .left => match c.act s.left with
@@ -183,7 +197,7 @@ def plan (N : Known M) : Except (String × Option (State N P Q)) (Plan N P Q) :=
     first
     entries := t.entries
     fuel := h.fuel
-    next := fun turned moved s => if arrives h turned moved s then match t.find h s with
+    next := fun turned moved s => if arrives c h turned moved s then match t.find h s with
         | some i => .arrive i
         | none => .both
       else choose c d h turned moved s }

@@ -48,8 +48,8 @@ variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 def pruneMaybeThrows (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N (P f) (Graph.Function.pruneMaybeThrows N.calm (P f))
 
 /-- spec 002 FR1 -/
-theorem PruneMaybeThrows.correct {mem : Memory M} {hm : mem.Starts} {N : Known M} (hN : N.Lawful (.equal hm)) (P : Program (Graph.form M)) :
-    Correct mem (.equal M) P (pruneMaybeThrows N P) := Graph.checked_correct hN P _
+theorem PruneMaybeThrows.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (pruneMaybeThrows N P) :=
+  Graph.checked_correct hN P _
 
 end
 

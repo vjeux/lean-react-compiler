@@ -73,11 +73,11 @@ def Graph.Function.mergeConsecutiveBlocks {Op Ask : Type} (f : Graph.Function Op
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def mergeConsecutiveBlocks (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked (.nothing M) (P f) (Graph.Function.mergeConsecutiveBlocks (P f))
+def mergeConsecutiveBlocks (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N (P f) (Graph.Function.mergeConsecutiveBlocks (P f))
 
 /-- spec 002 FR1 -/
-theorem MergeConsecutiveBlocks.correct {mem : Memory M} (hm : mem.Starts) (P : Program (Graph.form M)) : Correct mem (.equal M) P (mergeConsecutiveBlocks P) :=
-  Graph.checked_correct (hm := hm) (Known.nothing_lawful (Likeness.equal_lawful M) _ hm.undefined) P _
+theorem MergeConsecutiveBlocks.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (mergeConsecutiveBlocks N P) :=
+  Graph.checked_correct hN P _
 
 end
 

@@ -1,5 +1,6 @@
 import ReactCompiler.Flow.Live
 import ReactCompiler.Flow.Itself
+import ReactCompiler.Flow.Either
 
 /-!
 # Passes whose result is checked
@@ -20,28 +21,17 @@ structure Correct (mem : Memory M) (L : Likeness M) {F G : Form M} (P : Program 
 theorem Correct.trans {mem : Memory M} {L : Likeness M} (hL : L.Lawful) {F G H : Form M} {P : Program F} {Q : Program G} {R : Program H} (h : Correct mem L P Q)
     (h' : Correct mem L Q R) : Correct mem L P R := ⟨h.same.trans hL h'.same, fun g => (h.covers g).trans hL (h'.covers g)⟩
 
-/-! ## From one function to the program -/
+/-! ## What is known of the instructions -/
 
-theorem Vars.map_same (vars : Vars M) : (vars.map fun v => v) = vars := funext fun x => by cases h : vars x <;> simp [Vars.map, h]
+/-- What is known is right for worlds that are alike by `L`: for programs as they are written, and when objects are reused. -/
+structure Known.Right (N : Known M) (L : Likeness M) (mem : Memory M) : Prop where
+  alike : L.Lawful
+  reused : ∃ K : Recalls L mem, N.Lawful K
+  written : ∀ world, N.Lawful (.none alike world)
 
-theorem End.map_same {V : Type} (e : End V) : (e.map fun v => v) = e := by cases e <;> rfl
-
-theorem Graph.form_maps (M : Meaning) : (Graph.form M).Maps := fun p => by
-  cases p <;> simp only [Graph.form, Graph.At.map, Vars.map_same, End.map_same]
-
-theorem Tree.form_maps (M : Meaning) : (Tree.form M).Maps := fun p => by
-  cases p with
-  | inside now =>
-    simp only [Tree.form, Tree.At.map, Vars.map_same]
-    cases now with
-    | given short v => cases v <;> rfl
-    | stmts | value => rfl
-  | ends => simp only [Tree.form, Tree.At.map, End.map_same]
-  | stops => rfl
-
-/-- What is known is right in equal worlds without objects, too. -/
-theorem Known.Lawful.none {N : Known M} {mem : Memory M} {hm : mem.Starts} (hN : N.Lawful (.equal hm)) (world : M.Going → M.World) :
-    N.Lawful (.none (Likeness.equal_lawful M) world) := by
+/-- For equal worlds the first one is enough. -/
+theorem Known.Lawful.right {N : Known M} {mem : Memory M} {hm : mem.Starts} (hN : N.Lawful (.equal hm)) : N.Right (.equal M) mem := by
+  refine ⟨Likeness.equal_lawful M, ⟨_, hN⟩, fun world => ?_⟩
   have path {o : Past mem} {o' : Past (.none world)} {g h : M.Going} (hp : Path o g h) : Path o' g h := by
     induction hp with
     | here => exact .here
@@ -61,48 +51,86 @@ theorem Known.Lawful.none {N : Known M} {mem : Memory M} {hm : mem.Starts} (hN :
     obtain ⟨n, g, k, h', hm, hp, hh, hg, _⟩ := hN.turns (o := .none mem) (o' := .none mem) h hf hv ⟨hw, rfl⟩
     exact ⟨n, g, k, h', hm, path hp, hh, hg, hl⟩
 
-/-- Two programs are correct with each other when each function simulates the other one, whatever world there is. -/
-theorem Correct.of_simulates {F G : Form M} (hF : F.Maps) {P : Program F} {Q : Program G} {mem : Memory M} {L : Likeness M} (hL : L.Lawful) {K : Recalls L mem}
-    (sims : ∀ f, Nonempty (Simulates K (P f) (Q f))) (sims' : ∀ world f, Nonempty (Simulates (.none hL world) (P f) (Q f))) : Correct mem L P Q := by
-  refine ⟨?_, fun g => Simulates.covers hL (fun f => Classical.choice (sims f)) g⟩
-  by_cases h : Nonempty M.World
-  · exact Simulates.same hL hF (world := fun _ => Classical.choice h) fun f => Classical.choice (sims' _ f)
-  · exact .no_world hL fun w => h ⟨w⟩
+/-- That *undefined* is a value is right, whatever the meaning is. -/
+theorem Known.nothing_right {L : Likeness M} (hL : L.Lawful) {mem : Memory M} (K : Recalls L mem) (hu : ∀ s, mem.onValue s M.undefined = M.undefined) : (Known.nothing M).Right L mem :=
+  ⟨hL, ⟨K, nothing_lawful hL K hu⟩, fun _ => nothing_lawful hL _ fun _ => rfl⟩
+
+/-! ## From one function to the program -/
+
+theorem Vars.map_same (vars : Vars M) : (vars.map fun v => v) = vars := funext fun x => by cases h : vars x <;> simp [Vars.map, h]
+
+theorem End.map_same {V : Type} (e : End V) : (e.map fun v => v) = e := by cases e <;> rfl
+
+theorem Graph.form_maps (M : Meaning) : (Graph.form M).Maps := fun p => by
+  cases p <;> simp only [Graph.form, Graph.At.map, Vars.map_same, End.map_same]
+
+theorem Tree.form_maps (M : Meaning) : (Tree.form M).Maps := fun p => by
+  cases p with
+  | inside now =>
+    simp only [Tree.form, Tree.At.map, Vars.map_same]
+    cases now with
+    | given short v => cases v <;> rfl
+    | stmts | value => rfl
+  | ends => simp only [Tree.form, Tree.At.map, End.map_same]
+  | stops => rfl
+
+/-- The new function `b` does the same as the old one `a`: the check said so, or it is the same one, maybe in another form. -/
+inductive Agrees (N : Known M) {F G : Form M} (a : F.Body) (b : G.Body) : Prop where
+  | checked {P Q : Type} [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} (ha : c.Draws a) (hb : d.Draws b)
+      (plan : Plan N P Q) (h : plan.holds c d = true)
+  | itself {P : Type} {c : Chart M.Op M.Ask P} (ha : c.Draws a) (hb : c.Draws b)
+
+theorem Agrees.simulates {N : Known M} {F G : Form M} {a : F.Body} {b : G.Body} (h : Agrees N a b) {L : Likeness M} (hL : L.Lawful) {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) :
+    Nonempty (Simulates K a b) := by
+  cases h with
+  | checked ha hb plan h => exact ⟨ha.simulates hb (Plan.simulates hL hN h)⟩
+  | itself ha hb => exact ⟨ha.simulates hb (Chart.itself hL _)⟩
+
+/-- Also in a program of which other functions have another form. -/
+theorem Agrees.inr {N : Known M} {F G H : Form M} {a : F.Body} {b : G.Body} (h : Agrees N a b) : Agrees N a (G := H.either G) (.inr b) := by
+  cases h with
+  | checked ha hb plan h => exact .checked ha hb.inr plan h
+  | itself ha hb => exact .itself ha hb.inr
+
+/-- Two programs do the same when each function agrees with the other one. -/
+theorem Correct.of_agrees {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) {F G : Form M} (hF : F.Maps) {P : Program F} {Q : Program G} (h : ∀ f, Agrees N (P f) (Q f)) :
+    Correct mem L P Q := by
+  obtain ⟨hL, ⟨K, hK⟩, hN⟩ := hN
+  refine ⟨?_, fun g => Simulates.covers hL (fun f => Classical.choice ((h f).simulates hL hK)) g⟩
+  by_cases hw : Nonempty M.World
+  · exact Simulates.same hL hF (world := fun _ => Classical.choice hw) fun f => Classical.choice ((h f).simulates hL (hN _))
+  · exact .no_world hL fun w => hw ⟨w⟩
 
 /-! ## Graphs -/
 
-section
-variable [DecidableEq M.Op] [DecidableEq M.Ask]
-
 namespace Graph
 
+variable [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M)
+
 /-- The search finds a way for the check to go through both functions, and the check goes through. -/
-def agrees (N : Known M) (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hints f g) N with
+def agrees (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hints f g) N with
   | .ok plan => plan.holds f.chart g.chart
   | .error _ => false
 
 /-- The new function if it does the same, or else the old one. -/
-def checked (N : Known M) (old new : Function M.Op M.Ask) : Function M.Op M.Ask := if agrees N old new then new else old
+def checked (old new : Function M.Op M.Ask) : Function M.Op M.Ask := if agrees N old new then new else old
 
-theorem checked_simulates {L : Likeness M} (hL : L.Lawful) {mem : Memory M} {K : Recalls L mem} {N : Known M} (hN : N.Lawful K) (old new : Function M.Op M.Ask) :
-    Nonempty (Simulates K (F := form M) (G := form M) old (checked N old new)) := by
+theorem checked_agrees (old new : Function M.Op M.Ask) : Agrees N (F := form M) (G := form M) old (checked N old new) := by
   unfold checked
   split
   · rename_i h
     unfold agrees at h
     split at h
-    · exact ⟨old.draws.simulates new.draws (Plan.simulates hL hN h)⟩
+    · exact .checked old.draws new.draws _ h
     · cases h
-  · exact ⟨old.itself hL⟩
+  · exact .itself old.draws old.draws
+
+variable {N}
 
 /-- Whatever the new functions are, the program does the same with those that pass the check. -/
-theorem checked_correct {mem : Memory M} {hm : mem.Starts} {N : Known M} (hN : N.Lawful (.equal hm)) (P : Program (form M)) (new : M.Fn → Function M.Op M.Ask) :
-    Correct mem (.equal M) P (G := form M) fun f => checked N (P f) (new f) :=
-  .of_simulates (form_maps M) (Likeness.equal_lawful M) (K := .equal hm) (fun f => checked_simulates (Likeness.equal_lawful M) hN (P f) (new f))
-    fun world f => checked_simulates (Likeness.equal_lawful M) (hN.none world) (P f) (new f)
+theorem checked_correct {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (form M)) (new : M.Fn → Function M.Op M.Ask) :
+    Correct mem L P (G := form M) fun f => checked N (P f) (new f) := .of_agrees hN (form_maps M) fun f => checked_agrees N (P f) (new f)
 
 end Graph
-
-end
 
 end ReactCompiler
