@@ -130,8 +130,8 @@ const mistakes = {
   "an item isn't found by its key": ["inner.key ?? inner.at, inner]", "inner.at, inner]"],
   "a fragment alone is a list": ["value.type === Fragment && value.key === null", "false"],
   "the text of an element is a child": ["if (isText !== place.isText)", "if (false)"],
-  "a value isn't written": ["if (!Object.is(value, before)) use(value, before);", "if (!Object.is(value, before) && !(old && name === 'title')) use(value, before);"],
-  "a listener is an old one": ["if (!Object.is(value, before)) use(value, before);", "if (!Object.is(value, before) && !(old && name === 'onClick')) use(value, before);"],
+  "a value isn't written": ["if (value !== before && (", "if (value !== before && !(old && name === 'title') && ("],
+  "a listener is an old one": ["if (value !== before && (", "if (value !== before && !(old && name === 'onClick') && ("],
   "a context tells nobody": ["place.places.forEach((inner) => tell(inner, context));", "{}"],
   "a state set by an event waits": ["isUrgent ?? urgent.test(window.event?.type)", "isUrgent ?? false"],
   "a state set by no event doesn't wait": ["isUrgent ?? urgent.test(window.event?.type)", "isUrgent ?? true"],
@@ -140,7 +140,7 @@ const mistakes = {
   "an effect has the values of a run that was done again": ["due = [];\n", "due ||= [];\n"],
   "an error takes nothing away": ["root.next = null;\n", "\n"],
   "a ref keeps its node": ["isFunction ? ref(null) : ref.current = null", "isFunction ? null : ref.current = null"],
-  "a stopped event goes on": ["if (!event.cancelBubble) {", "{"],
+  "a stopped event goes on": ["if (!isStopped) {", "{"],
 };
 
 async function tryMistakes(written, real_) {

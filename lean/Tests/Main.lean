@@ -6,6 +6,7 @@ import Tests.Blocks
 import Tests.Roles
 import Tests.Needs
 import Tests.Original.Main
+import Tests.Converted
 import Tests.Runs
 
 /-!
@@ -23,6 +24,7 @@ import Tests.Runs
 - `lake exe react-compiler-check roles <file.js>…` runs scripts with their functions as graphs, and says where an instruction does something else than its role for the rules of React says. With
   `random <first> <count>` it does that with functions that are made by chance.
 - `lake exe react-compiler-check needs <directory>` counts what the blocks that are remembered need of the rest of the program (spec 001 DEC-6).
+- `lake exe react-compiler-check direct <directory>` counts how many components need no React, and what the others need it for (spec 003 FR2).
 - `lake exe react-compiler-check original <directory>` compares each pass with React Compiler itself, for the functions that `tests/original/graphs.js` has written into the directory. With the
   beginning of a file's name it takes only those, and says more of what is different.
 -/
@@ -69,6 +71,7 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"{Components.component (seed.toNat?.getD 0)}\n{"\n".intercalate (Components.props (seed.toNat?.getD 0))}"
     return 0
   | ["fixtures", dir] => Fixtures.main dir
+  | ["direct", dir] => Converted.main dir
   | ["refused", dir] => Fixtures.refused dir
   | ["flow", dir] => Passes.main dir
   | "roles" :: "random" :: [first, count] => Roles.random (first.toNat?.getD 0) (count.toNat?.getD 0)
@@ -79,7 +82,7 @@ def main (args : List String) : IO UInt32 := do
   | ["original", dir] => Original.main dir none 12
   | ["original", dir, name] => Original.main dir (some name) 1000
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check components <first> <count>\n       react-compiler-check component <number>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check roles <file.js>...\n       react-compiler-check roles random <first> <count>\n       react-compiler-check needs <directory>\n       react-compiler-check original <directory> [<file>]"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check components <first> <count>\n       react-compiler-check component <number>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check roles <file.js>...\n       react-compiler-check roles random <first> <count>\n       react-compiler-check needs <directory>\n       react-compiler-check direct <directory>\n       react-compiler-check original <directory> [<file>]"
     return 2
 where
   /-- The functions of a script as graphs, and what comes out for each. It says which ones are left alone. -/

@@ -43,7 +43,7 @@ def tell (source input : String) (said : List (String × Verdict)) : IO Unit := 
     | .wrong said => s!"left alone, since it has a mistake.\n\n{said.printed source input}\n"
   IO.eprintln s!"{name}: {what}"
 
-def main (args : List String) : IO UInt32 := do
+def run (args : List String) : IO UInt32 := do
   let some { input := some input, output, mode, direct } := parse args {} | IO.eprintln usage; return 2
   let source ← IO.FS.readFile input
   if direct then match Direct.compileText mode source with
@@ -56,3 +56,10 @@ def main (args : List String) : IO UInt32 := do
   match compileText mode source with
   | .error why => IO.eprintln s!"{input} can't be read: {why}"; return 1
   | .ok (text, said) => write output text; tell source input said; return 0
+
+/-- The program ends as soon as it has its answer. A check can have tasks left that nobody waits for, and Lean's runtime would wait for them when `main` returns, sometimes for ever. -/
+def main (args : List String) : IO UInt32 := do
+  let code ← run args
+  (← IO.getStdout).flush
+  (← IO.getStderr).flush
+  IO.Process.exit code.toUInt8

@@ -94,7 +94,7 @@ const show = (place, value, isNew) => {
   place.value = value;
   place.isBelow = false;
   if (kind === Text) {
-    if (isNew) place.node = document.createTextNode(value);
+    if (isNew) place.node = documentOf(hostOf(place.up).node).createTextNode(value);
     else changes.push(() => { place.node.nodeValue = value; });
     put(place);
   } else if (typeof kind === "string") showElement(place, value, old, isNew);
@@ -106,10 +106,21 @@ const show = (place, value, isNew) => {
   }
 };
 
-const valueIn = ([, properties], values, name) => typeof properties[name] === "number" ? values[properties[name]] : properties[name];
+const valueIn = ({ type, values }, name) => typeof type[1][name] === "number" ? values[type[1][name]] : type[1][name];
 
-const showElement = (place, { type, values }, old, isNew) => {
-  const [tag, properties, children] = type, node = place.node ||= document.createElement(tag);
+const hasHtml = (element) => element && valueIn(element, "dangerouslySetInnerHTML")?.__html != null;
+
+// The document that a place is in. It can be that of another window.
+const documentOf = (node) => node.ownerDocument || node;
+
+// How an element is made, and what the fields of a form do beside their attributes. `svg` and `forms` change these.
+let create = (tag, around) => documentOf(around).createElement(tag);
+const fields = {};
+
+const showElement = (place, element, old, isNew) => {
+  const { type, values } = element, [tag, properties, children] = type, field = fields[tag], node = place.node ||= create(tag, hostOf(place.up).node);
+  if (isNew) field?.begin?.(node, (name) => valueIn(element, name));
+  if (hasHtml(old) && !hasHtml(element)) changes.push(() => { node.textContent = ""; });
   const all = children.map((child) => typeof child === "number" ? values[child] : Array.isArray(child) ? { type: child, values, key: null } : child);
   // For React the text of an element that has nothing else in it is no child. It's another one as soon as something is beside it.
   const isText = all.length === 1 && kindOf(all[0]) === Text;
@@ -120,20 +131,364 @@ const showElement = (place, { type, values }, old, isNew) => {
   if (isNew) place.places.forEach((inner) => nodesOf(inner, (child) => node.appendChild(child)));
   put(place);
   const change = (name, use) => {
-    const value = valueIn(type, values, name), before = old && valueIn(old.type, old.values, name);
-    if (!Object.is(value, before)) use(value, before);
+    const value = valueIn(element, name), before = old && valueIn(old, name);
+    if (value !== before && (value != null || before != null)) use(value, before);
   };
+  for (const name in { ...properties, ...old?.type[1] }) if (name !== "ref" && !field?.names.includes(name)) change(name, (value, before) => {
+    if (!isNew) changes.push(() => write(node, name, value, before));
+    else if (value != null) write(node, name, value);
+  });
+  if (field) {
+    const valuesOf = (element) => Object.fromEntries(field.names.map((name) => [name, valueIn(element, name)])), next = valuesOf(element), before = old && valuesOf(old);
+    if (isNew) field.make(node, next);
+    else changes.push(() => field.update(node, next, before));
+    node.restore_ = () => field.update(node, next, next);
+  }
+  if (isNew) for (const name in mounts) if (valueIn(element, name)) layoutEffects.push(() => mounts[name](node, valueIn(element, name)));
   change("ref", (ref, before) => showRef(place, ref, before));
-  for (const name in { ...properties, ...old?.type[1] }) if (name !== "ref") change(name, (value) => isNew ? write(node, name, value) : changes.push(() => write(node, name, value)));
 };
 
-const write = (node, name, value) => {
-  if (name[0] === "o" && name[1] === "n") {
+/* ---- Attributes ---- */
+
+/** The attributes that aren't just written, each with one of the functions below. A module writes here those that it has. */
+export const writers = {};
+
+/** What is done for an attribute when its new element is in the page. */
+export const mounts = {};
+
+/** `autoFocus` */
+export const focus = (node) => { if (/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(node.nodeName)) node.focus(); };
+
+/** `src` and `srcset`, once more for an image that was there before its listeners. */
+export const load = (node, value) => { if (node.nodeName === "IMG") node.src = value; };
+export const loadSet = (node, value) => { if (node.nodeName === "IMG" && !node.getAttribute("src")) node.srcset = value; };
+
+/** For what isn't in the page at all. */
+export const nothing = () => {};
+
+// Whether a name is one of these, which are in one text. So a bundler can leave out what a page doesn't use, and that wouldn't be so for a list that is made with calls.
+const isIn = (names, x) => ` ${names} `.includes(` ${x} `);
+
+const isNothing = (value) => value == null || typeof value === "function" || typeof value === "symbol";
+const isYes = (value) => !!value && !isNothing(value);
+const isWritten = (value) => !isNothing(value) && typeof value !== "boolean";
+
+const set = (node, name, value) => value === null ? node.removeAttribute(name) : node.setAttribute(name, value);
+
+const write = (node, name, value, before) => {
+  if (name[0] === "o" && name[1] === "n" && name.length > 2) {
     (node.listeners_ ||= {})[name] = value;
     // As in React: Safari on a phone doesn't tell the root of a click on an element that has no listener of its own.
     if (name === "onClick" && value) node.onclick = () => {};
-  } else if (value == null || typeof value === "function" || typeof value === "symbol" || typeof value === "boolean" && !/^(data|aria)-/.test(name)) node.removeAttribute(name);
-  else node.setAttribute(name, value);
+  } else if (writers[name]) writers[name](node, name, value, before);
+  else set(node, name, isNothing(value) || typeof value === "boolean" && !/^(data|aria)-/i.test(name) ? null : value);
+};
+
+/** `disabled`: it's there or not. */
+export const flag = (node, name, value) => set(node, name, isYes(value) ? "" : null);
+
+/** `draggable`: also `true` and `false` are written. */
+export const said = (node, name, value) => set(node, name, isNothing(value) ? null : value);
+
+/** `download`: a flag, or a text. */
+export const flagOrText = (node, name, value) => set(node, name, value === true ? "" : isNothing(value) || value === false ? null : value);
+
+/** `cols`: a number from 1. */
+export const positive = (node, name, value) => set(node, name, !isNothing(value) && !isNaN(value) && value >= 1 ? value : null);
+
+/** `rowspan`: a number. */
+export const number = (node, name, value) => set(node, name, isNothing(value) || isNaN(value) ? null : value);
+
+/** `muted`: no attribute, but a property of the element. */
+export const property = (node, name, value) => { node[name] = value && isYes(value); };
+
+/** `selected`, which is one only for an `<option>`. */
+export const chosen = (node, name, value) => node.nodeName === "OPTION" ? property(node, name, value) : set(node, name, isWritten(value) ? value : null);
+
+// As in React, a link runs no code.
+const safe = (value) => /^[\u0000-\u001F ]*j[\r\n\t]*a[\r\n\t]*v[\r\n\t]*a[\r\n\t]*s[\r\n\t]*c[\r\n\t]*r[\r\n\t]*i[\r\n\t]*p[\r\n\t]*t[\r\n\t]*:/i.test("" + value)
+  ? "javascript:throw new Error('React has blocked a javascript: URL as a security precaution.')" : value;
+
+/** `href`, `src`, `action`, and `data` of an `<object>` */
+export const url = (node, name, value) => {
+  const tag = node.nodeName.toLowerCase(), isUrl = name !== "data" || tag === "object", mayBeEmpty = name === "href" && tag === "a" || /action$/i.test(name) || !isUrl;
+  set(node, name, isWritten(value) && (value !== "" || mayBeEmpty) ? isUrl ? safe(value) : value : null);
+};
+
+/** `xlink:href`, `xml:lang` */
+export const spaced = (node, name, value) => {
+  if (!isWritten(value)) node.removeAttribute(name);
+  else node.setAttributeNS(name.startsWith("xml:") ? "http://www.w3.org/XML/1998/namespace" : "http://www.w3.org/1999/xlink", name, name === "xlink:href" ? safe(value) : value);
+};
+
+/** `dangerouslySetInnerHTML` */
+export const html = (node, _, value, before) => { if (value?.__html != null && value.__html !== before?.__html) node.innerHTML = value.__html; };
+
+// A number is one of pixels, but for these.
+const unitless = "animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink " +
+  "flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans scale " +
+  "tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth MozAnimationIterationCount MozBoxFlex " +
+  "MozBoxFlexGroup MozLineClamp msAnimationIterationCount msFlex msZoom msFlexGrow msFlexNegative msFlexOrder msFlexPositive msFlexShrink msGridColumn msGridColumnSpan msGridRow msGridRowSpan " +
+  "WebkitAnimationIterationCount WebkitBoxFlex WebKitBoxFlexGroup WebkitBoxOrdinalGroup WebkitColumnCount WebkitColumns WebkitFlex WebkitFlexGrow WebkitFlexPositive WebkitFlexShrink " +
+  "WebkitLineClamp";
+
+/** `style`. */
+export const style = ({ style }, _, value, before) => {
+  if (value != null && typeof value !== "object") throw error(62);
+  const put = (name, value) => {
+    const isNone = value == null || typeof value === "boolean" || value === "";
+    if (name.startsWith("--")) style.setProperty(name, isNone ? "" : value);
+    else style[name === "float" ? "cssFloat" : name] = isNone ? "" : typeof value === "number" && value !== 0 && !isIn(unitless, name) ? value + "px" : ("" + value).trim();
+  };
+  for (const name in before) if (!value || !Object.hasOwn(value, name)) put(name, "");
+  for (const name in value) if (!before || before[name] !== value[name]) put(name, value[name]);
+};
+
+/** For a module with an `<svg>` or `<math>`: what is in one of them is made in another way. */
+export const svg = () => {
+  const spaces = { svg: "http://www.w3.org/2000/svg", math: "http://www.w3.org/1998/Math/MathML" };
+  create = (tag, around) => {
+    const isInside = Object.values(spaces).includes(around.namespaceURI) && around.tagName !== "foreignObject", space = isInside ? around.namespaceURI : spaces[tag];
+    return space ? documentOf(around).createElementNS(space, tag) : documentOf(around).createElement(tag);
+  };
+};
+
+/* ---- JSX of which little is known ---- */
+
+// Attributes with a rule of their own, by the function that writes them.
+const rules = [
+  [flag, "allowFullScreen async autoPlay controls credentialless default defer disabled disablePictureInPicture disableRemotePlayback formNoValidate hidden inert itemScope loop noModule"],
+  [flag, "noValidate open playsInline readOnly required reversed scoped seamless"],
+  [said, "contentEditable draggable spellCheck value autoReverse externalResourcesRequired focusable preserveAlpha"],
+  [flagOrText, "capture download"],
+  [positive, "cols rows size span"],
+  [number, "rowSpan start"],
+  [property, "multiple muted"],
+  [chosen, "selected"],
+  [url, "href src action formAction data"],
+  [style, "style"],
+  [html, "dangerouslySetInnerHTML"],
+  [spaced, "xlinkActuate xlinkArcrole xlinkHref xlinkRole xlinkShow xlinkTitle xlinkType xmlBase xmlLang xmlSpace"],
+  [nothing, "autoFocus suppressContentEditableWarning suppressHydrationWarning defaultValue defaultChecked innerHTML innerText textContent"],
+];
+
+// Those that have hyphens in the page.
+const hyphens = "acceptCharset httpEquiv accentHeight alignmentBaseline arabicForm baselineShift capHeight clipPath clipRule colorInterpolation colorInterpolationFilters colorProfile colorRendering " +
+  "dominantBaseline enableBackground fillOpacity fillRule floodColor floodOpacity fontFamily fontSize fontSizeAdjust fontStretch fontStyle fontVariant fontWeight glyphName " +
+  "glyphOrientationHorizontal glyphOrientationVertical horizAdvX horizOriginX imageRendering letterSpacing lightingColor markerEnd markerMid markerStart maskType overlinePosition " +
+  "overlineThickness paintOrder pointerEvents renderingIntent shapeRendering stopColor stopOpacity strikethroughPosition strikethroughThickness strokeDasharray strokeDashoffset strokeLinecap " +
+  "strokeLinejoin strokeMiterlimit strokeOpacity strokeWidth textAnchor textDecoration textRendering transformOrigin underlinePosition underlineThickness unicodeBidi unicodeRange unitsPerEm " +
+  "vAlphabetic vHanging vIdeographic vMathematical vectorEffect vertAdvY vertOriginX vertOriginY wordSpacing writingMode xHeight";
+
+const others = { className: "class", htmlFor: "for", tabIndex: "tabindex", crossOrigin: "crossorigin", xmlnsXlink: "xmlns:xlink" };
+
+// The listeners for events that go up in the page, and for those that don't.
+const goUp = "AuxClick Click ContextMenu Copy Cut Paste Drag DragEnd DragEnter DragExit DragLeave DragOver DragStart Drop Input KeyDown KeyUp MouseDown MouseMove MouseOut MouseOver MouseUp " +
+  "PointerCancel PointerDown PointerMove PointerOut PointerOver PointerUp GotPointerCapture LostPointerCapture Reset Submit TouchCancel TouchEnd TouchMove TouchStart Wheel FullscreenChange " +
+  "FullscreenError AnimationEnd AnimationIteration AnimationStart TransitionCancel TransitionEnd TransitionRun TransitionStart CompositionEnd CompositionStart CompositionUpdate";
+const stay = "Abort BeforeToggle Cancel CanPlay CanPlayThrough Close DurationChange Emptied Encrypted Ended Error Invalid Load LoadedData LoadedMetadata LoadStart Pause Play Playing Progress RateChange " +
+  "Resize Scroll ScrollEnd Seeked Seeking Stalled Suspend TimeUpdate Toggle VolumeChange Waiting";
+
+// What can be the name of an attribute in React.
+const start = ":A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD";
+const isName = /* @__PURE__ */ new RegExp(`^[${start}][${start}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040]*$`);
+
+const names = new Map();
+
+// What a property of React is called here. What it needs beside that is set up, too.
+const nameOf = (x) => {
+  if (!names.has(x)) names.set(x, /^on./i.test(x) ? listenerOf(x) : attributeOf(x));
+  return names.get(x);
+};
+
+const listenerOf = (x) => {
+  const name = /PointerCapture$/.test(x) ? x : x.replace(/Capture$/, ""), what = name.slice(2), type = { DoubleClick: "dblclick", Focus: "focusin", Blur: "focusout" }[what];
+  if (name === "onChange") forms();
+  else if (/^on(Mouse|Pointer)(Enter|Leave)$/.test(name)) hover();
+  else if (/^on(Select|BeforeInput|KeyPress)$/.test(name)) throw new Error(`${name} needs React`);
+  else if (type || name.startsWith("on") && isIn(goUp, what)) events[type || what.toLowerCase()] = name;
+  else if (name.startsWith("on") && isIn(stay, what)) alone(what.toLowerCase(), name);
+  return x;
+};
+
+const attributeOf = (x) => {
+  const rule = isName.test(x) ? rules.find(([, names]) => isIn(names, x))?.[0] : nothing;
+  const name = rule === spaced ? x.replace(/[A-Z]/, (c) => ":" + c.toLowerCase()) : isIn(hyphens, x) ? x.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) : others[x] || x;
+  if (rule) writers[name] = rule;
+  if (x === "autoFocus") mounts[name] = focus;
+  if (x === "src") mounts[name] = load;
+  if (x === "srcSet") mounts[name] = loadSet;
+  return name;
+};
+
+/** JSX as React has it, for a type or properties that nobody knows before the page runs. */
+export const jsx = (type, properties, key) => {
+  if (typeof type !== "string") return spread(type, properties, key);
+  const { children, key: own = key, ...rest } = properties, names = {}, values = [children], isFunction = (x) => typeof rest[x] === "function";
+  if (/^(title|meta|link|script|html|head|body|noscript)$|-/.test(type) || rest.is || isFunction("action") || isFunction("formAction")) throw new Error(`<${type}> needs React here`);
+  if (/^(input|textarea|select)$/.test(type)) forms();
+  if (/^(svg|math)$/.test(type)) svg();
+  keepsFocus();
+  const all = Object.keys(rest);
+  // an image gets its source last
+  if (type === "img") all.sort((a, b) => ["srcSet", "src"].indexOf(a) - ["srcSet", "src"].indexOf(b));
+  for (const x of all) names[nameOf(x)] = values.push(rest[x]) - 1;
+  return element([type, names, [0]], values, own);
+};
+
+/* ---- The fields of a form ---- */
+
+const textOf = (value) => "" + (isNothing(value) ? "" : value);
+const isCheckable = (node) => /^(checkbox|radio)$/.test(node.type);
+
+// What the field had when the program saw it last. What the program writes is known, so the rest is what the user did.
+const track = (node) => {
+  const name = isCheckable(node) ? "checked" : "value", own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), name);
+  node.last_ = "" + node[name];
+  if (own?.set) Object.defineProperty(node, name, {
+    configurable: true,
+    enumerable: true,
+    get() { return own.get.call(this); },
+    set(value) {
+      node.last_ = "" + value;
+      own.set.call(this, value);
+    },
+  });
+};
+
+const hasChangedValue = (node) => {
+  const value = "" + (isCheckable(node) ? node.checked : node.value), isOther = value !== node.last_;
+  node.last_ = value;
+  return isOther;
+};
+
+const choose = (node, isMultiple, value, isDefault) => {
+  const options = [...node.options];
+  if (isMultiple) options.forEach((option) => {
+    const isChosen = [...value].some((x) => "" + x === option.value);
+    if (option.selected !== isChosen) option.selected = isChosen;
+    if (isChosen && isDefault) option.defaultSelected = true;
+  });
+  else {
+    const chosen = options.find((option) => option.value === textOf(value)), shown = chosen || options.find((option) => !option.disabled);
+    if (shown) shown.selected = true;
+    if (chosen && isDefault) chosen.defaultSelected = true;
+  }
+};
+
+const input = {
+  names: ["type", "name", "value", "defaultValue", "checked", "defaultChecked"],
+  make(node, { type, name, value, defaultValue, checked, defaultChecked }) {
+    if (isWritten(type)) node.type = type;
+    if (value != null || defaultValue != null) {
+      if (value == null && (type === "submit" || type === "reset")) return track(node);
+      const text = textOf(value ?? defaultValue);
+      if (text !== node.value) node.value = text;
+      node.defaultValue = text;
+    }
+    const isOn = isYes(checked ?? defaultChecked);
+    node.checked = isOn;
+    node.defaultChecked = isOn;
+    if (isWritten(name)) node.name = name;
+    track(node);
+  },
+  update(node, { type, name, value, defaultValue, checked, defaultChecked }, before) {
+    // without a name for a moment, so that no other radio button goes off
+    node.name = "";
+    if (isWritten(type)) node.type = type;
+    else node.removeAttribute("type");
+    const keep = (value) => { if (node.defaultValue !== "" + value) node.defaultValue = "" + value; };
+    if (value != null) {
+      const text = textOf(value);
+      // 1.0 stays as the user wrote it when the value is 1
+      if (type === "number" ? value === 0 && node.value === "" || node.value != value : node.value !== text) node.value = text;
+      keep(type === "number" && node.value == value ? node.value : text);
+    } else {
+      if (type === "submit" || type === "reset") node.removeAttribute("value");
+      if (defaultValue != null) keep(textOf(defaultValue));
+      else if (before.defaultValue != null) node.removeAttribute("value");
+    }
+    if (checked != null) node.checked = isYes(checked);
+    else if (defaultChecked != null) node.defaultChecked = !!defaultChecked;
+    if (isWritten(name)) node.name = "" + name;
+    else node.removeAttribute("name");
+  },
+};
+
+const textarea = {
+  names: ["value", "defaultValue"],
+  make(node, { value, defaultValue }) {
+    const given = value ?? defaultValue;
+    node.defaultValue = textOf(given);
+    if (given && node.textContent === given) node.value = given;
+    track(node);
+  },
+  update(node, { value, defaultValue }) {
+    const text = textOf(value);
+    if (value != null && node.value !== text) node.value = text;
+    if (value == null || defaultValue != null) node.defaultValue = textOf(defaultValue);
+    else if (node.defaultValue !== text) node.defaultValue = text;
+  },
+};
+
+const select = {
+  names: ["multiple", "value", "defaultValue"],
+  // before its options come, since it chooses one of them by itself
+  begin(node, get) {
+    if (get("multiple")) node.multiple = true;
+    else if (get("size")) node.size = get("size");
+  },
+  make(node, { multiple, value, defaultValue }) {
+    node.multiple = !!multiple;
+    if (value != null) choose(node, !!multiple, value);
+    else if (defaultValue != null) choose(node, !!multiple, defaultValue, true);
+  },
+  update(node, { multiple, value, defaultValue }, before) {
+    if (multiple !== before.multiple) node.multiple = isYes(multiple);
+    if (value != null) choose(node, !!multiple, value);
+    else if (!multiple !== !before.multiple) choose(node, !!multiple, defaultValue ?? (multiple ? [] : ""), defaultValue != null);
+  },
+};
+
+// Whether an event of this type is a `change` in the sense of React.
+const isChange = (type, node) => {
+  if (!node.restore_) return false;
+  if (node.nodeName === "SELECT" || node.type === "file") return type === "change";
+  const isOne = isCheckable(node) ? type === "click"
+    : /^(input|change)$/.test(type) && /^(textarea|color|date|datetime-local|email|month|number|password|range|search|tel|text|time|url|week)$/.test(node.type);
+  return isOne && hasChangedValue(node);
+};
+
+// A field has the value that its component says, also when that didn't follow what the user did.
+const restore = (node) => {
+  node.restore_();
+  if (node.type !== "radio" || !node.name) return;
+  const all = [...node.getRootNode().querySelectorAll("input[type=radio]")].filter((other) => other.name === node.name && other.form === node.form);
+  for (const other of all) if (other !== node) other.restore_?.();
+  all.forEach(hasChangedValue);
+};
+
+// The fields that have changed in the event of now.
+let changed = [];
+
+/** For a module with fields: `onChange`, and values that the component decides on. */
+export const forms = () => {
+  Object.assign(fields, { input, textarea, select });
+  for (const type of ["click", "input", "change"]) events[type] ||= "";
+  more.forms = (tell, { type }, path) => {
+    const [target] = path;
+    if (!target || !isChange(type, target)) return;
+    changed.push(target);
+    // the way down and the way up are one here
+    tell({ type: "change", target }, [...listenersOf([...path].reverse(), "onChangeCapture"), ...listenersOf(path, "onChange")]);
+  };
+  more.after = () => {
+    if (!changed.length) return;
+    flush();
+    const all = changed;
+    changed = [];
+    all.forEach(restore);
+  };
 };
 
 const showRef = (place, ref, before) => {
@@ -365,7 +720,7 @@ const removeEffects = ({ hooks }) => [0, 1, 2].forEach((phase) => hooks.forEach(
 const urgent = /^(before(toggle|blur|input)|afterblur|cancel|(aux|dbl)?click|close|contextmenu|copy|cut|paste|drag(end|start)|drop|focus(in|out)?|blur|input|invalid|key(down|press|up)|(mouse|pointer)(down|up)|pointercancel|pause|play|ratechange|reset|seeked|submit|toggle|touch(cancel|end|start)|(volume|selection|hash|fullscreen)?change|fullscreenerror|textInput|composition(start|end|update)|popstate|select(start)?)$/;
 
 // `isUrgent` says it for what is set now, and nothing when that depends on the event.
-let roots = [], root, isUrgent, isScheduled = false, isBusy = false, nested = -1;
+let roots = [], root, isUrgent, isScheduled = false, isBusy = false, isQuiet = false, isInEvent = false, nested = -1;
 
 // What waits is done in a task of its own, but for what comes after a change of the page. That waits for the next one, so that the browser can show the page before. `isShown` says that
 // nothing has changed since.
@@ -429,6 +784,21 @@ const perform = (isUrgentNow, list) => {
   isUrgent = undefined;
 };
 
+/** For a module with something that can have the focus. What is moved in the page loses it. As in React, it gets it back, and no listener hears of that. */
+export const keepsFocus = () => { more.focus = keepFocus; };
+
+const keepFocus = () => {
+  const document = documentOf(root.node), field = document.activeElement, isText = /^(text|search|tel|url|password|textarea)$/.test(field?.type), { selectionStart, selectionEnd } = isText ? field : {};
+  return () => {
+    if (!field || document.activeElement === field || !field.isConnected) return;
+    if (isText) field.setSelectionRange(selectionStart, selectionEnd);
+    const scrolled = [];
+    for (let at = field; at = at.parentElement;) scrolled.push([at, at.scrollLeft, at.scrollTop]);
+    field.focus();
+    for (const [at, left, top] of scrolled) Object.assign(at, { scrollLeft: left, scrollTop: top });
+  };
+};
+
 const settle = () => {
   const list = [...ending, ...beginning];
   ending = [];
@@ -474,7 +844,11 @@ const update = (next) => {
   if (beginning.length || hasRemoved) later(() => flush(settle));
   hasRemoved = false;
   if (isFirst) clear(root.node);
+  const giveBack = more.focus?.();
+  isQuiet = true;
   perform(true, first);
+  giveBack?.();
+  isQuiet = false;
   perform(true, then);
   isShown = false;
   errors.forEach((error) => reportError(error));
@@ -487,30 +861,118 @@ const update = (next) => {
 /** The events for which a template has a listener: `click` is `onClick`. */
 export const events = {};
 
-// An event goes up to the root, and its listeners run there, as in React: first those for the way down, and then those for the way up.
-const listen = (root, type, isDown) => root.node.addEventListener(type, (event) => {
-  if (type === "click" && event.button === 2) return;
-  const name = events[type] + (isDown ? "Capture" : ""), found = [];
-  for (let at = event.target; at && at !== root.node; at = at.parentNode) {
+// What `forms`, `hover` and `keepsFocus` bring: more listeners for an event on its way up, what is done when all of them are through, and what is done before the page changes.
+const more = {};
+
+// The elements from here up to the root.
+const pathOf = (root, node) => {
+  let path = [];
+  for (; node && node !== root.node; node = node.parentNode) {
     // what is in a root within this one has run its listeners there
-    if (at.isRoot_) found.length = 0;
-    const listener = at.listeners_?.[name];
-    if (listener) found.push([at, listener]);
+    if (node.isRoot_) path = [];
+    path.push(node);
   }
-  if (isDown) found.reverse();
-  Object.assign(event, { nativeEvent: event, persist() {}, isDefaultPrevented: () => event.defaultPrevented, isPropagationStopped: () => event.cancelBubble });
-  for (const [at, listener] of found) if (!event.cancelBubble) {
-    Object.defineProperty(event, "currentTarget", { value: at, configurable: true });
-    try { listener(event); } catch (error) { reportError(error); }
+  return path;
+};
+
+const listenersOf = (path, name) => path.filter((node) => node.listeners_?.[name] != null &&
+  // a button that is off gets nothing of the mouse
+  !(node.disabled && /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(node.nodeName) && /^on(Click|DoubleClick|Mouse(Down|Move|Up|Enter))/.test(name))).map((node) => [node, node.listeners_[name]]);
+
+// A listener gets the event of the browser with what React has changed in it. That's another object, so that nobody else sees this.
+const dispatch = (event, own, listeners) => {
+  let isStopped = false;
+  const all = {
+    nativeEvent: event,
+    currentTarget: null,
+    defaultPrevented: event.defaultPrevented,
+    persist() {},
+    isPersistent: () => true,
+    isDefaultPrevented: () => all.defaultPrevented,
+    isPropagationStopped: () => isStopped,
+    preventDefault() {
+      all.defaultPrevented = true;
+      event.preventDefault();
+    },
+    stopPropagation() {
+      isStopped = true;
+      event.stopPropagation();
+    },
+    ...own,
+  };
+  const given = new Proxy(event, {
+    get(_, name) {
+      if (Object.hasOwn(all, name)) return all[name];
+      const value = event[name];
+      return typeof value === "function" ? value.bind(event) : value;
+    },
+    set: (_, name, value) => Reflect.set(all, name, value),
+  });
+  for (const [node, listener] of listeners) if (!isStopped) {
+    all.currentTarget = node;
+    try { listener(given); } catch (error) { reportError(error); }
+    all.currentTarget = null;
   }
-  delete event.currentTarget;
-}, isDown);
+};
+
+const ways = {};
+
+/** For a module with `onLoad` and the like. In the browser these events don't go up from their element. In React they do, all but `scroll`. So the root hears of them on their way down. */
+export const alone = (type, name) => {
+  events[type] = name;
+  ways[type] = (path, target) => {
+    const tag = target.nodeName.toLowerCase();
+    if (path[0] !== target) return [];
+    if (/^scroll/.test(type)) return [target];
+    const isOne = /toggle$/.test(type) ? tag === "dialog" || target.hasAttribute("popover") || tag === "details" && type === "toggle" : type === "cancel" || type === "close" ? tag === "dialog"
+      : type === "invalid" ? /^(input|select|textarea)$/.test(tag) : type === "load" ? /^(iframe|object|img|image|embed|source|link)$/.test(tag)
+      : type === "error" ? /^(video|audio|img|image|embed|source|link)$/.test(tag) : /^(video|audio)$/.test(tag);
+    return isOne ? path : [];
+  };
+};
+
+/** For a module with `onMouseEnter` and the like. An element is entered when the mouse comes from outside of it, and not from one within it. */
+export const hover = () => {
+  for (const kind of ["mouse", "pointer"]) for (const way of ["out", "over"]) events[kind + way] ||= "";
+  more.hover = (tell, event, _, root) => {
+    const [, kind, way] = /^(mouse|pointer)(out|over)$/.exec(event.type) || [], { relatedTarget: other, target } = event, isInside = (node) => !!node && root.node.contains(node);
+    // the one that came before this has told of it
+    if (!kind || way === "over" && isInside(other)) return;
+    const [from, to] = [way === "out" && target, way === "out" ? other : target].map((node) => isInside(node) && node !== root.node ? node : null);
+    const left = pathOf(root, from), entered = pathOf(root, to), Kind = kind === "mouse" ? "Mouse" : "Pointer";
+    const view = target.ownerDocument.defaultView, ends = [from || view, to || view];
+    tell({ type: kind + "leave", target: ends[0], relatedTarget: ends[1] }, listenersOf(left.filter((node) => !entered.includes(node)), `on${Kind}Leave`));
+    tell({ type: kind + "enter", target: ends[1], relatedTarget: ends[0] }, listenersOf(entered.filter((node) => !left.includes(node)).reverse(), `on${Kind}Enter`));
+  };
+};
+
+// An event goes up to the root, and its listeners run there: first those for the way down, and then those for the way up.
+const listen = (root, type, isDown) => root.node.addEventListener(type, (event) => {
+  if (isQuiet) return;
+  const target = event.target.nodeType === 3 ? event.target.parentNode : event.target, path = pathOf(root, target), name = events[type], isOuter = !isInEvent, all = [];
+  const tell = (own, listeners) => { if (listeners.length) all.push([own, listeners]); };
+  const own = { type: { focusin: "focus", focusout: "blur" }[type] || type, target };
+  // who hears of it is clear before the first one does
+  if (isDown) {
+    tell(own, listenersOf([...path].reverse(), name + "Capture"));
+    if (ways[type]) tell(own, listenersOf(ways[type](path, target), name));
+  } else {
+    if (type !== "click" || event.button !== 2) tell(own, listenersOf(path, name));
+    more.hover?.(tell, event, path, root);
+    more.forms?.(tell, event, path);
+  }
+  isInEvent = true;
+  for (const [own, listeners] of all) dispatch(event, own, listeners);
+  if (!isOuter) return;
+  isInEvent = false;
+  more.after?.();
+}, /^(touch(start|move)|wheel)$/.test(type) ? { capture: isDown, passive: true } : isDown);
 
 const listenTo = (root) => {
   for (const type in events) if (!root.listens[type]) {
     root.listens[type] = true;
     listen(root, type, true);
-    listen(root, type, false);
+    if (!ways[type]) listen(root, type, false);
   }
 };
 
