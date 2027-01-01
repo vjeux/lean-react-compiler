@@ -71,7 +71,7 @@ theorem read_head {v : Vars M} {xs : List Nat} {vs : List M.Value} (h : v.read x
 
 /-- The mark of what an instruction has made. -/
 def newMark (ρ : Nat) : Role → Option Nat
-  | .reads => some 1
+  | .reads | .computes => some 1
   | .makes | .stores | .calls => some ρ
   | _ => none
 

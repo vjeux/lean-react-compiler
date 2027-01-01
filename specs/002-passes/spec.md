@@ -182,7 +182,8 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 
 **What an instruction is.** The role has to be right, since the rules are about it. An instruction that could run unknown code, such as a property with a getter, is a `reads` only where the rules say so.
 
-- `reads`: it only looks: literals, `a.b`, `a + b`, globals. Its value was there before.
+- `reads`: it only looks: `a.b`, globals. Its value was there before.
+- `computes`: its value is no object: literals, `a + b`, `typeof a`.
 - `makes`: it makes an object that has its operands in it: `[a]`, `{a}`.
 - `closes`: it makes a function. When that captures an object of this render, it's taken for an object that has it in it, as with `makes`.
 - `shows`: it makes an element: JSX.

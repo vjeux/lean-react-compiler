@@ -81,6 +81,7 @@ def actionReach (a : Action Op) : List Nat := match a with
   | .store _ _ y => G.reach y.decl
   | .declare _ _ => []
   | .op _ args _ _ => match role a with
+    | .computes => []
     | .reads => reaches G args
     | .makes | .stores => here.region :: reaches G args
     | .calls => [here.region]
@@ -99,7 +100,7 @@ def actionOK (a : Action Op) : Bool := match a with
     r.all (fun b => within (G.holds b) r) &&
     (!here.block || r.all fun b => (b == here.region || b == 0 || b == 1 || !here.open_.contains b) && !G.lent.contains b) &&
     match role a with
-    | .reads | .shows => true
+    | .reads | .computes | .shows => true
     | .closes => r.isEmpty
     | .makes => within (here.region :: r) (G.holds here.region)
     | .stores => within (reaches G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)

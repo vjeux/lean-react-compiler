@@ -248,7 +248,7 @@ theorem done_is {role : Nat → Place → Role} {fuel : Nat} {n n' : SNote} {m :
           refine and_congr_right fun _ => ?_
           simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, reached_iff hrs]
         · cases hn
-      | reads | makes | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
+      | reads | computes | makes | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
 
 /-- What is remembered goes on in the same way. -/
 theorem notes_is {role : Nat → Place → Role} {fuel : Nat} {x x' : SState} {ns ns' : List SNote} {ms : List (Note mem (Tree.form lang))} (h : Pairs (SNote.Is P) ns ms)
@@ -374,6 +374,13 @@ def keeps (x : SState) (ns : List SNote) (l : List (World × List Nat)) : Rule �
         | _ => true
       | none => true
     | _, _ => true
+  | .computes => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (p, _, _) => !decide (role n.fn p = .computes) || match Going.step g with
+        | .ends (.value v) _ => (Holds.refs v).isEmpty
+        | _ => true
+      | none => true
+    | _, _ => true
   | .given => match x.1.now, ns with
     | .function f p w, n :: _ => !renders f || match turn p with
       | .runs _ vs => !(decide (role f p = .shows) || decide (role f p = .hook)) ||
@@ -493,6 +500,17 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       rw [his.fn] at hrole
       simp only [keeps, hg, hwk, hrole, hs, decide_true, Bool.not_true, Bool.false_or] at hk
       exact (only_iff (X := Value)).2 fun t ht => has_iff.2 (all_lt.1 hk t ht)
+  | computes =>
+    intro X ms m p vs y g' v w hw hrole hg hs
+    obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends (.value v) w := hs
+      rw [his.fn] at hrole
+      simp only [keeps, hg, hwk, hrole, hs, decide_true, Bool.not_true, Bool.false_or, List.isEmpty_iff] at hk
+      exact (only_iff (X := Value)).2 fun t ht => by rw [hk] at ht; cases ht
   | given =>
     intro f p w b o ms m op vs hT hr ht hrole t ho hreach
     obtain ⟨x, ns, _, hx, hp, hk⟩ := h hT
