@@ -189,8 +189,8 @@ theorem stmtOK_less {here : Site} {o : List Nat} (ho : ∀ b ∈ o, b ∈ here.o
   | .terminal t _ _ _, h => terminalOK_less ho hl hr t h
   | .scope s body, h => by
     simp only [stmtOK, Bool.and_eq_true] at h ⊢
-    refine ⟨⟨⟨h.1.1.1, ?_⟩, scopeOK_less hr h.1.2⟩, stmtsOK_less (here := { region := s.id, block := true, open_ := later }) hl (fun _ h => h) (fun _ h => h) body h.2⟩
-    have := h.1.1.2
+    refine ⟨⟨⟨h.1.1.1, ?_, h.1.1.2.2⟩, scopeOK_less hr h.1.2⟩, stmtsOK_less (here := { region := s.id, block := true, open_ := later }) hl (fun _ h => h) (fun _ h => h) body h.2⟩
+    have := h.1.1.2.1
     simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at this ⊢
     exact fun hm => this (hl _ hm)
   | .prunedScope s body, h => by

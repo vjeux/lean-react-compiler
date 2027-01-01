@@ -156,7 +156,7 @@ mutual
 def stmtOK (here : Site) (later reads : List Nat) : Stmt Op Ask → Bool
   | .instr i => instrOK G role here blocks i
   | .terminal t _ _ _ => terminalOK here later reads t
-  | .scope s body => !here.block && !later.contains s.id && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
+  | .scope s body => !here.block && (!later.contains s.id && within (stmtsRegions body) [s.id]) && scopeOK G blocks all reads s body && stmtsOK { region := s.id, block := true, open_ := later } [] [] body
   | .prunedScope s body => if here.block then stmtsOK here later reads body else Nat.blt 1 s.id && !blocks.contains s.id && all.contains s.id && stmtsOK { region := s.id } (here.region :: later) reads body
 def stmtsOK (here : Site) (later reads : List Nat) : List (Stmt Op Ask) → Bool
   | [] => true

@@ -654,11 +654,11 @@ omit hR in
 /-- At the beginning of a block the check has seen all that the block needs. `later` are the regions that are not over then. -/
 theorem begin_ok {here : Site} {sites : List Site} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {v : Vars M}
     (h : PlaceOK G role blocks all R here sites (.inside (.stmts (.scope s body :: rest)) around v)) : here.block = false ∧ ∃ later reads,
-      (∀ b ∈ here.region :: stmtsRegions rest ++ laterRegions sites around, b ∈ later) ∧ s.id ∉ later ∧
+      (∀ b ∈ here.region :: stmtsRegions rest ++ laterRegions sites around, b ∈ later) ∧ (s.id ∉ later ∧ ∀ b ∈ stmtsRegions body, b = s.id) ∧
       (∀ x ∈ stmtsReads rest ++ framesReads around, x ∈ reads) ∧ scopeOK G blocks all reads s body = true ∧
       stmtsOK G role blocks all { region := s.id, block := true, open_ := later } [] [] body = true ∧ AroundOK G role blocks all (here :: here :: sites) (.scope s :: .stmts rest :: around) := by
   obtain ⟨⟨⟨later, reads, hl, hr, hs⟩, ha, hsite⟩, hv, _⟩ := h
-  simp only [stmtsOK, stmtOK, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hs
+  simp only [stmtsOK, stmtOK, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, within_iff, List.mem_singleton] at hs
   exact ⟨hs.1.1.1.1, _, _, mem_more' hl, hs.1.1.1.2, mem_more hr, hs.1.1.2, hs.1.2, ⟨_, _, fun _ h => h, fun _ h => h, hs.1.1.1.1⟩, (rest_seen ha hsite hl hr hs.2).1, hsite.push nofun⟩
 
 /-- The same when its instruction has ended, with a value that the guide allows for it. -/

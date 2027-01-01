@@ -32,6 +32,10 @@ inductive Turned (κ : Marks mem) (here : Site) (sites : List Site) (n : Note me
 
 end
 
+/-- Unless a block begins at `p`, all sites were there before, or are in no block. -/
+def Near (p : At M) (here : Site) (sites : List Site) (here' : Site) (sites' : List Site) : Prop :=
+  (∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v) → ∀ σ ∈ here' :: sites', σ ∈ here :: sites ∨ σ.block = false
+
 /-- A region is over: no code of it is left. Objects of regions 0 and 1 are never changed. -/
 def Over' (here : Site) (sites : List Site) (p : At M) (b : Nat) : Prop := b ∉ placeRegions here sites p ∨ b = 0 ∨ b = 1
 
@@ -80,16 +84,32 @@ theorem newSites_region {G : Guide} {role : Action M.Op → Role} {blocks all : 
       | _ => exact fun _ h => by cases h
   | _ => exact fun _ h => by cases h
 
+omit hF K hcheck in
+theorem newSites_block {here : Site} {now : Tree.Now M} : ∀ σ ∈ newSites here now, σ.block = false := by
+  cases now with
+  | stmts ss => cases ss with
+    | nil => exact fun _ h => by cases h
+    | cons s rest => cases s with
+      | prunedScope s body =>
+        intro σ hσ
+        simp only [newSites] at hσ
+        split at hσ
+        · cases hσ
+        · cases List.mem_singleton.1 hσ; rfl
+      | _ => exact fun _ h => by cases h
+  | _ => exact fun _ h => by cases h
+
 omit K in
 /-- A turn of a render that runs no instruction. -/
 theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {p p' : At M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
     (h : TopAt P G role render κ here sites n f p w (⟨.function f p w, b⟩, o)) (hp : turn p = .goes p')
     (ha : After P (⟨.function f p w, b⟩, o) (⟨.function f p' w, b⟩, o)) :
-    ∃ here' sites', TopAt P G role render κ here' sites' n f p' w (⟨.function f p' w, b⟩, o) ∧ ∀ c ∈ placeRegions here' sites' p', c ∈ placeRegions here sites p := by
+    ∃ here' sites', TopAt P G role render κ here' sites' n f p' w (⟨.function f p' w, b⟩, o) ∧ (∀ c ∈ placeRegions here' sites' p', c ∈ placeRegions here sites p) ∧ Near p here sites here' sites' := by
   have build {here' : Site} {sites' : List Site} (hs : Seen P G role f κ w here' sites' p') (hc : Code P f p') (hr : ∀ c ∈ placeRegions here' sites' p', c ∈ placeRegions here sites p)
-      (hfresh : ∀ b ∈ blocksAt p', (∀ t, κ t ≠ some b.1.id) ∧ ∀ σ ∈ here' :: sites', σ.region ≠ b.1.id) :
-      ∃ here' sites', TopAt P G role render κ here' sites' n f p' w (⟨.function f p' w, b⟩, o) ∧ ∀ c ∈ placeRegions here' sites' p', c ∈ placeRegions here sites p :=
-    ⟨here', sites', ⟨h.fn, h.now, hs, hc, h.heap, h.own, fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (hr c hc), hfresh⟩, hr⟩
+      (hfresh : ∀ b ∈ blocksAt p', (∀ t, κ t ≠ some b.1.id) ∧ ∀ σ ∈ here' :: sites', σ.region ≠ b.1.id) (hnear : Near p here sites here' sites') :
+      ∃ here' sites', TopAt P G role render κ here' sites' n f p' w (⟨.function f p' w, b⟩, o) ∧ (∀ c ∈ placeRegions here' sites' p', c ∈ placeRegions here sites p) ∧
+        Near p here sites here' sites' :=
+    ⟨here', sites', ⟨h.fn, h.now, hs, hc, h.heap, h.own, fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (hr c hc), hfresh⟩, hr, hnear⟩
   obtain ⟨hnodup, hone⟩ := (check_holds hcheck hf).2.1
   cases p with
   | ends | stops => cases hp
@@ -109,7 +129,7 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
       have hblocks : blocksAt (.inside (.stmts (.scope s body :: rest)) around v) = (s, body) :: blocksAt (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) := by
         simp only [blocksAt, codeBlocks, nowBlocks, framesBlocks, frameBlocks, stmtsBlocks, stmtBlocks, hnil, List.nil_append, List.cons_append]
       refine build (here' := { region := s.id, block := true, open_ := later }) (sites' := here :: here :: sites)
-        ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩, h.seen.2.1, fun _ _ e => by cases e⟩ hcode (fun c hc => ?_) fun b hb => ?_
+        ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩, h.seen.2.1, fun _ _ e => by cases e⟩ hcode (fun c hc => ?_) (fun b hb => ?_) fun hn => absurd rfl (hn s body rest around v)
       · show SiteIn _ _ (.scope s :: .stmts rest :: around)
         exact ⟨rfl, rfl, fun c hc => hl c hc⟩
       rotate_left
@@ -135,7 +155,7 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
     · have hb' : ∀ s body rest, now ≠ .stmts (.scope s body :: rest) := fun s body rest e => hb ⟨s, body, rest, e⟩
       obtain ⟨here', sites', hs, hsites, hr⟩ := turn_ok (reached_allows hF κ w) h.seen h.code.2.1 hp hb'
       have hturn := h.code.turn hp fun s body rest around' v' e => by cases e; exact hb' s body rest rfl
-      refine build hs hturn.1 hr fun b hb => ?_
+      refine build hs hturn.1 hr (fun b hb => ?_) fun _ σ hσ => (List.mem_append.1 (hsites σ hσ)).elim (fun h => .inr (newSites_block σ h)) .inl
       obtain ⟨h₁, h₂⟩ := h.fresh b (hturn.2.1.subset hb)
       refine ⟨h₁, fun σ hσ => (List.mem_append.1 (hsites σ hσ)).elim (fun hσ e => newSites_region h.seen σ hσ ?_) (h₂ σ)⟩
       rw [e]
@@ -168,7 +188,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
     (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {k : Nat} (hf : render f)
     (h : Stands P G role render F κ here sites n f p k x ns) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) (hk : x.2.Leaves x.1 c) :
     (∃ κ' here' sites' n' p', Stands P G role render F κ' here' sites' n' f p' k (c, x.2.after P x.1) (notes P (roleAt role) x (c, x.2.after P x.1) ns) ∧
-      Turned P G role render κ here sites n f p (c, x.2.after P x.1) κ' n' ∧ ∀ t i, κ t = some i → Over' here sites p i → i ∉ (G f).lent → mem.cell (c.world mem) t = mem.cell (x.1.world mem) t ∧
+      (Turned P G role render κ here sites n f p (c, x.2.after P x.1) κ' n' ∧ Near p here sites here' sites') ∧ ∀ t i, κ t = some i → Over' here sites p i → i ∉ (G f).lent → mem.cell (c.world mem) t = mem.cell (x.1.world mem) t ∧
         (κ' t = some i ∧ Over' here' sites' p' i ∨ Fixed P (c, x.2.after P x.1) t)) ∨
     c.below.length < k ∧ ∀ t i, κ t = some i → mem.cell (c.world mem) t = mem.cell (x.1.world mem) t ∧ Fixed P (c, x.2.after P x.1) t := by
   have hstep : After P x (c, x.2.after P x.1) := .more .here (.writes hs hk)
@@ -183,8 +203,8 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       simp only at hstep ⊢
       rw [hafter] at hstep hnotes ⊢
       rw [hnotes]
-      obtain ⟨here', sites', h', hr⟩ := top_goes hF hcheck hf h hp hstep
-      exact .inl ⟨κ, here', sites', n, p', .top h' hb, .same (m := n.now), fun t i hi ho _ => ⟨rfl, .inl ⟨hi, ho.less hr⟩⟩⟩
+      obtain ⟨here', sites', h', hr, hnear⟩ := top_goes hF hcheck hf h hp hstep
+      exact .inl ⟨κ, here', sites', n, p', .top h' hb, ⟨.same (m := n.now), hnear⟩, fun t i hi ho _ => ⟨rfl, .inl ⟨hi, ho.less hr⟩⟩⟩
     | @runs _ _ op vs _ _ hp =>
       have hturn : (Tree.form M).turn (P f) p = .runs op vs := hp
       have hafter : o.after P ⟨.function f p w, b⟩ = o := by simp only [Past.after, hturn]
@@ -194,7 +214,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       rw [hafter] at hstep hnotes ⊢
       rw [hnotes]
       have hwork := work_begins hF h hp (fun hr t ho hreach => K.given (n := n) hT hf hp hr t ho hreach) hstep rfl
-      refine .inl ⟨κ, here, sites, _, p, .works hwork ⟨⟨[], ns, rfl, rfl⟩, ⟨[], o.calls, rfl, rfl, fun _ h => by cases h⟩, fun _ _ h => by cases h⟩ hb, .same, fun t i hi ho _ => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
+      refine .inl ⟨κ, here, sites, _, p, .works hwork ⟨⟨[], ns, rfl, rfl⟩, ⟨[], o.calls, rfl, rfl, fun _ h => by cases h⟩, fun _ _ h => by cases h⟩ hb, ⟨.same, fun _ _ => .inl⟩, fun t i hi ho _ => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       show mem.cell (mem.world (M.start op vs w)) t = _
       rw [hF.world_start]; rfl
     | @returns _ _ e _ _ _ hp hb' =>
@@ -208,7 +228,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
   | @works op vs w₀ y above b _ _ h hi hb =>
     have hsettled := fun {t : mem.Ref} {i : Nat} (hi : κ t = some i) (ho : Over' here sites p i) (hl : i ∉ (G f).lent) => work_settled hF K hcheck hf h hi ho hl
     rcases work_goes hF K hT hf h hi hlay hs hk with ⟨above', h', hi'⟩ | ⟨rfl, g', e, w', hnow, hg', rfl, hE⟩
-    · refine .inl ⟨κ, here, sites, n, p, .works h' hi' hb, .same (m := n.now), fun t i hi ho hl => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
+    · refine .inl ⟨κ, here, sites, n, p, .works h' hi' hb, ⟨.same (m := n.now), fun _ _ => .inl⟩, fun t i hi ho hl => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       exact (work_settled hF K hcheck hf h' hi ho hl).trans (hsettled hi ho hl).symm
     · -- the instruction has ended
       obtain ⟨⟨now, below⟩, o⟩ := x
@@ -230,7 +250,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         cases hw with
         | instr _ hu _ => exact hF.ends_whole hu hg'
       have hafter : After P y (⟨.function f (after p e) w', b⟩, o.after P ⟨.instr g', [] ++ .function f p :: b⟩) := h.after.trans hstep
-      obtain ⟨here', sites', htop, _, hr⟩ := marked_top hF h.top h.runs hE hG (fun b hb e => by
+      obtain ⟨here', sites', htop, hsites, hr⟩ := marked_top hF h.top h.runs hE hG (fun b hb e => by
         have := (check_holds hcheck hf).2.1.2 b hb
         omega) h.now hyw (x' := (⟨.function f (after p e) w', b⟩, o.after P ⟨.instr g', [] ++ .function f p :: b⟩)) rfl
         hwhole.1 hwhole.2 (fun hh => (K.rest (hworks hh) rfl hg').trans (by rw [hyw]))
@@ -240,7 +260,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         (fun hr t ht => K.elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs t (by rw [hyw]; exact ht)) hafter
       simp only
       rw [hnotes]
-      refine .inl ⟨_, here', sites', _, after p e, .top htop hb, .ended h.top h.runs h.now hyw rfl, fun t i hi ho hl => ?_⟩
+      refine .inl ⟨_, here', sites', _, after p e, .top htop hb, ⟨.ended h.top h.runs h.now hyw rfl, fun _ σ hσ => .inl (hsites σ hσ)⟩, fun t i hi ho hl => ?_⟩
       obtain ⟨h₁, h₂⟩ := marked_settled hF h.top h.runs hE.toWent hG hi ho hl
       exact ⟨h₁.trans (hsettled hi ho hl).symm, h₂.imp (fun h => ⟨h, ho.less hr⟩) fun h => Fixed.later h hafter⟩
 
