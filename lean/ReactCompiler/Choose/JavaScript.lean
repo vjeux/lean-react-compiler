@@ -155,61 +155,46 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .finishMemoize n, [x], _ => .finishMemoize n x
     | _, _, _ => .unsupported
 
-/-- What a call is when React Compiler knows the function: `String(a)` only looks at `a`, `a.slice()` makes an object that has in it what is in `a`, and `a.push(b)` changes `a`. It is a call of a
-function that nobody knows when there are arguments of which nothing is said, when React gets one of them and makes no element of it (`setState`), and when it changes something else than an array:
-what is in a set or a map is in a List, which is another object for the machine. -/
-def known (types : Types) (receiver : Option Place) (f : Place) (args : List Arg) : Option Rules.Role := do
+/-- What a call is when React Compiler knows the function: `String(a)` only looks at `a`, and `createElement(a)` gives `a` to React. It is a call of a function that nobody knows when there are
+arguments of which nothing is said. -/
+def known (types : Types) (f : Place) (args : List Arg) : Option Rules.Role := do
   let c ← types.signature? (types.get f)
   let n := args.length
   guard (n ≤ c.params.length || c.rest.isSome)
   let effects := c.params.take n ++ if c.params.length < n then c.rest.toList else []
   if c.rest = some .freeze && c.value matches .frozen && effects.all (· matches .freeze) then return .shows
-  guard (effects.all (· matches .read | .capture | .mutateIteratorMaybe))
-  match c.callee with
-  | .read | .capture => if c.returns matches .primitive then some .reads else some .finds
-  | .store => if receiver.any types.isArray then some .stores else none
-  | _ => none
+  guard (effects.all (· matches .read | .capture | .mutateIteratorMaybe) && c.callee matches .read | .capture && c.returns matches .primitive)
+  return .reads
+
+/-- What an instruction is for the rules of React. `types` say which functions are hooks, those whose names begin with *use*, and which ones are known. It's `calls` unless there is a reason for
+something else. `react-compiler-check roles` runs scripts and sees whether each instruction does what this says. -/
+def _root_.ReactCompiler.Choose.Look.role (types : Types) (l : Look) : Rules.Role := match l with
+  | .call f args | .callMethod _ f args => match types.hook? f with
+    | some h => if h == "useRef" then .lends else .hook
+    | none => if types.isUse f then .hook else (known types f args).getD .calls
+  | .new f args => (known types f args).getD .calls
+  -- no code runs here, whatever the operands are
+  | .array args => if args.any (· matches .spread _) then .calls else .makes
+  | .object _ _ spreads _ => if spreads.isEmpty then .makes else .calls
+  | .loadContext _ | .typeCast _ => .makes
+  | .function _ => .closes
+  | .binary "===" .. | .binary "!==" .. | .unary "!" _ | .unary "typeof" _ | .startMemoize .. | .finishMemoize .. => .tells
+  -- it can run here
+  | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes
+  | .loadProperty .. | .loadElement .. | .loadForUpdate .. | .loadGlobal _ => .reads
+  | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .calls else .reads
+  -- an element that nobody changes. What `{...x}` reads can run a getter
+  | .jsx _ _ attributes _ _ => if attributes.any (·.1.isNone) then .reads else .shows
+  | .jsxFragment .. => .shows
+  | _ => .calls
 
 /-- Whether it makes methods of some of its operands. They are functions, and get their object now. -/
 def hasMethods : Op → Bool
   | .object ms | .extend ms | .jsx _ _ (some ms) _ | .jsxFragment _ _ ms _ => ms.any (· matches .method _ | .computedMethod)
   | _ => false
 
-/-- The operands for which the passes say that code could run that nobody calls, and that it could change something there. Of the others it's known that there is no such code, or nobody may change
-them any more, since they came from a hook or the props, or went to one or into JSX. `doings` says what each instruction of `f` does. Of the functions within it nothing of that is known. -/
-def hiddenIn (look : Graph.Instr Op → Look) (types : Types) (doings : Doings) (f : Graph.Function Op Ask) (inner : List (Graph.Function Op Ask)) : TreeSet Nat :=
-  let all (g : Graph.Function Op Ask) (p : Graph.Instr Op → Place → Bool) : List Nat := g.blocks.flatMap fun b => b.instrs.flatMap fun i => (((look i).hidden types).filter (p i)).map (·.decl)
-  .ofList (all f (fun i x => match doings.of[i.lvalue.id]? with
-    | some es => es.any fun | .mutate _ _ y _ => x.id = y.id | _ => false
-    | none => true) ++ inner.flatMap (all · fun _ _ => true))
-
-/-- What an instruction is for the rules of React. `types` say which functions are hooks, those whose names begin with *use*, and which ones are known. The rules are about what this says: with
-`a.push(b)` also that `a` is an array, and that nobody has given another meaning to `push`. An instruction is a call when code could run in it that nobody calls (`hidden`).
-
-`react-compiler-check roles` runs scripts and sees whether each instruction does what this says. -/
-def _root_.ReactCompiler.Choose.Look.role (types : Types) (hidden : TreeSet Nat) (l : Look) : Rules.Role := match l with
-  | .call f _ | .callMethod _ f _ => match types.hook? f with
-    | some h => if h == "useRef" then .lends else .hook
-    | none => if types.isUse f then .hook else plain
-  | _ => plain
-where plain : Rules.Role := if (l.hidden types).any (hidden.contains ·.decl) then .calls else match l with
-  -- the next step of an iterator changes more than the record that it gets
-  | .advance .. | .iteratorNext .. | .close .. => .calls
-  | .array _ | .object .. | .regExp | .getProperties _ | .declareContext .. => .makes
-  | .getIterator _ => .finds
-  | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .finds else .reads
-  | .function _ | .objectMethod _ => .closes
-  | .jsx .. | .jsxFragment .. => .shows
-  | .storeProperty .. | .storeElement .. | .deleteProperty .. | .deleteElement .. | .extend .. | .storeContext .. | .updateContext _ => .stores
-  | .callMethod x f args => (known types (some x) f args).getD .calls
-  | .call f args | .new f args => (known types none f args).getD .calls
-  | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
-  -- whatever the operands are, the value is a primitive one
-  | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes
-  | _ => .reads
-
 /-- The same for an action, where `Look` doesn't say all. -/
-def roleOf (types : Types) (hidden : TreeSet Nat) (look : Action Op → Look) (a : Action Op) : Rules.Role := match a, (look a).role types hidden with
+def roleOf (types : Types) (look : Action Op → Look) (a : Action Op) : Rules.Role := match a, (look a).role types with
   | .op .toKey .., .computes => .reads -- it can be a Symbol, which is an object for the machine
   | .op o .., r => if hasMethods o then .calls else r
   | _, r => r

@@ -23,23 +23,15 @@ theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note me
     {around : List (Frame M.Op M.Ask)} {v : Vars M} {vs : List M.Value} {w₀ : M.World} {y : State (F := Tree.form M) mem}
     (top : TopAt P G role render κ here sites n f (.inside (.value (.action (.op op args k targets))) around v) w₀ y) (hread : v.read (args.map Place.decl) = some vs)
     (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) :
-    Fits (G f) (role f (.op op args k targets)) here.region (reaches (G f) args) (hasAll (G f) (args.take 1)) ∧
-      (∀ t, Reach mem w₀ vs t → Allowed κ (reaches (G f) args) t) ∧ ∀ u, vs.head? = some u → ∀ t, Occurs mem.onValue u t → Allowed κ (hasAll (G f) (args.take 1)) t := by
+    Fits (G f) (role f (.op op args k targets)) here.region (reaches (G f) args) ∧ ∀ t, Reach mem w₀ vs t → Allowed κ (reaches (G f) args) t := by
   have hok : actionOK (G f) (role f) here (.op op args k targets) = true := top.seen.1.1.1
   have hfit := fits_of_ok hok
   have read {a : Place} (ha : a ∈ args) {u : M.Value} (hu : v a.decl = some u) : Reached mem κ w₀ (hasIn (G f) a) u :=
     VarsOK.read top.seen.2.1 (fun h => top.got a (List.mem_filter.2 ⟨ha, h⟩)) hu
-  refine ⟨hfit, fun t ht => reach_allowed top.heap hfit.closed hG (fun u hu => ?_) ht, fun u hu t ht => ?_⟩
-  · obtain ⟨x, hx, hv⟩ := read_mem hread u hu
-    obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
-    exact (read ha hv).mono fun _ h b hb => List.mem_append_left _ (List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩)
-  · obtain ⟨x, hx, hv⟩ := read_head hread hu
-    cases args with
-    | nil => cases hx
-    | cons a args =>
-      cases hx
-      have := (Only.occurs (read List.mem_cons_self hv) ht).2
-      exact fun b hb => List.mem_flatMap.2 ⟨a, List.mem_cons_self, this b hb⟩
+  refine ⟨hfit, fun t ht => reach_allowed top.heap hfit.closed hG (fun u hu => ?_) ht⟩
+  obtain ⟨x, hx, hv⟩ := read_mem hread u hu
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hx
+  exact (read ha hv).mono fun _ h b hb => List.mem_append_left _ (List.mem_flatMap.2 ⟨a, ha, h.2 b hb⟩)
 
 section
 variable (hF : F.Lawful) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ w' : M.World}
@@ -47,21 +39,30 @@ variable (hF : F.Lawful) {κ : Marks mem} {here : Site} {sites : List Site} {n :
   (E : Went P render role κ n f p vs w₀ y o w') (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1)
 include hF top hruns E hG
 
-/-- What an instruction that calls no hook has changed is of its own region. -/
+omit hF in
+/-- What an instruction that calls no hook has changed is of its own region. One that gets no object of this render has changed nothing. -/
 theorem changed_mark (hh : (roleAt role f p).isHook = false) {t : mem.Ref} (ht : mem.Has w₀ t) (hne : mem.cell w' t ≠ mem.cell w₀ t) :
-    κ t = some here.region ∧ here.region ≠ 0 ∧ here.region ≠ 1 := by
-  obtain ⟨hown, hwhy⟩ := E.changes hh ht hne
+    κ t = some here.region ∧ changes (roleAt role f p) = true ∧ here.region ≠ 0 ∧ here.region ≠ 1 := by
+  obtain ⟨hown, hplain⟩ := E.changes hh ht hne
   cases hk : κ t with
   | none => exact absurd (E.kept ht (top.fixed hown hk)) hne
   | some b =>
     obtain ⟨args, k, targets, around, v, rfl, hread⟩ := runs_place hruns
-    obtain ⟨hfit, hr, hr₁⟩ := operands top hread hG
+    obtain ⟨hfit, hr⟩ := operands top hread hG
     have hg : Given κ w₀ vs t := Classical.byContradiction fun h => hne (E.stays.others t ht h)
     have hreach := hg.resolve_left (by rw [hk]; exact nofun)
-    by_cases hc : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .calls
-    · obtain ⟨rfl, h⟩ := hfit.calls hc b (hr t hreach b hk); exact ⟨rfl, h⟩
-    · obtain ⟨hs, u, hu, ho⟩ := hwhy hc
-      obtain ⟨rfl, h⟩ := hfit.stores hs b (hr₁ u hu t ho b hk); exact ⟨rfl, h⟩
+    have hin := hr t hreach b hk
+    -- an element gives its operands to React, and nobody changes them after that
+    have hshows : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) ≠ .shows := fun h => hne (E.given (.inl h) t hown hreach).1
+    have hrole : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = role f (.op op args k targets) := rfl
+    rw [hrole] at hplain hshows hh ⊢
+    generalize role f (.op op args k targets) = r at hfit hplain hshows hh ⊢
+    cases r with
+    | tells | makes | closes | captures => cases hplain
+    | hook | lends => cases hh
+    | shows => exact absurd rfl hshows
+    | reads | computes => rw [hfit.closes (by simp)] at hin; cases hin
+    | calls | converts => have h := hfit.calls (by simp) b hin; exact ⟨congrArg some h.1, rfl, h.2⟩
 
 /-- What a region has made that is over stays as it is, and keeps its mark or is nobody's to change. -/
 theorem marked_settled {t : mem.Ref} {b : Nat}
@@ -71,7 +72,7 @@ theorem marked_settled {t : mem.Ref} {b : Nat}
   have hnew : ¬mem.New w₀ w' t := fun h => h.1 ht
   have hown : n.own t := top.own hk
   obtain ⟨args, k, targets, around, v, rfl, hread⟩ := runs_place hruns
-  obtain ⟨hfit, hr, hr₁⟩ := operands top hread hG
+  obtain ⟨hfit, hr⟩ := operands top hread hG
   by_cases hreach : Reach mem w₀ vs t
   · by_cases hg : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .shows ∨ roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .hook
     · exact (E.given hg t hown hreach).imp_right .inr
@@ -85,7 +86,7 @@ theorem marked_settled {t : mem.Ref} {b : Nat}
           | exact absurd (.inr rfl) hg
           | exact absurd rfl hlends
       refine ⟨Classical.byContradiction fun hne => ?_, .inl ?_⟩
-      · obtain ⟨he, h0, h1⟩ := changed_mark hF top hruns E hG hh.1 ht hne
+      · obtain ⟨he, _, h0, h1⟩ := changed_mark top hruns E hG hh.1 ht hne
         rw [hk] at he; cases he
         rcases hb with hb | hb | hb
         · exact hb List.mem_cons_self
@@ -105,11 +106,11 @@ include hF top hruns E hG
 
 /-- After the instruction the guide is right again, with the new marks. -/
 theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
-    (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀) (hreads : roleAt role f p = .reads → ∀ v, e = .value v → Only mem.onValue (mem.Has w₀) v)
-    (hcomputes : roleAt role f p = .computes → ∀ v, e = .value v → Only mem.onValue (fun _ => False) v)
-    (hmakes : roleAt role f p = .makes ∨ roleAt role f p = .captures → ∀ v, e = .value v → Only mem.onValue (mem.New w₀ w') v)
+    (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀)
+    (hcomputes : roleAt role f p = .computes ∨ roleAt role f p = .converts ∨ roleAt role f p = .tells → ∀ v, e = .value v → Only mem.onValue (fun _ => False) v)
+
     (hcloses : roleAt role f p = .closes ∨ roleAt role f p = .captures → ∀ v, e = .value v → ∀ u ∈ vs, Only mem.onValue (Reach mem w' [v]) u)
-    (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x')
+    (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes ∨ roleAt role f p = .reads → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x')
     (hbegan : ∃ c, Writes P y.1 c ∧ After P (c, y.2.after P y.1) x') :
     ∃ here' sites', TopAt P G role render (marked κ here.region (roleAt role f p) vs w₀ w') here' sites' (n.done (roleAt role) x') f (after p e) w' x' ∧
       (∀ σ ∈ here' :: sites', σ ∈ here :: sites) ∧ ∀ b ∈ placeRegions here' sites' (after p e), b ∈ placeRegions here sites p := by
@@ -118,10 +119,9 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
   have hheap : HeapOK (G f) (regionIds (P f)) (marked κ here.region (roleAt role f p) vs w₀ w') w' := by
     obtain ⟨args, k, targets, around, v, hp, hread⟩ := runs_place hruns
     subst hp
-    obtain ⟨hfit, hr, hr₁⟩ := operands top hread hG
-    refine marked_heap hF top.heap top.whole E.stays E.has hfit hr hr₁ (fun hh t ht hne => ⟨fun hk => ?_, (E.changes hh ht hne).2⟩) hrest (top.regions _ List.mem_cons_self)
-      (List.mem_cons_of_mem _ List.mem_cons_self)
-    exact hne (E.kept ht (top.fixed (E.changes hh ht hne).1 hk))
+    obtain ⟨hfit, hr⟩ := operands top hread hG
+    exact marked_heap hF top.heap top.whole E.stays E.has hfit hr (fun hh t ht hne => have h := changed_mark top hruns E.toWent hG hh ht hne; ⟨h.1, h.2.1⟩) hrest
+      (top.regions _ List.mem_cons_self) (List.mem_cons_of_mem _ List.mem_cons_self)
   -- the value
   have hvalue : match e with
       | .value x => ∀ args k targets around v, p = .inside (.value (.action (.op op args k targets))) around v →
@@ -133,37 +133,37 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       rintro args k targets around v rfl
       obtain ⟨args', k', targets', around', v', he, hread⟩ := runs_place hruns
       cases he
-      obtain ⟨hfit, hr, hr₁⟩ := operands top hread hG
+      obtain ⟨hfit, hr⟩ := operands top hread hG
       refine (hF.value_only x).mono fun t ho => ⟨hev.occurs ho, fun b hb => ?_⟩
       have hg := E.value.occurs ho
-      have hthere : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .reads → mem.Has w₀ t := fun h => (hreads h x rfl).occurs ho
-      have hnone : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) ≠ .computes := fun h => (hcomputes h x rfl).occurs ho
-      have hmade : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .makes ∨
-          roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .captures → mem.New w₀ w' t := fun h => (hmakes h x rfl).occurs ho
+      have hnone : ¬(roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .computes ∨
+          roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .converts ∨
+          roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = .tells) := fun h => (hcomputes h x rfl).occurs ho
+
       have hrole : roleAt role f (.inside (.value (.action (.op op args k targets))) around v) = role f (.op op args k targets) := rfl
-      rw [hrole] at hthere hnone hmade hb
+      rw [hrole] at hnone hb
       show b ∈ actionHas (G f) (role f) here (.op op args k targets)
       simp only [actionHas]
-      generalize role f (.op op args k targets) = r at hfit hthere hnone hmade hb
+      generalize role f (.op op args k targets) = r at hfit hnone hb
       by_cases hn : mem.New w₀ w' t
       · rw [marked_new hn] at hb
-        cases r <;> simp only [newMark] at hb ⊢ <;> first
-          | (cases hb; done)
-          | exact absurd rfl hnone
-          | exact absurd (hthere rfl) hn.1
-          | (cases hb; exact List.mem_cons_self)
+        cases r with
+        | computes => exact absurd (.inl rfl) hnone
+        | converts => exact absurd (.inr (.inl rfl)) hnone
+        | tells => exact absurd (.inr (.inr rfl)) hnone
+        | makes | captures | calls => cases hb; exact List.mem_cons_self
+        | reads | closes | shows | hook | lends => cases hb
       · obtain ⟨hk, hfree⟩ := marked_some hn hb
         have hreach : Reach mem w₀ vs t := hg.resolve_right hn |>.resolve_left fun h => by rw [hk] at h; cases h
         have hin := hr t hreach b hk
-        cases r <;> simp only <;> first
-          | exact absurd rfl hnone
-          | exact absurd (hmade (.inl rfl)) hn
-          | exact absurd (hmade (.inr rfl)) hn
-          | exact hin
-          | exact List.mem_cons_of_mem _ hin
-          | exact absurd ⟨rfl, hreach⟩ hfree
-          | (rw [hfit.closes rfl] at hin; cases hin; done)
-          | (rw [(hfit.calls rfl b hin).1]; exact List.mem_cons_self)
+        cases r with
+        | computes => exact absurd (.inl rfl) hnone
+        | converts => exact absurd (.inr (.inl rfl)) hnone
+        | tells => exact absurd (.inr (.inr rfl)) hnone
+        | makes | captures => exact List.mem_cons_of_mem _ hin
+        | shows | hook | lends => exact absurd ⟨rfl, hreach⟩ hfree
+        | reads | closes => rw [hfit.closes (by simp)] at hin; cases hin
+        | calls => simp only; rw [(hfit.calls (by simp) b hin).1]; exact List.mem_cons_self
   -- the code that is left
   have hseen : PlaceOK (G f) (role f) (blockIds (P f)) (regionIds (P f)) (Reached mem (marked κ here.region (roleAt role f p) vs w₀ w') w') (Begun p) here sites p :=
     top.seen.mono (fun r v hv => hv.mono fun t ht => ⟨E.has t ht.1, fun b hb => ht.2 b (hmarks ht.1 hb)⟩) fun _ h => h
@@ -195,8 +195,8 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       · obtain ⟨x, _, hv⟩ := read_mem hread u hu
         exact (top.seen.2.1 _ u hv).1.mono fun _ h => h.1
       · have hr : isQuiet (roleAt role f (.inside (.value (.action (.op op args k targets))) around v)) = true := hr
-        have := (E.changes (by generalize roleAt role f _ = r at hr; cases r <;> first | rfl | cases hr) ht hne).2 (fun h => by rw [h] at hr; cases hr)
-        rw [this.1] at hr; cases hr
+        have := (changed_mark top hruns E.toWent hG (by generalize roleAt role f _ = r at hr; cases r <;> first | rfl | cases hr) ht hne).2.1
+        exact absurd this (by generalize roleAt role f _ = r at hr; cases r <;> first | (cases hr; done) | exact nofun)
   -- what the render has made itself
   have hdone : n.done (roleAt role) x' = { n with
       now := none
@@ -232,7 +232,8 @@ theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow
       have hno : ¬n.own t := fun h => hn.1 (hmine h)
       cases hr : roleAt role f p with
       | shows => exact hmade (.inl hr) t hn
-      | closes => exact hmade (.inr hr) t hn
+      | closes => exact hmade (.inr (.inl hr)) t hn
+      | reads => exact hmade (.inr (.inr hr)) t hn
       | hook => rw [hr] at ho; exact absurd ho hno
       | lends => rw [hr] at ho; exact absurd ho.1 hno
       | _ => rw [hr] at hk; cases hk

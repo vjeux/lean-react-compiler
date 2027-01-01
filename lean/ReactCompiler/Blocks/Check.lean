@@ -15,7 +15,7 @@ for objects of which nothing is known, but that nobody will change: what somebod
 
 - For each variable the guide says of which regions the objects in its value can be (`has`), and for each region of which ones all those are that one gets to from its objects (`holds`).
   What is in neither of these, but reached, is no object that this render made and can change: it was there before, it came from a hook, or it was given to React.
-- An instruction that may change what it reaches must reach objects of its own region only. One that changes only its first operand can have others in it.
+- An instruction that may change what it reaches must reach objects of its own region only. Whoever looks at an object of this render is one of these, since a getter can run there.
 - A read can say that React has got the objects in the variable by now (`Place.given`). Then it has none that somebody can change. `saysRight` sees that it's so, with a table that comes along.
 - A block reads its dependencies, and variables that are written nowhere else (`home`). What it writes and somebody reads later is in the cache.
 -/
@@ -91,11 +91,9 @@ def actionHas (a : Action Op) : List Nat := match a with
   | .store _ _ y => hasIn G y
   | .declare _ _ => []
   | .op _ args _ _ => match role a with
-    | .computes => []
-    | .reads => reaches G args
-    | .finds | .stores => here.region :: reaches G args
-    | .makes | .captures | .calls => [here.region]
-    | .closes | .shows | .hook | .lends => []
+    | .makes | .captures => here.region :: reaches G args
+    | .calls => [here.region]
+    | .reads | .computes | .converts | .tells | .closes | .shows | .hook | .lends => []
 
 /-- Here this variable can be written, with a value that has objects of these regions. -/
 def writesOK (r : List Nat) (x : Nat) : Bool := within r (G.has x) && (match G.home x with | none => true | some b => here.block && b == here.region)
@@ -110,11 +108,10 @@ def actionOK (a : Action Op) : Bool := match a with
     r.all (fun b => within (G.holds b) r) &&
     (!here.block || r.all fun b => (b == here.region || b == 0 || b == 1 || !here.open_.contains b) && !G.lent.contains b) &&
     match role a with
-    | .reads | .computes | .shows => true
-    | .closes => r.isEmpty
-    | .makes | .captures | .finds => within (here.region :: r) (G.holds here.region)
-    | .stores => within (hasAll G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
-    | .calls => within r here.own && within [here.region] (G.holds here.region)
+    | .shows | .tells => true
+    | .reads | .computes | .closes => r.isEmpty
+    | .makes | .captures => within (here.region :: r) (G.holds here.region)
+    | .calls | .converts => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
     | .lends => !here.block && within r G.lent
 
@@ -199,21 +196,26 @@ def agrees (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) 
   stmtsFlat f.body && decide (blockIds f).Nodup && (blockIds f).all (Nat.blt 1 ·) && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
     G.lent.all (fun b => !(blockIds f).contains b && !(b == 1)) && stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
 
-/-- A function that captures no object of this render is one that nobody changes. Any other one is an object that has in it what it captures, as `{ a }` has. -/
-def capturing (role : Action Op → Role) (G : Guide Op Ask) (a : Action Op) : Role := match role a, a with
-  | .closes, .op _ args _ _ => if (reaches G args).isEmpty then .closes else .captures
-  | r, _ => r
+/-- What an instruction is when it gets an object of this render. A function that captures none is one that nobody changes, and any other one is an object that has in it what it captures, as
+`{ a }` has. Whoever looks at such an object, or makes a number of it, can run code that changes it. -/
+def roleHere (role : Action Op → Role) (G : Guide Op Ask) (a : Action Op) : Role := match a with
+  | .op _ args _ _ => if (reaches G args).isEmpty then role a else match role a with
+    | .closes => .captures
+    | .reads => .calls
+    | .computes => .converts
+    | r => r
+  | _ => role a
 
 /-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
 def check [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) : Bool :=
-  agrees (capturing role G) G f && saysRight (capturing role G) G.known f
+  agrees (roleHere role G) G f && saysRight (roleHere role G) G.known f
 
 /-- What the check has found out. -/
 structure Passes (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) : Prop where
   agrees : agrees role G f = true
   known : ∃ S, Follows role f S
 
-theorem check_passes [DecidableEq Op] [DecidableEq Ask] {role : Action Op → Role} {G : Guide Op Ask} {f : Function Op Ask} (h : check role G f = true) : Passes (capturing role G) G f := by
+theorem check_passes [DecidableEq Op] [DecidableEq Ask] {role : Action Op → Role} {G : Guide Op Ask} {f : Function Op Ask} (h : check role G f = true) : Passes (roleHere role G) G f := by
   simp only [check, Bool.and_eq_true] at h
   exact ⟨h.1, _, saysRight_follows h.2⟩
 

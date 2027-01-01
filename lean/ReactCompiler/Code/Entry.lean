@@ -130,7 +130,7 @@ def isWanted (mode : Mode) (outside : String → Global) (t : Top) : Bool :=
     | .infer => (kind outside t).isSome
 
 /-- The names of the functions that a function calls itself. -/
-def callsOf (f : Func) : List String := ownIn (fun | .call (.name x) _ _ => [x] | _ => []) f
+def callsOf (f : Func) : List String := ownIn (fun | .call (.name x) _ _ | .tagged (.name x) _ _ => [x] | _ => []) f
 
 /-- The functions of a module that have hooks, and aren't hooks by their names. One that calls such a function is one of these, too. -/
 def hiddenHooks (tops : List Top) : List String :=
@@ -139,7 +139,9 @@ def hiddenHooks (tops : List Top) : List String :=
 
 partial def callsVisit (_ : Unit) : Visit (StateM (Std.HashSet String)) where
   expr e := do
-    if let .call (.name x) _ _ := e then modify (·.insert x)
+    match e with
+    | .call (.name x) _ _ | .tagged (.name x) _ _ => modify (·.insert x)
+    | _ => pure ()
     (callsVisit ()).inExpr e
   stmt s := (callsVisit ()).inStmt s
   stmts ss := ss.mapM (callsVisit ()).stmt

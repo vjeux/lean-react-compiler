@@ -55,9 +55,8 @@ def accepts (f : Global) (u : Use) (r : Option Rules.Role) (n : Nat := 2) : Bool
   let (f, G) := Blocks.complete role (remembers f u n)
   Blocks.check role G f
 
-/-- The use is a call, and the check refuses a block that ends before it. It would accept the block when the use did what it looks like. With the use in the block there is nothing wrong. -/
-def isRefused (f : Global) (u : Use) (looksLike : Rules.Role) : Bool :=
-  role f u = some .calls && !accepts f u (role f u) && accepts f u (some looksLike) && accepts f u (role f u) 4
+/-- The check refuses a block that ends before the use. It would accept the block when no code could run there, as with `typeof x`. With the use in the block there is nothing wrong. -/
+def isRefused (f : Global) (u : Use) : Bool := !accepts f u (role f u) && accepts f u (some .tells) && accepts f u (role f u) 4
 
 /-- A function of the module, of which nothing is known. -/
 def some' : Global := .moduleLocal "f"
@@ -77,51 +76,37 @@ def copy : Use := { op := .object [.spread] }
 def plus : Use := { op := .binary .add, args := [2, 3] }
 /-- `-x` -/
 def minus : Use := { op := .unary .minus }
+/-- `x.a = 1`, where `f` is `() => ({ set a(v) { … } })`. -/
+def write : Use := { op := .propertyStore (.name "a"), args := [2, 3] }
 
-#guard isRefused some' first .reads
-#guard isRefused some' spread .makes
-#guard isRefused some' load .reads
-#guard isRefused some' pick .reads
-#guard isRefused some' copy .makes
-#guard isRefused some' plus .computes
-#guard isRefused some' minus .computes
+#guard [first, spread, load, pick, copy, plus, minus, write].all (isRefused some')
 
-/-- `typeof x` runs nothing, whatever `x` is, and neither does `x === 1`. -/
+/-- `typeof x` runs nothing, whatever `x` is, and neither do `x === 1` and `[x]`. -/
 def kind : Use := { op := .unary .typeof }
 def same : Use := { op := .binary .same, args := [2, 3] }
+def inside : Use := { op := .array [.one] }
 
-#guard role some' kind = some .computes
-#guard accepts some' kind (role some' kind)
-#guard role some' same = some .computes
+#guard [kind, same].all fun u => role some' u = some .tells && accepts some' u (role some' u)
+#guard role some' inside = some .makes && accepts some' inside (some .makes)
 
-/-- Nobody may change what a hook has given, and with `useState` it's an array. So it makes no difference what runs. -/
-def useState : Global := .importSpecifier "useState" "react" "useState"
+/-- `const o = {}; f(o); o.a`. The component has written `o` down, and `f` can give it a getter. So the block has to have all of it. -/
+def defined (inBlock : Bool) : Function Op Ask where
+  body :=
+    let run (x : Nat) (a : Action Op) : Stmt Op Ask := .instr { lvalue := some (v x), value := .action a }
+    let make := [run 1 (.op (.loadGlobal some' false) [] .const), run 2 (.op (.object []) [] .const), run 3 (.op (.call [.one]) [v 1, v 2] .const)]
+    let load := run 4 (.op (.propertyLoad (.name "a")) [v 2] .const)
+    .scope { id := 2 } (if inBlock then make ++ [load] else make) :: (if inBlock then [] else [load]) ++ [.terminal (.return (v 4)) none]
 
-#guard role useState first = some .reads
-#guard role (.global "useNames") first = some .reads
-#guard role (.global "useNames") load = some .reads
-#guard role (.global "useNames") plus = some .computes
+def accepted (f : Function Op Ask) : Bool :=
+  let role (a : Action Op) : Rules.Role := match a with
+    | .op (.object _) .. => .makes
+    | .op (.call _) .. => .calls
+    | _ => .reads
+  let (f, G) := Blocks.complete role f
+  Blocks.check role G f
 
-/-- `let x = f(); x++`: what is in the variable afterwards is a number, and what was in it before can be an object. -/
-def update : Graph.Function Op Ask where
-  returns := v 6
-  entry := 0
-  blocks := [{
-    id := 0, lastId := 5, last := .return .explicit (v 3)
-    instrs := [i 1 (.loadGlobal some' false), i 2 (.call []) [1], { id := 3, lvalue := v 3, action := .store .let (v 7) (v 2) },
-      { id := 4, lvalue := v 4, action := .op (.update false true) [v 7] .reassign [v 7] }] }]
-
-#guard (passes {} (fun _ => none) [(0, update)]).toOption.map (·.role (.op (.update false true) [v 7] .reassign [v 7])) = some .calls
-
-/-- `const o = { __proto__: x }; o.a` looks at `x`, too. -/
-def under : Graph.Function Op Ask where
-  returns := v 6
-  entry := 0
-  blocks := [{
-    id := 0, lastId := 5, last := .return .explicit (v 4)
-    instrs := [i 1 (.loadGlobal some' false), i 2 (.call []) [1], i 3 (.object [.named (.name "__proto__")]) [2], i 4 (.propertyLoad (.name "a")) [3]] }]
-
-#guard (passes {} (fun _ => none) [(0, under)]).toOption.map (·.role (.op (.propertyLoad (.name "a")) [v 3] .const)) = some .calls
+#guard !accepted (defined false)
+#guard accepted (defined true)
 
 /-- `({ m() {} })`: a method gets its object when the literal makes it. The function was there before. -/
 def method : Use := { op := .object [.method (.name "m")] }
