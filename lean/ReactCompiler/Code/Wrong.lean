@@ -1,4 +1,5 @@
 import EcmaEngine.KernelProgram
+import ReactCompiler.Code.Beside
 import ReactCompiler.Compile
 
 /-!
@@ -144,6 +145,25 @@ def sees (w : Ref × Ref × Js.Store) (ofFunction : Bool) (slot : Name) : Bool :
 #guard sees ours true n%"Strict" && sees ours false n%"Realm"
 #guard !sees ours true n%"ECMAScriptCode" && !sees ours true n%"Environment" && !sees ours false n%"LexicalEnvironment"
 #guard sees other true n%"ECMAScriptCode" && sees other true n%"Environment" && sees other false n%"LexicalEnvironment"
+
+/-- A filling in which these two function objects keep their code to themselves. -/
+def keptBy (w : Ref × Ref × Js.Store) : Filling Js.toSorts := { addr := id, addr_inj := .inl, unknown := fun _ => none, secret := (Nat.beq · w.1) }
+
+-- `Setting.outside` is about the first one. In the second one a function that isn't compiled would have other code, and steps can see that.
+example : Hides (keptBy ours) ours.2.2 where
+  unknown _ := rfl
+  marks _ := rfl
+  unsaid _ _ := rfl
+  shared _ := rfl
+  stays _ := rfl
+  both := rfl
+  own r h := by cases Nat.eq_of_beq_eq_true h; rfl
+
+example : ¬Hides (keptBy other) other.2.2 := fun h => absurd (h.own other.1 rfl) (by decide)
+
+-- Nor is it about what waits below an operator of the text: whoever computes with a BigInt asks for that.
+#guard !quietAbout (M := Js) es2026 [.alg n%"ApplyStringOrNumericBinaryOperator" 0 #[] 0] .operator
+#guard quietAbout (M := Js) es2026 [.alg n%"OrdinaryCallEvaluateBody" 1 #[] 0] .operator
 
 end Own
 

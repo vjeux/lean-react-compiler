@@ -9,7 +9,7 @@ import ReactCompiler.Code.Steps
 `meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. An instruction on its way is a configuration of the machine in which only the algorithms of that
 instruction are active: one of `Steps`, and what it has called. A world is all there is beside them, such as the store.
 
-Five things are not the machine's own:
+Six things are not the machine's own:
 
 - **A function of the program** has no text here. When the machine comes to run the body of one (OrdinaryCallEvaluateBody), that is `Progress.calls`, and its graph or its tree says what
   happens. What it captured is in the function object, where the machine finds the text of other functions. `Function.prototype.toString` shows the text of a function, which the compiler
@@ -20,9 +20,10 @@ Five things are not the machine's own:
   since a question about a value is asked without the store.
 - **It stops when a step looks at what belongs to a function of the program alone** (`isOwn`), such as the variables of its call. Nothing of that is here, and in the text it's something else.
   No algorithm of the standard that a built-in function or another function runs does that, as far as a program can tell that looked at all of them (spec 002 FR3).
+- **It stops when something wouldn't belong to a function of the program alone any more** that did before. No algorithm gives a context or a function object another function.
 - **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Facts.Memory.came`), so this is only about worlds that no program comes to.
 
-`running` is the same without the second and the last condition, so that it can be computed.
+`running` is the same without the second and the last two conditions, so that it can be computed.
 -/
 
 namespace ReactCompiler.Code
@@ -466,11 +467,14 @@ structure Shifted (F : Filling S.M.toSorts) (u w : World S.M S.H) : Prop where
 /-- Two configurations with the objects elsewhere. -/
 def Moved (F : Filling S.M.toSorts) (c d : Config S.M S.H) : Prop := Under F (S.moved F) (fun _ _ => S.hostMoved F) c d
 
-/-- All the objects that an instruction gives to a function, keeps for when that has ended, or ends with, are there. -/
+/-- All the objects that an instruction gives to a function, keeps for when that has ended, or ends with, are there. And what belongs to a function of the program alone still does after
+a step. -/
 def AreThere (c : Config S.M S.H) : Comes S.M S.H → Prop
+  | .next d => ∀ r, isOwn c.store r = true → isOwn d.store r = true
+  | .needs k => ∀ x d, k x = some d → ∀ r, isOwn c.store r = true → isOwn d.store r = true
   | .calls _ vs w => (∀ r ∈ Holds.refs vs, Has w.store r) ∧ ∀ r ∈ Holds.refs c.frames, Has w.store r
   | .ends e w => match e with | .value v | .thrown v => ∀ r ∈ v.refs, Has w.store r
-  | _ => True
+  | .stops => True
 
 /-- No configuration that nobody can tell from this one stops, or gives away an object that isn't there. -/
 def GoesOn (c : Config S.M S.H) : Prop := ∀ m d, Chain S.Moved m c d → go S.P d ≠ .stops ∧ S.AreThere d (go S.P d)
