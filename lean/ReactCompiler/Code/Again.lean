@@ -49,10 +49,14 @@ def beside : List (Action Op) → List (Action Op) → List (Action Op × Action
   | a :: new, b :: old => if (match a, b with | .op o .., .op o' .. => o == o' | _, _ => false) then (a, b) :: beside new old else beside (a :: new) old
 
 /-- What the instructions of the text are for the rules of React. Those that do something are the ones of the trees, in the same order. The variables of the text have numbers from `free` on,
-and no other ones have such a number. -/
+and no other ones have such a number. What React has got (`Place.given`) makes no difference. -/
 def rolesAgain (role : Action Op → Rules.Role) (free : Nat) (old new : List (Tree.Function Op Ask)) : Action Op → Rules.Role :=
-  let doings (ts : List (Tree.Function Op Ask)) : List (Action Op) := ts.flatMap fun t => (actionsOf t).filter fun | .op o .. => !o.isIdle | _ => false
+  let plain (a : Action Op) : Action Op := a.mapReads fun x => { x with given := false }
+  let doings (ts : List (Tree.Function Op Ask)) : List (Action Op) := ts.flatMap fun t => ((actionsOf t).filter fun | .op o .. => !o.isIdle | _ => false).map plain
   let both := beside (doings new) (doings old)
-  fun a => if (Codegen.argsOf a ++ Codegen.targetsOf a).any (free ≤ ·.decl) then ((both.find? (·.1 == a)).map fun (_, b) => role b).getD .computes else role a
+  let other (a : Action Op) : Rules.Role := match a with
+    | .op o .. => if o.isIdle then .computes else .calls
+    | _ => .reads
+  fun a => let a := plain a; if (Codegen.argsOf a ++ Codegen.targetsOf a).any (free ≤ ·.decl) then ((both.find? (·.1 == a)).map fun (_, b) => role b).getD (other a) else role a
 
 end ReactCompiler.Code

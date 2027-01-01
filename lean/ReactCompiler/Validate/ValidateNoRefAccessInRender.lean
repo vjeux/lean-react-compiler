@@ -245,7 +245,7 @@ partial def instrAccess (f : Graph.Function Op Ask → Doings → RefM (List Com
     else out ← callAccess A inJsx (doings.get i) g i
     set to ((known.map Prod.snd).getD .none)
   | .object .. | .array _ => out ← object []
-  | .extend x _ _ => out ← object (match ← get x with | .part c _ => c.toList | _ => [])
+  | .extend x .. => out ← object (match ← get x with | .part c _ => c.toList | _ => [])
   | .deleteProperty x _ => out ← notWritten x i.loc
   | .deleteElement x k => out := (← notWritten x i.loc) ++ (← notReading k)
   | .storeProperty x _ y =>
