@@ -86,27 +86,29 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
 
 **Where ours does less**, without being more right: a nested function doesn't know the constants of the one around it, `x++` isn't evaluated, and a variable that a nested function captures and doesn't use stays captured. `Same` and `Covers` are about a function wherever it's called from, with any values for what it captures, so each of these would need a statement about the two together.
 
-**How often it comes to the same.** For each pass, the graph that React Compiler has before it, for each of its own test inputs (`src/__tests__/fixtures/compiler`), goes through ours, and the result is compared with its own up to the numbers of variables and blocks. The knowledge of the instructions is the original's here (`a.b` can be left out, and so on), so that only the algorithms are compared. The check accepts all of ours.
+**How often it comes to the same.** For each pass, the graph that React Compiler has before it, for each of its own test inputs (`src/__tests__/fixtures/compiler`), goes through ours, and the result is compared with its own up to the numbers of variables and blocks. The knowledge of the instructions is the original's here (`a.b` can be left out, and so on), so that only the algorithms are compared. How to get these numbers is under "Blocks".
 
 | Pass | Inputs | The same | Another one |
 |---|---|---|---|
-| `pruneMaybeThrows`, first and second time | 2,000, 1,979 | 2,000, 1,979 | 0 |
-| `mergeConsecutiveBlocks` | 1,998 | 1,998 | 0 |
-| `enterSSA` | 1,997 | 1,983 | 14: what a handler gets, and variables that are written in a nested function, which are places in the store here |
-| `eliminateRedundantPhi` | 1,997 | 1,997 | 0 |
-| `constantPropagation` | 1,997 | 1,975 | 22: constants in nested functions, `x++`, and arithmetic that wasn't tried |
-| `deadCodeElimination` | 1,979 | 1,921 | 58: patterns |
-| `pruneUnusedLabelsHIR` | 1,978 | 1,978 | 0 |
-| `buildReactiveScopeTerminalsHIR` | 1,978 | 1,958 | 20: an instruction within `try` keeps its handler when its block is cut |
-| `buildReactiveFunction` | 1,958 | 1,956 | 2: numbers of instructions, and a test that isn't the last instruction |
-| `pruneUnusedLabels` | 1,977 | 1,977 | 0 |
-| `propagateEarlyReturns` | 1,977 | 1,935 | 42: all that return early |
-| `rewriteInstructionKindsBasedOnReassignment` | 1,978 | 1,978 | 0 |
-| `pruneUnusedLValues`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds` | 1,977 | 1,977 | 0 |
+| `pruneMaybeThrows`, first and second time | 1,999, 1,978 | 1,999, 1,978 | 0 |
+| `mergeConsecutiveBlocks` | 1,997 | 1,997 | 0 |
+| `enterSSA` | 1,996 | 1,988 | 8: what a handler gets, and a variable that is written in a nested function, which is a place in the store here |
+| `eliminateRedundantPhi` | 1,996 | 1,996 | 0 |
+| `constantPropagation` | 1,996 | 1,974 | 22: constants in nested functions, `x++`, and arithmetic that wasn't tried |
+| `deadCodeElimination` | 1,978 | 1,927 | 51: patterns, and 3 where the original runs `optimizeForSSR` before it |
+| `rewriteInstructionKindsBasedOnReassignment` | 1,977 | 1,977 | 0 |
+| `alignMethodCallScopes`, `alignObjectMethodScopes`, `alignReactiveScopesToBlockScopesHIR`, `mergeOverlappingReactiveScopesHIR` | 1,977 | 1,977 | 0 |
+| `pruneUnusedLabelsHIR`, `flattenReactiveLoopsHIR`, `flattenScopesWithHooksOrUseHIR` | 1,977 | 1,977 | 0 |
+| `buildReactiveScopeTerminalsHIR` | 1,977 | 1,957 | 20: an instruction within `try` keeps its handler when its block is cut |
+| `buildReactiveFunction` | 1,976 | 1,974 | 2: an instruction within `try` is another sequence here |
+| `propagateEarlyReturns` | 1,976 | 1,934 | 42: all that return early |
+| `pruneUnusedLabels`, `pruneUnusedLValues`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds` | 1,976 | 1,976 | 0 |
+
+The check accepts all of ours, but for `buildReactiveFunction` on the 20 graphs that lost a handler in the pass before: a tree can't lose it.
 
 The passes that decide or refuse say the same as the original for every one of its inputs: 1,975 that come as far as the scopes, and 1,994 for the four that look at hooks, calls and JSX, with the same places in the source. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
 
-In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler in the pass before. On the graphs that come from our own `lower`, `lake exe react-compiler-check flow <directory>` runs the ten passes that need no blocks one after the other, and counts what the check refuses: nothing, for 2,978 functions of the same inputs.
+On the graphs that come from our own `lower`, `lake exe react-compiler-check flow <directory>` runs the ten passes that need no blocks one after the other, and counts what the check refuses: nothing, for 2,978 functions of the same inputs.
 
 ### Blocks: what changes, and what depends on what
 

@@ -1,4 +1,4 @@
-import Tests.Original.Look
+import Tests.Original.Flow
 import ReactCompiler.Choose.InferReactivePlaces
 import ReactCompiler.Choose.MemoizeFbtAndMacroOperandsInSameScope
 import ReactCompiler.Choose.PropagateScopeDependenciesHIR
@@ -17,18 +17,6 @@ spec 002 FR1. Each pass gets what the original has before it, and its result is 
 namespace Tests.Original
 
 open ReactCompiler ReactCompiler.Choose
-
-structure Count where
-  inputs : Nat := 0
-  same : Nat := 0
-  /-- What is different, and where. -/
-  others : List (String × String) := []
-
-abbrev Counts := Std.TreeMap String Count
-
-def Counts.note (c : Counts) (pass file : String) (result : Except String Unit) : Counts :=
-  let n := c.getD pass {}
-  c.insert pass { inputs := n.inputs + 1, same := n.same + (if result.isOk then 1 else 0), others := match result with | .ok _ => n.others | .error e => (e, file) :: n.others }
 
 def samePlaces (ours theirs : List Place) : Except String Unit := do
   for (x, y) in ours.zip theirs do if x.id != y.id || x.effect != y.effect then throw s!"{x.id} {effectText x.effect}, and {y.id} {effectText y.effect} there"
@@ -67,23 +55,6 @@ def sameReactive (C : Context Op Ask) (theirs : Function) (ours : Std.TreeSet Na
   for b in theirs.blocks do
     for x in b.instrs.flatMap (reads C {}) ++ b.last.operands do
       if x.reactive != ours.contains x.id then throw s!"{x.id} {if x.reactive then "can change there" else "can change"}"
-
-/-- The same variables are in the same scopes, whatever numbers these have, and with the same instructions. -/
-def sameScopes (s : Stage) (theirs : Function) (ours : Scopes) : Except String Unit := do
-  let ranges : Std.TreeMap Nat Range := .ofList (s.scopes.map fun (c, a, b) => (c, (⟨a, b⟩ : Range)))
-  let mut names : Std.TreeMap Nat Nat := {}
-  let mut back : Std.TreeMap Nat Nat := {}
-  for x in theirs.places do
-    match (s.vars[x.id]?).bind Variable.scope, ours.of[x.id]? with
-    | none, none => pure ()
-    | some c, none => throw s!"{x.id} is in the scope {c} there"
-    | none, some d => throw s!"{x.id} is in the scope {d}"
-    | some c, some d =>
-      if names.getD c d != d || back.getD d c != c then throw s!"{x.id} is in the scope {d}, and {c} there"
-      names := names.insert c d
-      back := back.insert d c
-      let (r, q) := (ours.ranges.getD d ⟨0, 0⟩, ranges.getD c ⟨0, 0⟩)
-      if r != q then throw s!"the scope of {x.id} goes from {r.first} to {r.stop}, and from {q.first} to {q.stop} there"
 
 def scopeText (s : Scope Ask) : String :=
   let path (d : Dependency) : String := s!"{d.place.id}" ++ String.join (d.path.map fun p => (if p.optional then "?." else ".") ++ match p.property with | .name n => n | .index n => toString n)
@@ -128,6 +99,7 @@ def all (config : Config) (file : String) (stages : List Stage) (c : Counts) : C
         let ours := typeText t (t.get x)
         let theirs := (after.vars[x.id]?.map Variable.type).getD ""
         if ours != theirs then throw s!"{x.id} is {ours}, and {theirs} there"
+  c := flow (types.map fun t x => (t.hook? x).isSome || t.isUse x) file stages c
   let some types := types | return c
   for (pass, name, run) in trees config types do
     if let some (before, after) := pair name then if let some f := before.tree then if let some theirs := after.tree then
@@ -194,7 +166,7 @@ def main (dir : String) (only : Option String) (most : Nat) : IO UInt32 := do
     | .error e => IO.println s!"{name}: {e}"
     | .ok (functions, options) => for stages in functions do counts := all (configOf options) name stages counts
   for (pass, c) in counts.toList do
-    IO.println s!"{pass}: {c.inputs} inputs, {c.same} the same"
+    IO.println s!"{pass}: {c.inputs} inputs, {c.same} the same{if c.refused = 0 then "" else s!", {c.refused} refused by the check"}"
     for (why, file) in c.others.reverse.take most do IO.println s!"  {file}: {why}"
   return 0
 
