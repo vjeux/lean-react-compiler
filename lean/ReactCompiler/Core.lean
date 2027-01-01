@@ -74,6 +74,8 @@ structure Form (M : Meaning) where
   turn : Body → Place → Turn M Place
   /-- Where it goes on when its instruction has ended. -/
   after : Body → Place → End M.Value → Place
+  /-- The same place, when each value in its variables is changed by a function. -/
+  map : (M.Value → M.Value) → Place → Place
 
 variable {M : Meaning}
 
