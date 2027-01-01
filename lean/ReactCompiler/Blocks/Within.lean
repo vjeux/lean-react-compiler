@@ -144,4 +144,144 @@ theorem within_step (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) {x₀ 
 
 end
 
+/-! ## The run of a block -/
+
+section
+variable {t : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {f : M.Fn}
+
+theorem plugged_layers {ls ls' : List (Layer (Tree.form M))} (h : PluggedLayers t below f ls ls') :
+    ∃ above now pre v, ls' = above ++ .function f (.inside now (pre ++ t) v) :: below ∧ FreeAt (.inside now pre v) := by
+  induction h with
+  | bottom hf => exact ⟨[], _, _, _, rfl, hf⟩
+  | more _ ih => obtain ⟨above, now, pre, v, rfl, hf⟩ := ih; exact ⟨_ :: above, now, pre, v, rfl, hf⟩
+
+theorem plugged_below {c d : Conf (Tree.form M)} (h : Plugged t below f c d) : below.length ≤ d.below.length := by
+  cases h with
+  | self => exact Nat.le_refl _
+  | above h => obtain ⟨above, now, pre, v, rfl, _⟩ := plugged_layers h; simp only [List.length_append, List.length_cons]; omega
+
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop}
+
+/-- Where the function is, in whose block this runs. -/
+theorem plugged_place {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {p : At M} {c d : Conf (Tree.form M)} {o : Past mem} {ns : List (Note mem (Tree.form M))}
+    (hp : Plugged t below f c d) (hst : Stands P G role render F κ here sites n f p below.length (d, o) ns) : ∃ now pre v, p = .inside now (pre ++ t) v ∧ FreeAt (.inside now pre v) := by
+  cases hp with
+  | self hf => cases hst with
+    | top => exact ⟨_, _, _, rfl, hf⟩
+    | works h _ hk =>
+      have := congrArg List.length h.conf
+      simp only [List.length_append, List.length_cons] at this
+      omega
+  | above h =>
+    obtain ⟨above, now, pre, v, rfl, hf⟩ := plugged_layers h
+    cases hst with
+    | top _ hk => simp only [List.length_append, List.length_cons] at hk; omega
+    | @works _ _ _ _ above' b _ _ h _ hk =>
+      have h₁ : above ++ .function f (.inside now (pre ++ t) v) :: below = above' ++ .function f p :: b := h.conf
+      have h₂ := (List.append_inj' h₁ (by simp only [List.length_cons, hk])).2
+      cases h₂
+      exact ⟨now, pre, v, rfl, hf⟩
+
+end
+
+section
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (F : Footing mem) (g : M.Going)
+
+/-- At `x` the run is in the block `s` of `f` that began at `x₀`, and `c` is where the body of the block is. -/
+structure Running (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (Tree.form M))) (κ₀ : Marks mem) (n₀ : Note mem (Tree.form M)) (σ : Site) (old : List Site) (f : M.Fn)
+    (s : Scope M.Ask) (rest : List (Stmt M.Op M.Ask)) (around : List (Frame M.Op M.Ask)) (below : List (Layer (Tree.form M))) (ℓ : List (Ran M)) (c : Conf (Tree.form M))
+    (x : State (F := Tree.form M) mem) (ns : List (Note mem (Tree.form M))) : Prop where
+  right : Right P G role render F g (x, ℓ) ns
+  plugged : Plugged (frames s rest around) below f c x.1
+  stands : ∃ κ here sites n p, Stands P G role render F κ here sites n f p below.length x ns ∧ Within P G role render F x₀ ns₀ κ₀ n₀ σ old κ n here sites (n.last x)
+
+end
+
+section
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
+  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) {f : M.Fn} (hf : render f)
+include hF K hcheck hf
+
+section
+variable {x₀ : State (F := Tree.form M) mem} {ns₀ : List (Note mem (Tree.form M))} {κ₀ : Marks mem} {n₀ : Note mem (Tree.form M)} {σ : Site} {old : List Site} {s : Scope M.Ask}
+  {rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {ℓ : List (Ran M)} (ho : Opens P G role render F f x₀ ns₀ κ₀ σ old) (hσ : σ.region = s.id)
+include ho hσ
+
+theorem running_next {c c' : Conf (Tree.form M)} {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+    (h : Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c x ns) (hc : step P c = .next c') (ha : Alive c') :
+    ∃ d' ns', step P x.1 = .next d' ∧ Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c' (d', x.2.after P x.1) ns' := by
+  obtain ⟨d', hd, hp⟩ := step_plugged h.plugged hc ha
+  have hr := right_writes hF K hcheck h.right (.inl hd)
+  obtain ⟨κ, here, sites, n, p, hst, hw⟩ := h.stands
+  refine ⟨d', _, hd, hr, hp, ?_⟩
+  rcases stands_writes hF K hcheck h.right.told h.right.layered h.right.whole hf hst (.inl hd) (right_leaves hF K hcheck h.right (.inl hd)) with ⟨κ', here', sites', n', p', hst', ⟨ht, hn⟩, _⟩ | ⟨hlt, _⟩
+  · obtain ⟨now, pre, v, rfl, hfree⟩ := plugged_place h.plugged hst
+    exact ⟨κ', here', sites', n', p', hst', within_step (check_holds hcheck hf).2.2.2.1 ho hσ hw hfree ht hn⟩
+  · exact absurd (plugged_below hp) (Nat.not_le.2 hlt)
+
+theorem running_goes {k : Nat} {c e : Conf (Tree.form M)} (hs : Steps P k c e) (ha : Alive e) : ∀ {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))},
+    Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c x ns →
+      ∃ x' ns', Goes mem P k x x' ∧ Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ e x' ns' := by
+  induction hs with
+  | zero => exact fun h => ⟨_, _, .here, h⟩
+  | succ h hr ih =>
+    intro x ns hx
+    obtain ⟨d', ns', hd, hx'⟩ := running_next hF K hcheck hf ho hσ hx h (alive_steps hr ha)
+    obtain ⟨x', ns'', hg, hx''⟩ := ih ha hx'
+    exact ⟨x', ns'', .next hd hg, hx''⟩
+
+end
+
+/-- A block begins, and runs as far as its body does. -/
+theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {vars : Vars M} {w : M.World} {below : List (Layer (Tree.form M))} {o : Past mem}
+    {ℓ : List (Ran M)} {ns₀ : List (Note mem (Tree.form M))} (h : Right P G role render F g ((begins f s body rest around vars w below, o), ℓ) ns₀) {k : Nat} {e : Conf (Tree.form M)}
+    (hs : Steps P k (bodyStart f body vars w) e) (ha : Alive e) :
+    ∃ κ₀ here₀ sites₀ n₀ σ, TopAt P G role render κ₀ here₀ sites₀ n₀ f (.inside (.stmts (.scope s body :: rest)) around vars) w (begins f s body rest around vars w below, o) ∧
+      σ.region = s.id ∧ Opens P G role render F f (begins f s body rest around vars w below, o) ns₀ κ₀ σ (here₀ :: sites₀) ∧
+      ∃ x' ns', Goes mem P (k + 1) (begins f s body rest around vars w below, o) x' ∧
+        Running P G role render F g (begins f s body rest around vars w below, o) ns₀ κ₀ n₀ σ (here₀ :: sites₀) f s rest around below ℓ e x' ns' := by
+  obtain ⟨κ₀, here₀, sites₀, n₀, p₀, hst⟩ := h.stands (.inl ⟨_, _, rfl, rfl⟩) hf
+  have hst' := hst
+  cases hst with
+  | works hw _ hk =>
+    exfalso
+    have := congrArg List.length (show below = _ ++ _ :: _ from hw.conf)
+    simp only [List.length_append, List.length_cons] at this
+    have hk : _ = below.length := hk
+    omega
+  | @top _ _ _ ns htop hk =>
+    have hstep : step P (begins f s body rest around vars w below) = .next ⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩ := rfl
+    have hafter : o.after P (begins f s body rest around vars w below) = o := rfl
+    have hr := right_writes hF K hcheck h (.inl hstep)
+    have hleaves := right_leaves hF K hcheck h (.inl hstep)
+    have ha' : After P (begins f s body rest around vars w below, o) (⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩, o) := .more .here (.writes (.inl hstep) hleaves)
+    obtain ⟨later, htop', hreg, hlater⟩ := top_begins hF hcheck hf htop ha'
+    have hfl : ((stmtsBlocks body).isEmpty = true ∧ stmtsFlat body = true) ∧ stmtsFlat rest = true := by
+      have := htop.code.2.1
+      simpa only [nowFlat, stmtsFlat, stmtFlat, Bool.and_eq_true] using this
+    have hmem : (s, body) ∈ blocksAt (.inside (.stmts (.scope s body :: rest)) around vars) := List.mem_append_left _ (List.mem_append_left _ List.mem_cons_self)
+    have hfresh := htop.fresh _ hmem
+    have hopens : Opens P G role render F f (begins f s body rest around vars w below, o) (n₀ :: ns) κ₀ { region := s.id, block := true, open_ := later } (here₀ :: sites₀) := by
+      refine ⟨rfl, hfresh.2, fun {t i} hi hw hl => .inr ⟨κ₀, here₀, sites₀, n₀, f, _, _, i, hf, hst', hi, ?_, hl⟩⟩
+      rcases hw with hw | hw | hw | hw
+      · exact absurd (hi.trans (congrArg some hw)) (hfresh.1 t)
+      · exact .inr (.inl hw)
+      · exact .inr (.inr hw)
+      · exact .inl fun hm => (hlater i hm).elim (fun h => absurd (hi.trans (congrArg some h)) (hfresh.1 t)) hw
+    have hrun : Running P G role render F g (begins f s body rest around vars w below, o) (n₀ :: ns) κ₀ n₀ { region := s.id, block := true, open_ := later } (here₀ :: sites₀) f s rest around
+        below ℓ (bodyStart f body vars w) (⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩, o) (n₀ :: ns) := by
+      refine ⟨hr, .self (around := []) (.body hfl.1.2 (List.isEmpty_iff.1 hfl.1.1) vars), κ₀, _, _, n₀, _, .top htop' rfl, fun _ => .inl rfl, fun _ h => h, rfl, fun τ hτ => ?_, fun {t} ht => ?_, fun {t} ht => ?_, ?_⟩
+      · rcases List.mem_cons.1 hτ with rfl | hτ
+        · exact .inl rfl
+        · rcases List.mem_cons.1 hτ with rfl | hτ
+          · exact .inr (.inl List.mem_cons_self)
+          · exact .inr (.inl hτ)
+      · simp only [Note.last, htop.now] at ht; exact absurd ht.2 ht.1
+      · simp only [Note.last, htop.now]; exact ht
+      · simp only [Note.last, htop.now]; rfl
+    obtain ⟨x', ns', hg, hx⟩ := running_goes hF K hcheck hf hopens rfl hs ha hrun
+    exact ⟨κ₀, here₀, sites₀, n₀, _, htop, rfl, hopens, x', ns', .next hstep hg, hx⟩
+
+end
+
 end ReactCompiler.Blocks
