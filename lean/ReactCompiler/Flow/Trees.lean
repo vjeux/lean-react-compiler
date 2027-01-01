@@ -180,12 +180,6 @@ end
 
 end Tree
 
-namespace Graph
-
-variable {Op Ask : Type}
-
-end Graph
-
 /-- Of a graph and a tree: the variable of the tree is the one of the source that the other one is a version of. -/
 def Tree.hintsFrom {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : Function Op' Ask') : Hints (Graph.Point Op Ask) (Point Op' Ask') :=
   let joins := Stmt.allJoins g.body 0 {}

@@ -40,14 +40,38 @@ def Terminal.mapBlocks (g : Nat → Nat) : Terminal Ask → Terminal Ask
   | .scope s b f => .scope s (g b) (g f)
   | .prunedScope s b f => .prunedScope s (g b) (g f)
 
+/-- All variables that an instruction writes. -/
+def Instr.writes (i : Instr Op) : List Place := i.lvalue :: i.action.targets
+
+/-- The variables that a terminal reads, and the one that a `try` has for what is thrown. -/
+def Terminal.variables (t : Terminal Ask) : List Place := t.operands ++ match t with
+  | .try _ x _ _ => x.toList
+  | _ => []
+
 /-- All variables in it: those that it reads, and the one for what is thrown. -/
 def Terminal.places (t : Terminal Ask) : List Place := t.operands ++ match t with
   | .try _ x _ _ => x.toList
   | .maybeThrow _ h => (h.bind Handler.binding).toList
   | _ => []
 
+/-- All blocks that it names, also those that only say where something ends. -/
+def Terminal.blocks : Terminal Ask → List Nat
+  | .unsupported | .unreachable | .throw _ | .return _ _ => []
+  | .goto _ b => [b]
+  | .if _ _ yes no f | .branch _ _ yes no f => [yes, no, f]
+  | .switch _ _ cases f => cases.map Case.block ++ [f]
+  | .doWhile loop test f => [loop, test, f]
+  | .while test loop f => [test, loop, f]
+  | .for init test update loop f => [init, test] ++ update.toList ++ [loop, f]
+  | .forOf init test loop f => [init, loop, test, f]
+  | .forIn init loop f => [init, loop, f]
+  | .logical test f | .ternary test f | .optional _ test f => [test, f]
+  | .label b f | .sequence b f | .scope _ b f | .prunedScope _ b f => [b, f]
+  | .maybeThrow b h => b :: (h.map Handler.block).toList
+  | .try b _ h f => [b, h, f]
+
 /-- The first number that no block has. -/
-def Function.nextBlock (f : Function Op Ask) : Nat := f.blocks.foldl (init := 0) fun n b => (b.last.successors ++ b.last.fallthrough.toList).foldl (fun n b => max n (b + 1)) (max n (b.id + 1))
+def Function.nextBlock (f : Function Op Ask) : Nat := f.blocks.foldl (init := 0) fun n b => b.last.blocks.foldl (fun n b => max n (b + 1)) (max n (b.id + 1))
 
 /-- With another block after the whole statement. -/
 def Terminal.withFallthrough (g : Nat → Nat) : Terminal Ask → Terminal Ask
@@ -72,6 +96,9 @@ def Terminal.withFallthrough (g : Nat → Nat) : Terminal Ask → Terminal Ask
 abbrev BlockMap (Op Ask : Type) := TreeMap Nat (Block Op Ask)
 
 def blockMap (blocks : List (Block Op Ask)) : BlockMap Op Ask := blocks.foldl (fun m b => m.insert b.id b) {}
+
+/-- The number of the first thing that it does. -/
+def Block.first (b : Block Op Ask) : Nat := (b.instrs.head?.map Instr.id).getD b.lastId
 
 /-- Where the walk through the blocks has been. -/
 structure Walk where

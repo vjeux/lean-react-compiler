@@ -6,6 +6,8 @@ import ReactCompiler.Flow.BuildReactiveScopeTerminalsHIR
 import ReactCompiler.Flow.BuildReactiveFunction
 import ReactCompiler.Flow.PruneUnusedLabels
 import ReactCompiler.Flow.PropagateEarlyReturns
+import ReactCompiler.Flow.FlattenScopes
+import ReactCompiler.Flow.Assert
 
 /-!
 # Wrong versions of the passes
@@ -19,6 +21,7 @@ The instructions are a few that are easy to follow: numbers, and a list of what 
 namespace ReactCompiler.Wrong
 
 open Graph
+open Std (TreeMap)
 
 inductive Op where
   | number (n : Nat)
@@ -330,5 +333,74 @@ example : ¬Same (.equal M) (tree returns) (tree leaves) := not_same [7] 30 (e :
 #guard !Tree.agrees known returns leaves
 #guard Tree.agrees known returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 1, no := .number 0 })
 #guard !Tree.agrees known returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 0, no := .number 0 })
+
+/-- `{ print(x) }`, where that is a block that is remembered. -/
+def remembers : Function where
+  params := [{ place := v 1 }]
+  entry := 0
+  blocks := [
+    { id := 0, instrs := [i 2 (.number 0)], last := .scope { id := 0 } 1 2 },
+    { id := 1, preds := [0], instrs := [i 3 .print [1], i 4 (.number 1)], last := .goto .break 2 },
+    { id := 2, preds := [1], instrs := [], last := .return .void (v 2) }]
+
+/-- `flattenReactiveLoopsHIR` and `flattenScopesWithHooksOrUseHIR` that leave out what is in the block. -/
+def empties : Function → Function := eachBlock fun b => match b.last with
+  | .scope _ _ after => { b with last := .goto .break after }
+  | _ => b
+
+example : ¬Same (.equal M) (one remembers) (one (empties remembers)) := not_same [7] 20 (e := .value 0) (w := [7]) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
+#guard !agrees known false remembers (empties remembers)
+#guard agrees known false remembers (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3)
+#guard (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3).blocks.any fun b => (b.last matches .prunedScope ..)
+#guard remembers.flattenReactiveLoopsHIR = remembers
+
+/-! ## What isn't well-formed -/
+
+#guard throws.isWellFormed fun _ => false
+#guard !throws.isWellFormed fun x => x == 5
+#guard !({ throws with blocks := throws.blocks.take 4 } : Function).assertTerminalSuccessorsExist.isOk
+#guard !({ copies with blocks := copies.blocks.map fun b => { b with preds := [0] } } : Function).assertTerminalPredsExist.isOk
+#guard !({ prints with blocks := prints.blocks.map fun b => { b with instrs := b.instrs ++ b.instrs } } : Function).isWellFormed fun _ => false
+#guard (Range.assertNested [⟨4, 5⟩, ⟨2, 4⟩, ⟨1, 4⟩]).isOk
+#guard !(Range.assertNested [⟨2, 5⟩, ⟨1, 4⟩]).isOk
+
+#guard jumps.isWellFormed
+#guard !(unlabeled jumps).isWellFormed
+#guard !({ jumps with body := jumps.body ++ [.terminal (.break 5 .labeled)] } : Tree.Function Op Ask).isWellFormed
+
+/-- Each scope with its instructions and its variables. -/
+def scopes (ss : List (Nat × Range × List Nat)) : Scopes :=
+  let of : TreeMap Nat Nat := .ofList (ss.flatMap fun (c, _, xs) => xs.map (·, c))
+  { of, origin := of, ranges := .ofList (ss.map fun (c, r, _) => (c, r)) }
+
+/-- The block ends before the instruction 2, which is a part of its scope. -/
+def early : Tree.Function Op Ask where
+  body := [
+    .scope { id := 0 } [.instr ⟨1, some (v 1), .action (.op (.number 1) []), {}⟩],
+    .instr ⟨2, some (v 2), .action (.op .print [v 1]), {}⟩]
+
+#guard !(early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 3⟩, [1])])).isOk
+#guard (early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 2⟩, [1])])).isOk
+
+/-! ## Which instructions are to be remembered -/
+
+/-- `x = …; if (y) { print(x) }; return 0`, where `x` changes until it's printed. -/
+def half : Function where
+  params := [{ place := v 1 }]
+  entry := 0
+  blocks := [
+    { id := 0, instrs := [{ i 2 (.number 1) with id := 1 }], last := .if .truth (v 1) 1 2 2, lastId := 2 },
+    { id := 1, preds := [0], instrs := [{ i 3 .print [2] with id := 3 }, { i 4 (.number 0) with id := 4 }], last := .goto .break 2, lastId := 5 },
+    { id := 2, preds := [0, 1], instrs := [{ i 5 (.number 0) with id := 6 }], last := .return .void (v 5), lastId := 7 }]
+
+-- the scope ends after the `if`, and not in it
+#guard match (scopes [(0, ⟨1, 4⟩, [2])]).alignReactiveScopesToBlockScopesHIR half with
+  | .ok s => s.ranges[0]? = some ⟨1, 6⟩
+  | .error _ => false
+
+-- two scopes that overlap become one
+#guard
+  let s := (scopes [(0, ⟨1, 4⟩, [2]), (1, ⟨3, 5⟩, [3])]).mergeOverlappingReactiveScopesHIR (fun _ _ => false) half
+  s.of[3]? = some 0 && s.ranges[0]? = some ⟨1, 5⟩
 
 end ReactCompiler.Wrong

@@ -31,6 +31,8 @@ Each pass is one of three kinds:
 
 Each of the eleven that change a function is the original's algorithm, and what it gives goes through the check. At the top of each file is what is done in another way.
 
+The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope of each variable and the instructions of each scope. What they say is taken as advice, and no theorem speaks of it. `flattenReactiveLoopsHIR` and `flattenScopesWithHooksOrUseHIR` give a new graph, which goes through the check as well.
+
 **Where the original isn't right for every JavaScript program.** Each of these was rendered with and without React Compiler, at the pinned commit and as published in 1.0.0, which give the same.
 
 - `enterSSA` and `deadCodeElimination`: when an instruction throws, `catch` gets the variables as they would be after it. Here that leaves out the `1`. This shows `1`, and nothing when it's compiled:
@@ -99,6 +101,8 @@ Each of the eleven that change a function is the original's algorithm, and what 
 | `pruneUnusedLabels` | 1,977 | 1,977 | 0 |
 | `propagateEarlyReturns` | 1,977 | 1,935 | 42: all that return early |
 
+The passes that decide or refuse say the same as the original for every one of its inputs: 1,975 that come as far as the scopes, and 1,994 for the four that look at hooks, calls and JSX, with the same places in the source. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
+
 In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler in the pass before. On the graphs that come from our own `lower`, `lake exe react-compiler-check flow <directory>` runs the ten passes that need no blocks one after the other, and counts what the check refuses: nothing, for 2,978 functions of the same inputs.
 
 ### Blocks: what changes, and what depends on what
@@ -128,7 +132,7 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
+| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
 | FR2 | `theorem ReactCompiler.Blocks.safe`: a tree whose blocks are fine (`ReactCompiler.Blocks.Fine`) is safe when it remembers them, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on); TODO `theorem ReactCompiler.Blocks.check_sound` (what the check accepts is fine) | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |

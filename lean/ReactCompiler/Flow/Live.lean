@@ -11,18 +11,9 @@ namespace ReactCompiler
 
 open Std (TreeMap TreeSet)
 
-/-- The variables that an instruction reads. -/
-def Action.reads {Op : Type} : Action Op → List Place
-  | .load y | .store _ _ y => [y]
-  | .declare _ _ => []
-  | .op _ args _ _ => args
-
 namespace Graph
 
 variable {Op Ask : Type}
-
-/-- The variables that an instruction writes. -/
-def Instr.writes (i : Instr Op) : List Place := i.lvalue :: i.action.targets
 
 /-- For each block: what matters at its beginning, after its phis. -/
 abbrev Live := TreeMap Nat (TreeSet Nat)
