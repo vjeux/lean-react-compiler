@@ -369,6 +369,30 @@ theorem stands_replaces {ns : List (Note mem (Tree.form M))} {κ : Marks mem} {h
       obtain ⟨fp, hfp', rfl⟩ := List.mem_map.1 hfp
       exact hi.alone hh fp hfp'
 
+/-- All of it still holds when objects of the call on top are replaced by what an earlier run of a block has made. -/
+theorem right_replaces {g : M.Going} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (hz : Right P G role render F g ((⟨.function f₁ p₁ w, b₁⟩, o), ℓ) ns) {r : Ran M} (hr : r ∈ ℓ)
+    (hσ : ∀ t, σ t ≠ t → r.New mem (σ t)) :
+    Right P G role render F g ((⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs), ℓ) ns := by
+  have hstep : After P (⟨.function f₁ p₁ w, b₁⟩, o) (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) := .more .here (.reuses hc h)
+  refine ⟨.reuses hz.told hc h, layered_map σ true b₁ hz.layered, whole_map hF (fun t ht => ?_) hz.whole, fun {k f} hl hf => ?_, fun r' hr' t ht => ?_, fun t ht => ?_, fun h' t ht => hz.there h' t ht⟩
+  · by_cases hs : σ t = t
+    · rw [hs]; exact ht
+    · exact hz.there f₁ _ (h.old t hs)
+  · have hl' : LayerAt k f (⟨.function f₁ p₁ w, b₁⟩ : Conf (Tree.form M)) := by
+      rcases hl with ⟨q, u, hq, hk⟩ | hl
+      · cases hq; exact .inl ⟨p₁, w, rfl, by simpa using hk⟩
+      · exact .inr (waits_map hl)
+    obtain ⟨κ, here, sites, n, p, hst⟩ := hz.stands hl' hf
+    obtain ⟨p', hst', _⟩ := stands_replaces hF hr₁ hc h hst
+    exact ⟨κ, here, sites, n, p', hst'⟩
+  · rcases hz.log r' hr' t ht with hf | ⟨κ, here, sites, n, f, p, k, i, hf, hst, hi, ho, hl⟩
+    · exact .inl (Fixed.later hf hstep)
+    · obtain ⟨p', hst', hp'⟩ := stands_replaces hF hr₁ hc h hst
+      exact .inr ⟨κ, here, sites, n, f, p', k, i, hf, hst', hi, ho.less (by rw [hp']; exact fun _ h => h), hl⟩
+  · rcases ht with ht | ⟨t', ht', rfl⟩
+    · exact hz.kept t ht
+    · exact ⟨r, hr, hσ t' ht'⟩
+
 end
 
 end
