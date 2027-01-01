@@ -14,7 +14,7 @@ open Tree Rules
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (F : Footing mem)
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem)
 
 /-- A render `n` of `f`, with `k` layers below it, is at `p`, or its instruction there is running. -/
 inductive Stands (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (k : Nat) :
@@ -69,7 +69,7 @@ theorem RegionOver.place {here : Site} {sites : List Site} {p : At M} {b : Nat} 
     b ∉ placeRegions here sites p ∨ b = 0 ∨ b = 1 := h.imp_left fun h => by rwa [left_runs hp] at h
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
   (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true)
 include hF K hcheck
 

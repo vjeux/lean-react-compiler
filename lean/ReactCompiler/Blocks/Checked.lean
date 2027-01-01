@@ -13,11 +13,6 @@ open Tree Rules
 
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
-theorem goes_one {n : Nat} {x y z : Conf (Tree.form M) × Past mem} (h : Goes mem P n x y) (h' : Goes mem P n x z) : y = z := by
-  induction h with
-  | here => cases h'; rfl
-  | next h _ ih => cases h' with
-    | next h₁ h₂ => rw [h] at h₁; cases h₁; exact ih h₂
 
 theorem after_has (hF : F.Lawful) {x y : State (F := Tree.form M) mem} (h : After P x y) {t : mem.Ref} (ht : mem.Has (x.1.world mem) t) : mem.Has (y.1.world mem) t := by
   induction h with
@@ -35,7 +30,7 @@ theorem after_has (hF : F.Lawful) {x y : State (F := Tree.form M) mem} (h : Afte
       · rw [h.replaced t hσ]; exact ih
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
   (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = [])
 include hF K hcheck hplain
 
@@ -186,12 +181,12 @@ theorem block_instr {f : M.Fn} {s : Scope M.Ask} {body rest : List (Stmt M.Op M.
 
 /-- spec 002 FR2: a program whose renders the check accepts, with any guides, and which keeps the Rules of React, is fine: each of its blocks can be skipped when the variables that it
 depends on are the same. Functions that are no renders have no blocks. -/
-theorem check_sound {near : M.World → M.World → Prop} (hwhole : F.whole g) : Fine P F near g := by
+theorem check_sound (hwhole : F.whole g) : Fine P F g := by
   have hright {z : Track mem} (hl : Later P ((⟨.instr g, []⟩, .none mem), []) z) : ∃ ns, Right P G role render F g z ns := by
     obtain ⟨ns, h, _⟩ := right_later hF K hcheck hplain (right_start hwhole) hl
     exact ⟨ns, h⟩
   refine ⟨fun {f s body rest around vars w below o ℓ n c g'} hl hs hc => ?_, fun hl hs hc hcall => ?_, fun hl hs hc hn => ?_, fun {f s body rest around vars w below o ℓ c cs n vars' w' o'} hl hc hs hg => ?_,
-    fun {f s body rest around vars w below o ℓ c cs r} hl hc hr hrf hrs hnear hdeps => ?_, fun {f s body rest around vars w below o ℓ} hl => ?_⟩
+    fun {f s body rest around vars w below o ℓ c cs r} hl hc hr hrf hrs hdeps => ?_, fun {f s body rest around vars w below o ℓ} hl => ?_⟩
   · obtain ⟨ns₀, h⟩ := hright hl
     obtain ⟨κ₀, n₀, hfixed, hsince, x, ns, κ, m, p, vs, w₀, y, hnow, hworld, hworks, hyw, hm, hhas, hown, hmine, hhas', hholds, hclosed, hgiven⟩ := block_instr hF K hcheck hplain h hs hc
     have hsteady := fun {t : mem.Ref} (ht : Settled P G role render F (begins f s body rest around vars w below, o) ns₀ t) => settled_steady hF K hcheck hplain h ht
@@ -270,12 +265,13 @@ theorem check_sound {near : M.World → M.World → Prop} (hwhole : F.whole g) :
       · exact List.mem_append_left _ hx
       · exact List.mem_append_right _ (hr x hx)
 
-/-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do. -/
-theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) {near : M.World → M.World → Prop} (htrans : ∀ {u v w}, near u v → near v w → near u w)
-    (halike : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → near u' w' → near u w) (hwhole : F.whole g) : Safe mem L g P (remembering near Eq P) :=
+/-- spec 001 FR2: what the check accepts is safe when it remembers its blocks, in any language whose objects keep to these laws, and whatever React does with the caches that it may do.
+React takes worlds that are alike for the same. -/
+theorem check_safe {L : Likeness M} (hL : L.Lawful) (hS : L.Sweeps mem) (hnear : ∀ {m n u u' w w'}, L.world m u u' → L.world n w w' → (R.near u w ↔ R.near u' w')) (hwhole : F.whole g) :
+    Safe mem L g P (remembering R P Eq) :=
   safe hL hF hS ⟨fun f => (Classical.em (render f)).elim (fun hf => (check_holds hcheck hf).1) fun hf => stmts_plain _ (hplain f hf),
-    fun f => (Classical.em (render f)).elim (fun hf => (check_holds hcheck hf).2.1.1) fun hf => by rw [hplain f hf]; exact List.nodup_nil, htrans, halike⟩
-    (check_sound hF K hcheck hplain hwhole) hwhole
+    fun f => (Classical.em (render f)).elim (fun hf => (check_holds hcheck hf).2.1.1) fun hf => by rw [hplain f hf]; exact List.nodup_nil⟩
+    (check_sound hF K hcheck hplain hwhole) (fun f ha => Classical.byContradiction fun hf => asks_blocks.1 ha (hplain f hf)) hnear ⟨K .called, K .order⟩ hwhole
 
 end
 

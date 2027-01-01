@@ -119,7 +119,7 @@ theorem layer_before {k : Nat} {f : M.Fn} {c c' : Conf (Tree.form M)} (hs : Writ
   | ends _ hb => exact .inl (back hb h)
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop) (F : Footing mem) (g : M.Going)
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool) (F : Footing mem) (g : M.Going)
 
 /-- Nobody changes this object from here on: that is known, or it was made by a region of a render that is still running, and the region is over. -/
 def Settled (x : State (F := Tree.form M) mem) (ns : List (Note mem (Tree.form M))) (t : mem.Ref) : Prop :=
@@ -143,7 +143,7 @@ structure Right (z : Track mem) (ns : List (Note mem (Tree.form M))) : Prop wher
 end
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {R : React M} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render R g)
   (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true)
 include hF K hcheck
 
@@ -374,7 +374,7 @@ theorem whole_map (hF : F.Lawful) {f : M.Fn} {p : At M} {w : M.World} {b : List 
     exact this hb
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} (hF : F.Lawful)
   {f₁ : M.Fn} {p₁ : At M} {w : M.World} {b₁ : List (Layer (Tree.form M))} {o : Past mem} {c : Call mem} {cs : List (Call mem)} (hr₁ : render f₁) (hc : o.calls = c :: cs)
   (h : o.Replaces σ c f₁ w w)
 include hF hr₁ hc h

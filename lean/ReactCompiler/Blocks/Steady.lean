@@ -106,7 +106,7 @@ def dependsOn (s : Scope M.Ask) : List Nat := s.dependencies.map (·.place.decl)
 
 
 /-- What has to hold of a program that is used by `g`, so that its blocks can be skipped. -/
-structure Fine (F : Footing mem) (near : M.World → M.World → Prop) (g : M.Going) : Prop where
+structure Fine (F : Footing mem) (g : M.Going) : Prop where
   /-- The instructions of a block look only at objects that nobody changes any more, and at what the block has made. -/
   sees : ∀ {f s body rest around vars w below o ℓ n c g'}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →
     Steps P n (bodyStart f body vars w) c → c.now = .instr g' →
@@ -124,7 +124,7 @@ structure Fine (F : Footing mem) (near : M.World → M.World → Prop) (g : M.Go
     (∀ t, mem.New w w' t → Steady P ((ends f s rest around vars' w' below, o'), ℓ ++ [⟨f, s, body, c.began, vars, w, vars', w'⟩]) t) ∧ mem.rest w' = mem.rest w
   /-- What a block reads and didn't get as a dependency is the same each time, and so is who is running. -/
   same : ∀ {f s body rest around vars w below o ℓ c cs r}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) → o.calls = c :: cs →
-    r ∈ ℓ → r.f = f → r.scope = s → (near r.call c.began ∨ r.call = c.began) → (∀ x ∈ dependsOn s, r.vars x = vars x) →
+    r ∈ ℓ → r.f = f → r.scope = s → (∀ x ∈ dependsOn s, r.vars x = vars x) →
     (∀ x ∈ blockReads s body, r.vars x = vars x) ∧ F.meets id (mem.rest r.world) (mem.rest w)
   /-- Its dependencies are variables that it doesn't write, and the variables that it writes and that are read after it are its outputs. -/
   code : ∀ {f s body rest around vars w below o ℓ}, Later P ((⟨.instr g, []⟩, .none mem), []) ((begins f s body rest around vars w below, o), ℓ) →

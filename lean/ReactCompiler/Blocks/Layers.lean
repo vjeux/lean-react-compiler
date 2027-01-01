@@ -71,7 +71,7 @@ def roleAt (role : M.Fn → Action M.Op → Role) (f : M.Fn) : At M → Role
   | _ => .reads
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Prop)
+variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool)
 
 /-- The block with this number isn't to come any more. -/
 def Begun (p : At M) (b : Nat) : Prop := ∀ b' ∈ blocksAt p, b'.1.id ≠ b
@@ -149,7 +149,7 @@ theorem PlaceOK.map_same {G : Guide} {role : Action M.Op → Role} {blocks all :
   rw [hv, hn]
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful)
+variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} (hF : F.Lawful)
 include hF
 
 /-- An instruction begins. -/
@@ -220,7 +220,7 @@ def isFunction : Now (Tree.form M) → Bool
   | .instr _ => false
 
 /-- What an instruction of a render has done up to the world `w'`. -/
-structure Went (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
+structure Went (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
     (vs : List M.Value) (w₀ : M.World) (y : State (F := Tree.form M) mem) (o : Past mem) (w' : M.World) : Prop where
   stays : mem.Stays (Given κ w₀ vs) w₀ w'
   has : ∀ t, mem.Has w₀ t → mem.Has w' t
@@ -231,7 +231,7 @@ structure Went (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn
   given : roleAt role f p = .shows ∨ roleAt role f p = .hook → ∀ t, n.own t → Reach mem w₀ vs t → Fixed P y t
 
 /-- What has come of it when it has ended with `e`. -/
-structure Ended (P : Program (Tree.form M)) (render : M.Fn → Prop) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
+structure Ended (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.Fn → Action M.Op → Role) (κ : Marks mem) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M)
     (vs : List M.Value) (w₀ : M.World) (y : State (F := Tree.form M) mem) (o : Past mem) (e : End M.Value) (w' : M.World) : Prop extends
     Went P render role κ n f p vs w₀ y o w' where
   value : Only mem.onValue (with_ mem (Given κ w₀ vs) w₀ w') e.val
