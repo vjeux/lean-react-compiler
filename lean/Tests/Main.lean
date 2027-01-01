@@ -7,6 +7,7 @@ import Tests.Roles
 import Tests.Needs
 import Tests.Original.Main
 import Tests.Converted
+import Tests.Functions
 import Tests.Runs
 
 /-!
@@ -17,6 +18,7 @@ import Tests.Runs
 - `lake exe react-compiler-check print <file.js>` prints a script with the functions that come out.
 - `lake exe react-compiler-check random <first> <count>` does the same as `runs` with functions that are made by chance. Each has a number, and the same number gives the same function.
 - `lake exe react-compiler-check components <first> <count>` renders components that are made by chance, as they are and with the blocks that they remember. `component <number>` prints one of them.
+- `lake exe react-compiler-check functions <file.js>` compares the function objects that the function `all` of a script makes as text and as a graph (`Tests/Functions.lean`).
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
 - `lake exe react-compiler-check flow <directory>` runs the passes of control flow on all of these, and counts what the check refuses.
 - `lake exe react-compiler-check blocks <directory>` runs all passes on them, and counts the blocks that a function can remember, and why it can't remember others. With the beginning of a
@@ -76,6 +78,7 @@ def main (args : List String) : IO UInt32 := do
   | ["flow", dir] => Passes.main dir
   | "roles" :: "random" :: [first, count] => Roles.random (first.toNat?.getD 0) (count.toNat?.getD 0)
   | "roles" :: files => Roles.main files
+  | ["functions", file] => Functions.main file
   | ["blocks", dir] => Blocks.main dir
   | ["needs", dir] => Needs.main dir
   | ["blocks", dir, name] => Blocks.main dir (some name)

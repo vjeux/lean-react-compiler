@@ -238,7 +238,7 @@ theorem step_none (w : World S.M S.H) : S.meaning.step (w.running []) = .stops :
   · rw [step_eq h]
     show goOn (keeping w.store) S.P (w.running []) = .stops
     unfold goOn
-    cases isFull (w.running []) <;> rfl
+    cases isFull (w.running []) || !isSettled S.P (w.running []) <;> rfl
   · exact step_stops h
 
 /-- What `known` says is so, for all worlds that are alike in any way in which a constant is like itself (spec 002 FR1). -/

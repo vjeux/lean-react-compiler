@@ -126,7 +126,7 @@ theorem still_knows (σ : M.Store) : (still : Filling M.toSorts).Knows (keeping 
 /-- spec 002 FR3: where a step goes on that leaves out what the cells keep to themselves, it's the machine's own step. -/
 theorem goOn_keeping {P : Machine.Program} (plain : IsPlain P) {σ : M.Store} {c : Config M H} (h : goOn (keeping σ) P c ≠ .stops) : goOn (keeping σ) P c = goOn .nothing P c := by
   unfold goOn at h ⊢
-  cases hf : isFull c with
+  cases hf : isFull c || !isSettled P c with
   | true => rfl
   | false =>
     rw [hf] at h

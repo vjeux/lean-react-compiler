@@ -1,3 +1,4 @@
+import Facts.Ending
 import ReactCompiler.Code.Begins
 import ReactCompiler.Code.Goes
 import ReactCompiler.Safe
@@ -239,13 +240,37 @@ theorem Moved.world {c d : Config S.M S.H} (h : S.Moved F c d) : S.Shifted F (wo
 theorem Moved.activations {c d : Config S.M S.H} (h : S.Moved F c d) (hF : F.Pure) : Moves F c.frames d.frames :=
   Eq.trans h.frames (List.map_congr_left fun f _ => (onFrame_eq hF f).symm)
 
+/-- The activations settle the same questions wherever the objects are. -/
+theorem isSettled_moves {c d : Config S.M S.H} (h : d.frames = c.frames.map F.frame) : isSettled S.P d = isSettled S.P c := by
+  have sort : ∀ fs : List (Frame S.M.toSorts), hasSort (fs.map F.frame) = hasSort fs := by
+    intro fs
+    induction fs with
+    | nil => rfl
+    | cons f fs ih => cases f with
+      | resumed => exact ih
+      | alg a pc L d => cases fs with
+        | nil => rfl
+        | cons g fs => cases g with
+          | resumed => exact ih
+          | alg b pc' L' d' => exact congrArg (Nat.beq a n%"SortIndexedProperties" || ·) ih
+  have all (fs : List (Frame S.M.toSorts)) (q : Asked) : settles (fs.map F.frame) q = settles fs q := by
+    cases q with
+    | operator | strictEval => cases fs <;> rfl
+    | directEval => unfold settles; rw [List.length_map]
+    | sorted | copied => exact sort fs
+    | _ => rfl
+  unfold isSettled
+  congr 1
+  funext q
+  rw [Exact.nextAsks_under h q, h, ← List.map_drop, all]
+
 theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn .nothing S.P c ≠ .stops) (hd : goOn .nothing S.P d ≠ .stops) :
     Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn .nothing S.P c) (goOn .nothing S.P d) := by
   have full : isFull d = isFull c := by
     unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (by cases c.context with | nil => rfl | cons r cx => exact clear_none _)]
   unfold goOn at hc hd ⊢
-  rw [full] at hd ⊢
-  cases hf : isFull c with
+  rw [full, isSettled_moves h.frames] at hd ⊢
+  cases hf : isFull c || !isSettled S.P c with
   | true => rw [hf] at hc; exact absurd rfl hc
   | false =>
     rw [hf] at hc hd
@@ -318,8 +343,9 @@ theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : 
           cases hl : local? L 1 with
           | list l =>
             rw [hl] at hc
-            simp only [Option.map_some, Filling.val, Called.on, hk.elems l hs, ← List.map_append, anyOdd_moves hk hF hs] at hc ⊢
-            cases hb : (q.captured ++ S.M.elems σ l).any (isOdd σ) with
+            have running : isRunning n%"ParseJSON" (.alg a pc (F.locals L) n :: fs.map F.frame) = isRunning n%"ParseJSON" (.alg a pc L n :: fs) := isRunning_eq (F := F) _ (.alg a pc L n :: fs)
+            simp only [Option.map_some, Filling.val, Called.on, hk.elems l hs, ← List.map_append, anyOdd_moves hk hF hs, running] at hc ⊢
+            cases hb : (q.captured ++ S.M.elems σ l).any (isOdd σ) || isRunning n%"ParseJSON" (.alg a pc L n :: fs) with
             | true => rw [hb] at hc; exact absurd rfl hc
             | false => exact .calls (List.map_congr_left fun v _ => (onVal_eq hF v).symm) h.world
           | _ => rw [hl] at hc; exact absurd rfl hc

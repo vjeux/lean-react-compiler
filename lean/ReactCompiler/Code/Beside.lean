@@ -40,6 +40,62 @@ theorem Hides.later (h : Hides F σ) {σ' : M.Store} (k : ∀ r, isOwn σ r = tr
 
 end
 
+/-! ## What waits below makes no difference -/
+
+section
+variable {M : Model} {P : Machine.Program} {below : List (Frame M.toSorts)}
+
+theorem isSortingFor_over (of : Name → Bool) : ∀ fs : List (Frame M.toSorts), hasSort fs = true → isSortingFor of (fs ++ below) = isSortingFor of fs
+  | .alg a pc L d :: .alg b pc' L' d' :: fs, h => by
+    show (match Nat.beq a n%"SortIndexedProperties" with | true => of b | false => isSortingFor of (.alg b pc' L' d' :: fs ++ below)) =
+      match Nat.beq a n%"SortIndexedProperties" with | true => of b | false => isSortingFor of (.alg b pc' L' d' :: fs)
+    have h : (Nat.beq a n%"SortIndexedProperties" || hasSort (.alg b pc' L' d' :: fs)) = true := h
+    cases ha : Nat.beq a n%"SortIndexedProperties" with
+    | true => rfl
+    | false => rw [ha] at h; exact isSortingFor_over of (.alg b pc' L' d' :: fs) h
+  | .alg a pc L d :: .resumed c d' :: fs, h => isSortingFor_over of (.resumed c d' :: fs) h
+  | .resumed c d :: f :: fs, h => isSortingFor_over of (f :: fs) h
+  | [.alg ..], h | [.resumed ..], h | [], h => by cases h
+
+/-- A question that the activations of an instruction settle has the same answer with others below them. -/
+theorem settles_sees (hj : isRunning n%"ParseJSON" below = false) {fs : List (Frame M.toSorts)} : ∀ {q : Asked}, settles fs q = true → Sees P fs P (fs ++ below) q
+  | .node, _ => fun _ => node_over
+  | .json, _ => by
+    show isRunning _ (fs ++ below) = isRunning _ fs
+    induction fs with
+    | nil => exact hj
+    | cons f fs ih => cases f with
+      | resumed => exact ih rfl
+      | alg a pc L d => rw [List.cons_append]; unfold isRunning; rw [ih rfl]
+  | .operator, h => fun _ _ => by cases fs with
+    | nil => cases h
+    | cons f _ => cases f <;> rfl
+  | .strictEval, h => by cases fs with
+    | nil => cases h
+    | cons => rfl
+  | .directEval, h => by
+    rcases fs with _ | ⟨f, _ | ⟨g, fs⟩⟩
+    · cases h
+    · cases h
+    · cases f <;> rfl
+  | .sorted, h | .copied, h => isSortingFor_over _ fs h
+  | .joined, h | .caught, h | .garbage, h => by cases h
+
+theorem settled_sees (hj : isRunning n%"ParseJSON" below = false) {H : HostOps M} {c : Config M H} (h : isSettled P c = true) (q : Asked) (hq : nextAsks P c q = true) :
+    Sees P (c.frames.drop 1) P (onto (returnsTo c.frames 0) below (c.frames.drop 1)) q := by
+  have e : onto (returnsTo c.frames 0) below (c.frames.drop 1) = c.frames.drop 1 ++ below := by
+    rcases c.frames with _ | ⟨f, _ | ⟨g, fs⟩⟩
+    · rfl
+    · rfl
+    · have same : returnsTo (f :: g :: fs) 0 = returnsTo (g :: fs) 0 := by cases f <;> cases g <;> rfl
+      rw [same]; exact onto_over below (g :: fs)
+  rw [e]
+  have h := List.all_eq_true.1 h q (by cases q <;> decide)
+  rw [hq] at h
+  exact settles_sees hj h
+
+end
+
 namespace Setting
 
 variable {S : Setting} {F : Filling S.M.toSorts} {HR : Nat → Nat → S.H.State → S.H.State → Prop}
@@ -53,18 +109,21 @@ inductive Beside (F : Filling S.M.toSorts) (HR : Nat → Nat → S.H.State → S
   | ends {v : Value S.M} {w : World S.M S.H} {t : Config S.M S.H} (h : ∀ fs, Under F (S.moved F) HR (w.running fs) ⟨fs.map F.frame, t.context, t.agent, t.store, t.host, t.steps⟩) :
       Beside F HR below to (.ends (.value v) w) (returnValue to below t.context t.agent t.host t.steps (F.val v) t.store)
 
-/-- spec 002 FR3: outside of the functions, where the instruction of a graph goes on, a text in which the same is going on does the same, whatever waits below and isn't asked. -/
+/-- spec 002 FR3: outside of the functions, where the instruction of a graph goes on, a text in which the same is going on does the same, whatever waits below. Only JSON.parse can't be among
+that, and it isn't: `go` calls no function from there. -/
 theorem outside {c t : Config S.M S.H} (hF : Hides F c.store) (host : HostGoes S.H S.H (fun _ _ => Eq) F (S.moved F) HR) (lasts : Facts.GoesOn HR) (ht : Under F (S.moved F) HR c t)
-    (hc : goOn (keeping c.store) S.P c ≠ .stops) {below : List (Frame S.M.toSorts)} (hq : ∀ q, nextAsks S.P t q = true → quietAbout S.P below q = true) :
+    (hc : goOn (keeping c.store) S.P c ≠ .stops) {below : List (Frame S.M.toSorts)} (hj : isRunning n%"ParseJSON" below = false) :
     Beside F HR below (returnsTo t.frames 0) (goOn (keeping c.store) S.P c) (Machine.step S.P S.H (t.over below)) := by
   unfold goOn at hc ⊢
-  cases hf : isFull c with
+  cases hf : isFull c || !isSettled S.P c with
   | true => rw [hf] at hc; exact absurd rfl hc
   | false =>
   rw [hf] at hc
   simp only at hc ⊢
   have goes := step_goes S.P (S.fills F) hF.knows host lasts ht fun e => by rw [hF.both] at e; cases e
-  have over := step_over (below := below) hq
+  have settled : isSettled S.P t = true := by rw [isSettled_moves ht.frames]; simpa using (Bool.or_eq_false_iff.1 hf).2
+  have over := step_seen (below := below) (.refl S.P) (c := t) (returnsTo t.frames 0) (settled_sees hj settled)
+  rw [t.onto_over] at over
   cases hx : (keeping c.store).step S.P S.H c with
   | next x =>
     obtain ⟨t', e, hu⟩ := goes.next _ hx
@@ -89,6 +148,28 @@ theorem outside {c t : Config S.M S.H} (hF : Hides F c.store) (host : HostGoes S
       · exact .inl ⟨h₁, by rw [h, h₂]; rfl⟩
       · exact .inr ⟨d, t'', h₁, by rw [h, h₂, Option.map_some, ← hd ch t'' h₂, Config.onto_over], hu', hd ch t'' h₂⟩
   | stop => rw [hx] at hc; exact absurd rfl hc
+
+variable (S) in
+/-- The instruction of a graph goes some steps outside of the functions, and what belongs to a function still does after each. -/
+inductive Walks : Config S.M S.H → Config S.M S.H → Prop where
+  | here {c} : Walks c c
+  | next {c c' d} (h : goOn (keeping c.store) S.P c = .next c') (own : ∀ r, isOwn c.store r = true → isOwn c'.store r = true) (hr : Walks c' d) : Walks c d
+
+/-- spec 002 FR3: as far as the instruction of a graph goes outside of the functions, a text in which the same is going on comes, too. -/
+theorem walks_beside (host : HostGoes S.H S.H (fun _ _ => Eq) F (S.moved F) HR) (lasts : Facts.GoesOn HR) {below : List (Frame S.M.toSorts)} (hj : isRunning n%"ParseJSON" below = false)
+    {c d : Config S.M S.H} (h : S.Walks c d) : ∀ {t : Config S.M S.H}, Hides F c.store → Under F (S.moved F) HR c t →
+    ∃ t', Facts.Comes S.P S.H (t.over below) (t'.over below) ∧ Hides F d.store ∧ Under F (S.moved F) HR d t' ∧ returnsTo t'.frames 0 = returnsTo t.frames 0 := by
+  induction h with
+  | here => exact fun hF ht => ⟨_, .here, hF, ht, rfl⟩
+  | next h own _ ih =>
+    intro t hF ht
+    have := outside hF host lasts ht (by rw [h]; exact nofun) hj
+    rw [h] at this
+    generalize hs : Machine.step S.P S.H (t.over below) = y at this
+    cases this with
+    | next hu hd =>
+      obtain ⟨t', hr, hF', hu', hd'⟩ := ih (hF.later own) hu
+      exact ⟨t', .next hs hr, hF', hu', hd'.trans hd⟩
 
 end Setting
 
