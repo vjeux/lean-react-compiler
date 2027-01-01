@@ -3,8 +3,8 @@ import ReactCompiler.Follow
 /-!
 # When a new function goes along with an old one
 
-`Follows` is for passes that run the same instructions in the same worlds. Here the two may differ in more: one of them can have an instruction that the other one doesn't have, or another
-one that does the same, or one that never throws and has lost its handler for that; and there can be garbage in the one world that isn't in the other one.
+Two functions that do the same can differ in where they go and what their variables are. One of them can also have an instruction that the other one doesn't have, or another one that does the
+same, or one that never throws and has lost its handler for that; and there can be garbage in the one world that isn't in the other one.
 
 `Simulates` says it of two functions, by what they do at a place and in a world. `Simulates.covers` is about whole programs, in which objects are reused. What a reuse in the new program is
 in the old one is up to the likeness, and `Recalls` says what it has to do for that. Without objects nothing is reused, and that gives `Simulates.same`.
@@ -13,66 +13,6 @@ in the old one is up to the likeness, and `Recalls` says what it has to do for t
 namespace ReactCompiler
 
 variable {M : Meaning}
-
-/-! ## States that go together -/
-
-/-- As `Covers.of_states`, when how long the second one can go on belongs to the pair of states. -/
-theorem Covers.of_ranks {L : Likeness M} {g : M.Going} {A B : Runs M} {α : Type} {less : α → α → Prop} (wf : WellFounded less) (At : α → A.State → B.State → Prop)
-    (start : ∃ r, At r (A.start g) (B.start g))
-    (next : ∀ {r a b b'}, At r a b → B.next b b' → (∃ a' r', A.Plus a a' ∧ At r' a' b') ∨ (∃ r', less r' r ∧ At r' a b') ∨ A.MayStop a)
-    (shows : ∀ {r a b s}, At r a b → B.Shows b s → (∃ a' m s', A.Star a a' ∧ A.Shows a' s' ∧ L.Sees m s' s) ∨ A.MayStop a)
-    (gets : ∀ {r a b h x b'}, At r a b → B.waits b h → B.gets b x b' →
-      (∃ a₁ g' m a' r', A.Star a a₁ ∧ A.waits a₁ g' ∧ L.asks m g' h ∧ A.gets a₁ x a' ∧ At r' a' b') ∨ A.MayStop a)
-    (stops : ∀ {r a b}, At r a b → B.stops b → A.MayStop a) : Covers L g A B := by
-  have unknown {t t' a} (ht : Heard L t' t) (ha : A.To (A.start g) t' a) (hs : A.MayStop a) : A.Unknown L g t := by
-    obtain ⟨u, hu, hs⟩ := hs
-    exact ⟨t, [], t', u, (List.append_nil t).symm, ht, by simpa using ha.trans hu.to, hs⟩
-  -- along a run of the second one
-  have along : ∀ {b t b'}, B.To b t b' → ∀ {r t₀ t₀' a}, Heard L t₀' t₀ → A.To (A.start g) t₀' a → At r a b →
-      (∃ r' t' a', Heard L t' (t₀ ++ t) ∧ A.To (A.start g) t' a' ∧ At r' a' b') ∨ A.Unknown L g (t₀ ++ t) := by
-    intro b t b' h
-    induction h with
-    | here => intro r t₀ t₀' a ht ha hab; exact .inl ⟨r, t₀', a, by simpa using ht, ha, hab⟩
-    | @next s s' t u h _ ih =>
-      intro r t₀ t₀' a ht ha hab
-      rcases next hab h with ⟨a', _, hp, hab'⟩ | ⟨_, _, hab'⟩ | hs
-      · exact ih ht (by simpa using ha.trans hp.star.to) hab'
-      · exact ih ht ha hab'
-      · exact .inr ((unknown ht ha hs).more t)
-    | @gets s h x s' t u hw hg _ ih =>
-      intro r t₀ t₀' a ht ha hab
-      rcases gets hab hw hg with ⟨a₁, g', m, a', _, hr, hw', hm, hg', hab'⟩ | hs
-      · have := ih (t₀ := t₀ ++ [(h, x)]) (t₀' := t₀' ++ [(g', x)]) (Pairs.append ht (.cons ⟨⟨m, hm⟩, rfl⟩ .nil)) (ha.trans (by simpa using hr.to.trans (.gets hw' hg' .here))) hab'
-        simpa using this
-      · exact .inr ((unknown ht ha hs).more _)
-  have along {t b} (h : B.To (B.start g) t b) : (∃ r t' a, Heard L t' t ∧ A.To (A.start g) t' a ∧ At r a b) ∨ A.Unknown L g t := along h .nil .here start.choose_spec
-  refine ⟨fun h hs => ?_, fun h hf => ?_, fun h hs => ?_⟩
-  · rcases along h with ⟨r, t', a, ht, ha, hab⟩ | hu
-    · rcases shows hab hs with ⟨a', m, s', hr, hs', hm⟩ | hs
-      · exact .inl ⟨t', a', m, s', ht, by simpa using ha.trans hr.to, hs', hm⟩
-      · exact .inr (unknown ht ha hs)
-    · exact .inr hu
-  · rcases along h with ⟨r, t', a, ht, ha, hab⟩ | hu
-    · obtain ⟨f, rfl, hf⟩ := hf
-      by_cases hs : ∃ a', A.Star a a' ∧ A.MayStop a'
-      · obtain ⟨a', hr, hs⟩ := hs
-        exact .inr (unknown ht ha (hr.mayStop hs))
-      · refine .inl ⟨t', a, ht, ha, .of_states (S := fun x => A.Star a x ∧ ∃ n r, At r x (f n)) ?_ ⟨.here, 0, r, hab⟩⟩
-        rintro x ⟨hr, n, r, hx⟩
-        have : ∀ r n, At r x (f n) → ∃ y, A.Plus x y ∧ A.Star a y ∧ ∃ n r, At r y (f n) := by
-          intro r
-          induction r using wf.induction with
-          | _ r ih =>
-            intro n hx
-            rcases next hx (hf n) with ⟨y, _, hp, hy⟩ | ⟨r', hl, hy⟩ | hs'
-            · exact ⟨y, hp, hr.trans hp.star, n + 1, _, hy⟩
-            · exact ih r' hl (n + 1) hy
-            · exact absurd ⟨x, hr, hs'⟩ hs
-        exact this r n hx
-    · exact .inr hu
-  · rcases along h with ⟨r, t', a, ht, ha, hab⟩ | hu
-    · exact unknown ht ha (stops hab hs)
-    · exact hu
 
 /-! ## What both remember of their objects -/
 
@@ -805,8 +745,8 @@ end
 theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Program F} {Q : Program G} (h : M.World → False) : Same L P Q := by
   refine .of_covers hL fun g => ?_
   obtain ⟨m, hg⟩ := hL.self g
-  refine .of_states (A := plain P) (B := plain Q) (fun a b => ∃ m g h, a = ⟨.instr g, []⟩ ∧ b = ⟨.instr h, []⟩ ∧ L.going m g h) (fun _ => 0) ⟨m, g, g, rfl, rfl, hg⟩ ?_ ?_ ?_ ?_
-  · rintro _ _ b' ⟨m, g, g', rfl, rfl, hg⟩ hn
+  refine .of_ranks (A := plain P) (B := plain Q) emptyWf.wf (fun (_ : Unit) a b => ∃ m g h, a = ⟨.instr g, []⟩ ∧ b = ⟨.instr h, []⟩ ∧ L.going m g h) ⟨(), m, g, g, rfl, rfl, hg⟩ ?_ ?_ ?_ ?_
+  · rintro _ _ _ b' ⟨m, g, g', rfl, rfl, hg⟩ hn
     have hs := hL.step hg
     generalize hx : M.step g = x at hs
     generalize hy : M.step g' = y at hs
@@ -815,12 +755,12 @@ theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Progr
       have hn : step Q _ = _ := hn
       simp only [step, hy] at hn
       cases hn
-      exact .inl ⟨_, ⟨_, show step P _ = _ by simp only [step, hx], .here⟩, _, _, _, rfl, rfl, hg'⟩
+      exact .inl ⟨_, (), ⟨_, show step P _ = _ by simp only [step, hx], .here⟩, _, _, _, rfl, rfl, hg'⟩
     | needs => have hn : step Q _ = _ := hn; simp only [step, hy] at hn; cases hn
     | calls _ _ hw => exact (h ‹_›).elim
     | ends _ _ hw => exact (h ‹_›).elim
     | stops => exact .inr (.inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩)
-  · rintro _ _ s ⟨m, g, g', rfl, rfl, hg⟩ hs
+  · rintro _ _ _ s ⟨m, g, g', rfl, rfl, hg⟩ hs
     have hst := hL.step hg
     generalize hx : M.step g = x at hst
     generalize hy : M.step g' = y at hst
@@ -836,7 +776,7 @@ theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Progr
       | next => simp only [step, hy] at hk; cases hk
       | calls | ends => exact (h ‹_›).elim
       | stops => exact .inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
-  · rintro _ _ g'' x b' ⟨m, g, g', rfl, rfl, hg⟩ hw hgets
+  · rintro _ _ _ g'' x b' ⟨m, g, g', rfl, rfl, hg⟩ hw hgets
     have hst := hL.step hg
     generalize hx : M.step g = y at hst
     generalize hy : M.step g' = z at hst
@@ -853,12 +793,12 @@ theorem Same.no_world {L : Likeness M} (hL : L.Lawful) {F G : Form M} {P : Progr
       · dsimp only at hb
         rw [h₂] at hb
         cases hb
-        refine .inl ⟨_, g, m, ⟨.instr g₁, []⟩, .here, ⟨_, by simp only [step, hx]; rfl⟩, hL.going_asks hg, ⟨g, _, by simp only [step, hx]; rfl, ?_⟩, n, g₁, g₂, rfl, rfl, hg'⟩
+        refine .inl ⟨_, g, m, ⟨.instr g₁, []⟩, (), .here, ⟨_, by simp only [step, hx]; rfl⟩, hL.going_asks hg, ⟨g, _, by simp only [step, hx]; rfl, ?_⟩, n, g₁, g₂, rfl, rfl, hg'⟩
         rw [h₁]; rfl
     | next => simp only [step, hy] at hk; cases hk
     | calls | ends => exact (h ‹_›).elim
     | stops => exact .inr ⟨_, .here, show step P _ = _ by simp only [step, hx]⟩
-  · rintro _ _ ⟨m, g, g', rfl, rfl, hg⟩ hs
+  · rintro _ _ _ ⟨m, g, g', rfl, rfl, hg⟩ hs
     have hst := hL.step hg
     generalize hx : M.step g = y at hst
     generalize hy : M.step g' = z at hst
