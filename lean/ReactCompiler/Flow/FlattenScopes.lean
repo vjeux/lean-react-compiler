@@ -43,13 +43,13 @@ def Graph.Function.flattenScopesWithHooksOrUseHIR {Op Ask : Type} (isHook : Grap
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def flattenReactiveLoopsHIR (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.flattenReactiveLoopsHIR (P f))
+def flattenReactiveLoopsHIR (N : Knows M.Op M.Ask) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.flattenReactiveLoopsHIR (P f))
 
 /-- spec 002 FR1 -/
 theorem FlattenReactiveLoopsHIR.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (flattenReactiveLoopsHIR N P) :=
   Graph.checked_correct false hN P _
 
-def flattenScopesWithHooksOrUseHIR (N : Known M) (isHook : M.Fn → Graph.Instr M.Op → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
+def flattenScopesWithHooksOrUseHIR (N : Knows M.Op M.Ask) (isHook : M.Fn → Graph.Instr M.Op → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
   Graph.checked N false (P f) (Graph.Function.flattenScopesWithHooksOrUseHIR (isHook f) (P f))
 
 /-- spec 002 FR1 -/

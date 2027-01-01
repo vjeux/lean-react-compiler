@@ -76,6 +76,14 @@ def inr {b : G.Body} (h : c.Draws b) : c.Draws (F := F.either G) (.inr b) where
   map {p _} k hp := match p, hp with
     | .inr _, hp => h.map k hp
 
+theorem inl_roles {a : F.Body} {h : c.Draws a} {r : P → Rules.Role} {role : F.Place → Rules.Role} {role' : G.Place → Rules.Role} (hr : h.Roles r role) :
+    (h.inl (G := G)).Roles r (Sum.elim role role') := fun {p _} hp => match p, hp with
+  | .inl _, hp => hr hp
+
+theorem inr_roles {b : G.Body} {h : c.Draws b} {r : P → Rules.Role} {role : F.Place → Rules.Role} {role' : G.Place → Rules.Role} (hr : h.Roles r role') :
+    (h.inr (F := F)).Roles r (Sum.elim role role') := fun {p _} hp => match p, hp with
+  | .inr _, hp => hr hp
+
 end Chart.Draws
 
 end ReactCompiler

@@ -166,7 +166,7 @@ def Tree.Function.propagateEarlyReturns {Op Ask : Type} (flag : Flag Op Ask) (f 
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def propagateEarlyReturns (N : Known M) (flag : Flag M.Op M.Ask) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
+def propagateEarlyReturns (N : Knows M.Op M.Ask) (flag : Flag M.Op M.Ask) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
   Tree.checked N P fun _ f => f.propagateEarlyReturns flag
 
 /-- spec 002 FR1 -/

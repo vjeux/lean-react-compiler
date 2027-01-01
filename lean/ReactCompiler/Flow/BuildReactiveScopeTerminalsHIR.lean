@@ -109,7 +109,7 @@ section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
 /-- `scopes` gives the blocks of each function that are to be remembered. -/
-def buildReactiveScopeTerminalsHIR (N : Known M) (scopes : M.Fn → List (Scope M.Ask)) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
+def buildReactiveScopeTerminalsHIR (N : Knows M.Op M.Ask) (scopes : M.Fn → List (Scope M.Ask)) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
   Graph.checked N false (P f) (match Graph.Function.buildReactiveScopeTerminalsHIR (scopes f) (P f) with
     | .ok g => g
     | .error _ => P f)

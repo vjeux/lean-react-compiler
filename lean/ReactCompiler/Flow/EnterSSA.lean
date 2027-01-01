@@ -202,7 +202,7 @@ section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] [DecidableEq M.Fn]
 
 /-- A function of the source with those within it, `members`, of which it is the first one. -/
-def enterSSA (N : Known M) (nested : M.Op → Option M.Fn) (members : List M.Fn) (P : Program (Graph.form M)) : Program (Graph.form M) :=
+def enterSSA (N : Knows M.Op M.Ask) (nested : M.Op → Option M.Fn) (members : List M.Fn) (P : Program (Graph.form M)) : Program (Graph.form M) :=
   Graph.checkedFamily N false P (Family.enterSSA nested (members.map fun f => (f, P f)))
 
 /-- spec 002 FR1 -/

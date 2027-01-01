@@ -5,7 +5,7 @@ import ReactCompiler.Flow.MergeConsecutiveBlocks
 
 A block in which nothing can throw needs no handler (`PruneMaybeThrows.ts`). When no block needs a handler any more, no run comes to it, and it is left out with its `try`.
 
-Which instructions never throw is up to `Known.calm`. In the original it's every array and every object, also `[...a]`, which throws when `a` can't be iterated.
+Which instructions never throw is up to `Knows.calm`. In the original it's every array and every object, also `[...a]`, which throws when `a` can't be iterated.
 -/
 
 namespace ReactCompiler
@@ -45,7 +45,7 @@ def Graph.Function.pruneMaybeThrows {Op Ask : Type} (calm : Op → Bool) (f : Gr
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def pruneMaybeThrows (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.pruneMaybeThrows N.calm (P f))
+def pruneMaybeThrows (N : Knows M.Op M.Ask) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.pruneMaybeThrows N.calm (P f))
 
 /-- spec 002 FR1 -/
 theorem PruneMaybeThrows.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (pruneMaybeThrows N P) :=
