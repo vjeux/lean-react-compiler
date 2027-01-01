@@ -108,7 +108,7 @@ inductive Look where
   | getProperties (x : Place)
   /-- Writes the next element of `collection`, or the next name without one. The value says whether there is one. -/
   | advance (iterator : Place) (collection : Option Place) (target : Place)
-  | close (iterator : Place)
+  | close (iterator : Place) (collection : Option Place)
   | regExp
   | metaProperty
   | debugger
