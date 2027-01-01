@@ -120,14 +120,16 @@ def agrees (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.cha
 /-- The new function if it does the same, or else the old one. -/
 def checked (old new : Function M.Op M.Ask) : Function M.Op M.Ask := if agrees N drops old new then new else old
 
+theorem agrees_agrees {f g : Function M.Op M.Ask} (h : agrees N drops f g = true) : Agrees N (F := form M) (G := form M) f g := by
+  unfold agrees at h
+  split at h
+  · exact .checked f.draws g.draws _ h
+  · cases h
+
 theorem checked_agrees (old new : Function M.Op M.Ask) : Agrees N (F := form M) (G := form M) old (checked N drops old new) := by
   unfold checked
   split
-  · rename_i h
-    unfold agrees at h
-    split at h
-    · exact .checked old.draws new.draws _ h
-    · cases h
+  · rename_i h; exact agrees_agrees N drops h
   · exact .itself old.draws old.draws
 
 variable {N}

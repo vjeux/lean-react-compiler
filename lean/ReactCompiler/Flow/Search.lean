@@ -61,6 +61,9 @@ def drifts (s : State N P Q) : Bool := match c.act s.left with
 /-- Whether it's at an entry. -/
 def arrives (turned moved : Bool) (s : State N P Q) : Bool := turned && moved && h.head s.right && if h.ahead then !drifts c s else h.synced s.left s.right
 
+/-- The second one can compute this by itself. Its operands have to be known then, too, since a variable could have no value. -/
+def gives (N : Known M) (s : State N P Q) (op : M.Op) (args : List Nat) : Bool := (N.gives op (args.map s.facts.rightConst)).isSome && args.all fun y => (s.facts.rightConst y).isSome
+
 /-- Who goes on, when it's at no entry. -/
 def choose (turned moved : Bool) (s : State N P Q) : Step :=
   let a := c.act s.left
@@ -82,8 +85,11 @@ def choose (turned moved : Bool) (s : State N P Q) : Step :=
     | .goes _ => .right
     | .asks ask y _ _ => if asked (s.facts.rightConst y) ask then .right else if goes || drops then .left else .both
     | .runs op args y _ _ _ =>
-      if (N.gives op (args.map s.facts.rightConst)).isSome then .right
-      else if goes then .left
+      if gives N s op args then .right
+      else if goes then match a with
+        -- both give the same constant, but the operands aren't known
+        | .runs op' args' .. => if s.facts.fits op' args' op args then .both else .left
+        | _ => .left
       else match a with
         | .runs _ _ x _ _ _ => if drops && x != y then .left else .both
         | _ => .both

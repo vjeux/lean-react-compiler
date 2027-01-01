@@ -12,6 +12,7 @@ import ReactCompiler.Flow.RewriteInstructionKindsBasedOnReassignment
 import ReactCompiler.Flow.PruneUnusedLValues
 import ReactCompiler.Flow.ExtractScopeDeclarationsFromDestructuring
 import ReactCompiler.Flow.StabilizeBlockIds
+import ReactCompiler.Flow.Versions
 
 /-!
 # Wrong versions of the passes
@@ -453,6 +454,33 @@ def early : Tree.Function Op Ask where
 
 #guard !(early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 3⟩, [1])])).isOk
 #guard (early.assertScopeInstructionsWithinScopes (scopes [(0, ⟨1, 2⟩, [1])])).isOk
+
+/-! ## All passes together -/
+
+namespace Finished
+
+/-- `print(1); return 0` -/
+def before : Function where
+  entry := 0
+  blocks := [{ id := 0, instrs := [i 1 (.number 1), i 2 .print [1], i 3 (.number 0)], last := .return .void (v 3) }]
+
+/-- Without the `print`. -/
+def without : Function := { before with blocks := [{ id := 0, instrs := [i 1 (.number 1), i 3 (.number 0)], last := .return .void (v 3) }] }
+
+def asTree (f : Function) : Tree.Function Op Ask := (f.buildReactiveFunction fun _ => false).toOption.getD { body := [] }
+
+example : ¬Same (.equal M) (one before) (one without) := not_same [] 20 (e := .value 0) (w := [1]) (r := .ended (.value 0) []) (by decide +kernel) (by decide +kernel) (by decide)
+
+-- a wrong version is refused wherever it is on the way, and the whole function with it
+#guard (finished known (one before) [(0, [.graph "right" false before, .graph "wrong" false without, .tree "right" (asTree without)])]).isNone
+#guard (finished known (one before) [(0, [.graph "right" false before, .tree "wrong" (asTree without)])]).isNone
+#guard (finished known (one before) [(0, [.graph "right" false before, .tree "right" (asTree before)]), (1, [.graph "wrong" false without])]).isNone
+-- and the right ones come out
+#guard match finished known (one before) [(0, [.graph "right" false before, .tree "right" (asTree before)])] with
+  | some [(0, .tree _ t)] => t == asTree before
+  | _ => false
+
+end Finished
 
 /-! ## Which instructions are to be remembered -/
 

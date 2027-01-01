@@ -1,3 +1,4 @@
+import ReactCompiler.Blocks.Propose
 import ReactCompiler.Choose.AnalyseFunctions
 import ReactCompiler.Choose.InferReactivePlaces
 import ReactCompiler.Choose.JavaScript
@@ -13,29 +14,26 @@ import ReactCompiler.Flow.BuildReactiveFunction
 import ReactCompiler.Flow.BuildReactiveScopeTerminalsHIR
 import ReactCompiler.Flow.ConstantPropagation
 import ReactCompiler.Flow.DeadCodeElimination
+import ReactCompiler.Flow.ExtractScopeDeclarationsFromDestructuring
 import ReactCompiler.Flow.FlattenScopes
+import ReactCompiler.Flow.PropagateEarlyReturns
 import ReactCompiler.Flow.PruneMaybeThrows
+import ReactCompiler.Flow.PruneUnusedLValues
 import ReactCompiler.Flow.PruneUnusedLabels
 import ReactCompiler.Flow.PruneUnusedLabelsHIR
 import ReactCompiler.Flow.RewriteInstructionKindsBasedOnReassignment
 import ReactCompiler.Flow.Scopes
+import ReactCompiler.Flow.StabilizeBlockIds
+import ReactCompiler.Flow.Versions
 
 /-!
 # All passes, one after the other
 
-In the order of React Compiler (`Pipeline.ts`): from the graphs of a function and of those within it to trees, in which the function has its blocks. `passes` keeps each version of a function
-on its way, so that somebody else can see that it does the same as the one before. Nobody has to trust anything here.
+In the order of React Compiler (`Pipeline.ts`): from the graphs of a function and of those within it to trees, in which the function has its blocks (`passes`), and then the blocks that it
+remembers (`remember`). All versions of a function on its way are kept, so that `finished` can see that each one does the same as the one before. Nobody has to trust anything here.
 -/
 
 namespace ReactCompiler
-
-/-- What a function was at some point, with the name of the pass that made it. `drops` says that the pass can leave out instructions. -/
-inductive Version (Op Ask : Type) where
-  | graph (pass : String) (drops : Bool) (f : Graph.Function Op Ask)
-  | tree (pass : String) (f : Tree.Function Op Ask)
-
-def Version.pass {Op Ask : Type} : Version Op Ask → String
-  | .graph pass .. | .tree pass _ => pass
 
 namespace Code
 
@@ -46,7 +44,7 @@ abbrev Graphs := Family Fn Op Ask
 
 /-- What came out for a function and those within it. -/
 structure Passed where
-  /-- The versions of each function, the first one is the graph that came in. -/
+  /-- The versions of each function, after the graph that came in. -/
   versions : List (Fn × List (Version Op Ask))
   trees : List (Fn × Tree.Function Op Ask)
   /-- What each instruction is for the passes that choose the blocks. -/
@@ -96,7 +94,7 @@ open Passes in
 def passes (config : Config) (names : Nat → Option String) (facts : Facts) (fs : Graphs) : Except String Passed := do
   let named (d : Nat) : Bool := (names d).isSome
   let (main, _) :: _ := fs | throw "there is no function"
-  let start : State := { graphs := fs, versions := fs.map fun (n, f) => (n, [.graph "" false f]) }
+  let start : State := { graphs := fs, versions := fs.map fun (n, _) => (n, []) }
   let run : M Passed := do
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows facts.calm))
     all "mergeConsecutiveBlocks" (each (·.mergeConsecutiveBlocks))
@@ -157,6 +155,35 @@ def passes (config : Config) (names : Nat → Option String) (facts : Facts) (fs
     made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
     return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look := fun a => sources.look { lvalue := default, action := a }, types }
   return (← run.run start).1
+
+/-! ## The blocks that are remembered -/
+
+/-- The last passes, when the function remembers the blocks for which `keep` holds: all versions, the last one, and the guide for the check. What is within a scope that was given up belongs to
+that one when `alsoGiven`, or it's for itself. -/
+def withBlocks (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (keep : Nat → Bool) (alsoGiven : Bool) : List (Version Op Ask) × Tree.Function Op Ask × Blocks.Guide :=
+  let chosen := { t with body := dissolve alsoGiven false (giveUp (fun s => !keep s.id) t.body) }
+  let early := chosen.propagateEarlyReturns { ask := .truth, yes := .primitive (.boolean true), no := .primitive (.boolean false) }
+  let pruned := early.pruneUnusedLValues named
+  let (taken, _) := pruned.extractScopeDeclarationsFromDestructuring (· matches .destructure _) pruned.nextVariable
+  let stable := taken.stabilizeBlockIds
+  let (done, guide) := Blocks.complete role stable
+  ([.tree "the blocks" chosen, .tree "propagateEarlyReturns" early, .tree "pruneUnusedLValues" pruned, .tree "extractScopeDeclarationsFromDestructuring" taken, .tree "stabilizeBlockIds" stable,
+    .tree "what the blocks depend on" done], done, guide)
+
+/-- What comes out for a function that remembers some of its blocks. -/
+structure Remembering where
+  versions : List (Version Op Ask)
+  tree : Tree.Function Op Ask
+  guide : Blocks.Guide
+  blocks : List Nat
+
+/-- As many of its blocks as the check accepts, from the first one to the last one. -/
+def remember (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) : Remembering :=
+  let try_ (bs : List Nat) : Option Remembering := [true, false].findSome? fun alsoGiven =>
+    let (versions, tree, guide) := withBlocks named role t bs.contains alsoGiven
+    if Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
+  let plain : Remembering := let (versions, tree, guide) := withBlocks named role t (fun _ => false) true; { versions, tree, guide, blocks := [] }
+  ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) plain
 
 end Code
 
