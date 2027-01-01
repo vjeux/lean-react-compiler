@@ -1,0 +1,59 @@
+# lean-react-compiler
+
+The passes of [React Compiler](https://react.dev/learn/react-compiler), written in Lean, each with a proof that it doesn't break the component it compiles.
+
+React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when Lean has a proof that the change is safe for this function. Otherwise it comes out as it is.
+
+**Status: started on Dec 31 2026. Nothing compiles yet.** The [specs](specs) say what has to be proved.
+
+## Why a proof
+
+Three components, tried on Dec 31 2026 with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler:
+
+```jsx
+function Zero({x}) {
+  const box = {x};
+  return <p>{String(1 / box.x)}</p>;
+}
+```
+
+Rendered with `0` and then with `-0`, it shows `Infinity` and then `-Infinity`. Compiled, it shows `Infinity` both times: the compiler keeps `box` when `x` is the same by `===`, and `0 === -0`.
+
+```jsx
+function Same({x}) {
+  const box = {x: 1};
+  const [first] = useState(box);
+  return <p>{String(first === box)}</p>;
+}
+```
+
+It shows `true` and then `false`, since each render makes a new object. Compiled, it shows `true` both times.
+
+```jsx
+function Effect({log}) {
+  const box = {a: 1};
+  useEffect(() => { log("effect"); }, [box, log]);
+  return null;
+}
+```
+
+In three renders the effect runs three times. Compiled, it runs once. This one is what the compiler is for. But whether it's harmless depends on the effect, so it has to be said exactly what may change, and proved that nothing else does.
+
+## What is proved of what
+
+- JavaScript is what [lean-web](https://github.com/vjeux/lean-web) runs: the steps of ECMA-262 themselves.
+- What holds in every run of a program is in [lean-web-facts](https://github.com/vjeux/lean-web-facts): what a call can change, and what its result depends on.
+- Here are the compiler's two forms of a function, what they mean, and the passes. [Spec 001](specs/001-architecture/spec.md) says what "safe" is, and [spec 002](specs/002-passes/spec.md) has every pass with what it needs.
+
+Every theorem rests on `propext`, `Quot.sound` and `Classical.choice` alone.
+
+## Build it
+
+You need [elan](https://github.com/leanprover/elan), which brings Lean.
+
+```
+git clone https://github.com/vjeux/lean-react-compiler && cd lean-react-compiler
+lake build
+```
+
+MIT licensed. The passes follow those of React Compiler, which is MIT licensed, too (Copyright (c) Meta Platforms, Inc. and affiliates).
