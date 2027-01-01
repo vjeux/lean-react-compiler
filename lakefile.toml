@@ -10,7 +10,7 @@ relaxedAutoImplicit = false
 [[require]]
 name = "lean-web-facts"
 git = "https://github.com/vjeux/lean-web-facts"
-rev = "9896ddf3b272d9ecaddfefa49cf14de11a2bf7c2"
+rev = "f2c1d889a3e8853d7021d8a72ad06af22dc2f57f"
 
 # The compiler and its proofs: every module of lean/ReactCompiler, and the program for whole pages, which `lake build` checks and doesn't link: with all of lean-web's texts in it, it has 620 MB.
 [[lean_lib]]
