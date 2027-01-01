@@ -60,12 +60,21 @@ def Pattern.parts : Pattern → List Place → Bool × List Part
 structure Sources where
   /-- The elements of an array. -/
   arrays : TreeMap Nat (List Place) := {}
+  /-- The properties of an object. -/
+  objects : TreeMap Nat (List (Option String × Place)) := {}
+  strings : TreeMap Nat String := {}
   /-- What an iterator goes over. -/
   collections : TreeMap Nat Place := {}
+  /-- The functions of React that make elements. -/
+  runtime : TreeMap Nat Unit := {}
 
 def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (init := {}) fun s f => f.blocks.foldl (init := s) fun s b => b.instrs.foldl (init := s) fun s i => match i.action with
   | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.id ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
+  | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.id (Member.split ms xs).2 }
+  | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.id (Facts.Source.toText (Ecma.Utf16.units t)) }
   | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.id x }
+  | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
+    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.id () } else s
   | _ => s
 
 /-- `jsx(tag, { … }, key)`: the children are a property there, and an array when there are several. -/
@@ -73,6 +82,20 @@ def Sources.jsx (s : Sources) (tag : Option Place) (name : String) (members : Li
   let children := (members.filter (·.1 = some "children")).map Prod.snd
   let attributes := members.filter (·.1 ≠ some "children") ++ object.toList.map (none, ·) ++ key.toList.map (some "key", ·)
   .jsx tag name attributes (children.flatMap fun x => (s.arrays.getD x.id []) ++ [x]) (object.toList ++ children.filter fun x => s.arrays.contains x.id)
+
+/-- `jsxDEV(tag, { … }, key, …)`, which `lower` leaves as a call. The object is made before it, and only for it. -/
+def Sources.element (s : Sources) (tag props : Place) (more : List Arg) : Look :=
+  let key := match more with
+    | .one x :: _ => some x
+    | _ => none
+  let (tag, name) := match s.strings[tag.id]? with
+    | some n => (none, n)
+    | none => (some tag, "")
+  match s.objects[props.id]? with
+  | some ms => match s.jsx tag name ms none key with
+    | .jsx tag name as children parts => .jsx tag name as (children ++ [props]) (props :: parts)
+    | look => look
+  | none => s.jsx tag name [] (some props) key
 
 def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action with
   | .load x => .load x
@@ -85,7 +108,9 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .binary o, [x, y], _ => .binary o.text x y
     | .unary _, [x], _ | .toText, [x], _ | .toKey, [x], _ => .unary x
     | .typeCast, [x], _ => .typeCast x
-    | .call is, f :: xs, _ => .call f (Item.args is xs)
+    | .call is, f :: xs, _ => match s.runtime[f.id]?, Item.args is xs with
+      | some _, .one tag :: .one props :: more => s.element tag props more
+      | _, args => .call f args
     | .methodCall is, x :: f :: xs, _ => .callMethod x f (Item.args is xs)
     | .new is, f :: xs, _ => .new f (Item.args is xs)
     | .jsx tag props hasKey, _ :: xs, _ =>
@@ -135,17 +160,30 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .finishMemoize n, [x], _ => .finishMemoize n x
     | _, _, _ => .unsupported
 
-/-- What an instruction is for the rules of React. `types` say which functions are hooks: those whose names begin with *use*. -/
+/-- What a call is when React Compiler knows the function: `String(a)` only looks at `a`, `a.slice()` makes an object that has in it what is in `a`, and `a.push(b)` changes `a`. -/
+def known (types : Types) (f : Place) (args : List Arg) : Option Rules.Role := do
+  let c ← types.signature? (types.get f)
+  let n := args.length
+  let effects := c.params.take n ++ if c.params.length < n then c.rest.toList else []
+  guard (effects.all (· matches .read | .freeze | .capture | .mutateIteratorMaybe))
+  match c.callee with
+  | .read | .freeze | .capture => if c.returns matches .primitive then some .reads else some .makes
+  | .store => some .stores
+  | _ => none
+
+/-- What an instruction is for the rules of React. `types` say which functions are hooks, those whose names begin with *use*, and which ones are known. The rules are about what this says: with
+`a.push(b)` also that `a` is an array, and that nobody has given another meaning to `push`. -/
 def _root_.ReactCompiler.Choose.Look.role (types : Types) : Look → Rules.Role
   | .array _ | .object .. | .regExp | .getIterator _ | .getProperties _ | .declareContext .. => .makes
   | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .makes else .reads
   | .function _ | .objectMethod _ => .closes
   | .jsx .. | .jsxFragment .. => .shows
   | .storeProperty .. | .storeElement .. | .deleteProperty .. | .deleteElement .. | .extend .. | .storeContext .. | .updateContext _ | .advance .. | .iteratorNext .. | .close _ => .stores
-  | .call f _ | .callMethod _ f _ => match types.hook? f with
+  | .call f args | .callMethod _ f args => match types.hook? f with
     | some h => if h == "useRef" then .lends else .hook
-    | none => if types.isUse f then .hook else .calls
-  | .new .. | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
+    | none => if types.isUse f then .hook else (known types f args).getD .calls
+  | .new f args => (known types f args).getD .calls
+  | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
   | _ => .reads
 
 end ReactCompiler.Code

@@ -1,6 +1,7 @@
 import ReactCompiler.Blocks.Propose
 import ReactCompiler.Choose.All
 import Tests.Passes
+import Tests.Show
 
 /-!
 # How many blocks are remembered
@@ -34,7 +35,7 @@ def called (a : Action Op) : String := match p.look a with
 def note (b : Bool) (why : String) : List String := if b then [] else [why]
 
 def actionWhy (here : Site) (a : Action Op) : List String :=
-  let role := p.role
+  let role := capturing p.role G
   let writes (r : List Nat) (x : Place) : List String := if writesOK G here r x.decl then [] else ["a block writes a variable that is written elsewhere, too"]
   match a with
   | .load _ => []
@@ -46,7 +47,6 @@ def actionWhy (here : Site) (a : Action Op) : List String :=
       (if here.block then note (r.all fun b => b == here.region || b == 0 || b == 1 || !here.open_.contains b) "a block looks at an object that can change later" ++
         note (r.all fun b => !G.lent.contains b) "a block looks at what a hook lends" else []) ++
       match role a with
-      | .closes => note r.isEmpty "a function captures an object of this render"
       | .stores => let r := (reaches G (args.take 1)).filter (!here.own.contains ·); note r.isEmpty s!"a change of an object that {where_ r}"
       | .calls => let r := r.filter (!here.own.contains ·); note r.isEmpty s!"a call of {called p a} with an object that {where_ r}"
       | .hook | .lends => note (!here.block) "a block calls a hook"
@@ -61,7 +61,7 @@ partial def valueWhy (here : Site) : Value Op Ask → List String
   | .optional _ _ o r => instrWhy here o ++ valueWhy here r
 partial def instrWhy (here : Site) (i : Instr Op Ask) : List String :=
   valueWhy here i.value ++ match i.lvalue with
-    | some x => note (writesOK G here (valueReach G p.role here i.value) x.decl) "a block writes a variable that is written elsewhere, too"
+    | some x => note (writesOK G here (valueReach G (capturing p.role G) here i.value) x.decl) "a block writes a variable that is written elsewhere, too"
     | none => []
 end
 
@@ -93,15 +93,17 @@ end
 end
 
 /-- Why the check refuses a function with these blocks, or nothing. -/
-def refusal (p : Passed) (t : Tree.Function Op Ask) : Option (List String) :=
+def refusalOf (p : Passed) (t : Tree.Function Op Ask) : Option (List String) :=
   let (t, G) := complete p.role t
   if check p.role G t then none
   else
-    let why := (stmtsWhy G p (blockIds t) {} [] [] t.body).eraseDups
+    let why := (note (!G.lent.any (blockIds t).contains) "a hook lends what a block makes" ++ stmtsWhy G p (blockIds t) {} [] [] t.body).eraseDups
     some (if !stmtsFlat t.body then ["a block in a loop or in another one"] else if why.isEmpty then ["something else"] else why)
 
-/-- Without the blocks for which `p` doesn't hold. -/
-def only (p : Nat → Bool) (t : Tree.Function Op Ask) : Tree.Function Op Ask := { t with body := Choose.dissolve false (Choose.giveUp (fun s => !p s.id) t.body) }
+/-- The same when only the blocks are remembered for which `q` holds. What is within a scope that was given up can belong to that one, or be for itself. -/
+def refusal (p : Passed) (q : Nat → Bool) (t : Tree.Function Op Ask) : Option (List String) :=
+  let with_ (alsoGiven : Bool) : Tree.Function Op Ask := { t with body := Choose.dissolve alsoGiven false (Choose.giveUp (fun s => !q s.id) t.body) }
+  (refusalOf p (with_ true)).bind fun why => (refusalOf p (with_ false)).map fun _ => why
 
 /-! ## Counting -/
 
@@ -118,10 +120,10 @@ structure Counts where
   withBlocks : Nat := 0
   some_ : Nat := 0
   all_ : Nat := 0
-  /-- Why no block of a function can be remembered, whatever it is. -/
-  alone : List String := []
+  /-- Why no block of a function can be remembered, whatever it is, with the function. -/
+  alone : List (String × List String) := []
   /-- Why a block can't. -/
-  why : List String := []
+  why : List (String × List String) := []
 
 def known : Known Passes.M where
   Const := Primitive
@@ -154,19 +156,29 @@ def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Boo
     let ids := (stmtsBlocks t.body).map (·.1.id)
     if ids.isEmpty then return
     modify fun c => { c with withBlocks := c.withBlocks + 1, chosen := c.chosen + ids.length }
-    match refusal p (only (fun _ => false) t) with
+    if show_ then IO.println (showTree (fun d => l.names.lookup d) (complete p.role { t with body := Choose.dissolve true false t.body }).1)
+    match refusal p (fun _ => false) t with
     | some why =>
-      modify fun c => { c with alone := c.alone ++ why }
+      modify fun c => { c with alone := c.alone ++ [(name, why)] }
       if show_ then IO.println s!"{name}: {ids.length} blocks, none: {why}"
     | none =>
       let mut good := []
       for b in ids do
-        match refusal p (only (fun c => good.contains c || c == b) t) with
+        match refusal p (fun c => good.contains c || c == b) t with
         | none => good := b :: good
         | some why =>
-          modify fun c => { c with why := c.why ++ why }
+          modify fun c => { c with why := c.why ++ [(name, why)] }
           if show_ then IO.println s!"{name}: block {b}: {why}"
       modify fun c => { c with remembered := c.remembered + good.length, some_ := c.some_ + (if good.isEmpty then 0 else 1), all_ := c.all_ + (if good.length == ids.length then 1 else 0) }
+
+/-- How often each reason is there, how often it's the only one, and some of the functions. -/
+def reasons (xs : List (String × List String)) : List String :=
+  let all : List (String × Nat) := Fixtures.counted (xs.flatMap Prod.snd)
+  all.map fun (why, n) =>
+    let here := xs.filter (·.2.contains why)
+    let single := here.filter (·.2.length = 1)
+    let names := ((if single.isEmpty then here else single).take 3).map fun (name, _) => ((name.splitOn "/").getLast?).getD name
+    s!"  {n} ({single.length} only for this)  {why}\n      {", ".intercalate names}"
 
 def main (dir : String) (only : Option String := none) : IO UInt32 := do
   let mut counts : Counts := {}
@@ -188,9 +200,9 @@ def main (dir : String) (only : Option String := none) : IO UInt32 := do
   for (why, n) in Fixtures.counted c.refused do IO.println s!"  {n}  refused: {why}"
   IO.println s!"{c.withBlocks} with {c.chosen} blocks. {c.remembered} blocks are remembered, in {c.some_} functions, and all blocks in {c.all_}"
   IO.println s!"{c.withBlocks - c.some_} functions without any, and why none can be, whatever the blocks are:"
-  for (why, n) in Fixtures.counted c.alone do IO.println s!"  {n}  {why}"
+  (reasons c.alone).forM (IO.println ·)
   IO.println "why a block can't be:"
-  for (why, n) in Fixtures.counted c.why do IO.println s!"  {n}  {why}"
+  (reasons c.why).forM (IO.println ·)
   return 0
 
 end Tests.Blocks

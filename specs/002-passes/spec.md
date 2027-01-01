@@ -138,6 +138,14 @@ lake exe react-compiler-check original <output>
 
 One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
 
+**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,338 functions remember some of them, 2,205 blocks. What it refuses in the other 135, whatever the blocks are:
+
+- a call of an unknown function with an object of another scope (56). Many of these objects were given to a hook or to JSX before, and nobody may change them then. Others are no objects: `f(g(x).b + 1)`.
+- a change of an object that has one of another scope in it (46): `a.push(b); a.push(c)`, where `b` comes from a scope of its own.
+- the same with `a.map(f)`, where nothing is known of `f` (8).
+
+Of the blocks that it refuses, 126 are within another one that is remembered, which is no loss, 16 write a variable that is written elsewhere, too, and 16 make something that only `useRef` gets.
+
 ### Code: single instructions, and both ends
 
 - changes: `lower`, `dropManualMemoization`, `inlineImmediatelyInvokedFunctionExpressions`, `optimizePropsMethodCalls`, `optimizeForSSR`, `outlineJSX`, `nameAnonymousFunctions`, `outlineFunctions`, `promoteUsedTemporaries`, `renameVariables`, `pruneHoistedContexts`, `codegenFunction`
