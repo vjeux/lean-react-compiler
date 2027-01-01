@@ -244,10 +244,8 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide M.Op M.Ask} (K : Kept (mem
   · by_cases hbefore : mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t = mem.cell w₀ t
     · have hne' : mem.cell (c.world mem) t ≠ mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t := by rw [hbefore]; exact hne
       have hnew {q : Prop} (h' : mem.New (y.1.world mem) ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t) : q := absurd ht (hyw ▸ h'.1)
-      refine ⟨(K.changes hF (hworks hh) hw (After.trans h.top.since h.after) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
-      have := K .quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
-      rw [hfn] at this
-      exact this.elim hnew id
+      exact ⟨(K.changes hF (hworks hh) hw (After.trans h.top.since h.after) hs t (h.has t ht) hne').elim id hnew,
+        Bool.eq_false_iff.2 fun hplain => hnew (K .quiet (hworks hh) (by rw [hfn]; exact hplain) hs t (h.has t ht) hne')⟩
     · exact h.changes hh ht hbefore
   · rcases after_made hm with hm | ⟨q, u, b', e, c₁, cs, hc, _, hcalls, hnot, hthere⟩
     · exact (h.made hr hm).imp_right fun h => ⟨h.1, h.2.1, writes_has hF hs h.2.2⟩

@@ -116,16 +116,16 @@ def Tables.addLent (t : Tables) (bs : List Nat) : Tables :=
 def Tables.say (role : Action Op → Role) (all : List Nat) (t : Tables) (w : Wants Op) : Tables :=
   let G (t : Tables) : Guide Op Unit := t.guide
   match w with
-  | .has site x from_ => t.addHas x (from_.flatMap (actionHas (G t) (capturing role (G t)) site ·))
+  | .has site x from_ => t.addHas x (from_.flatMap (actionHas (G t) (roleHere role (G t)) site ·))
   | .all x => t.addHas x all
   | .runs site a => match a with
     | .op _ args _ _ =>
       -- what one gets to from something that one gets to
       let t := (hasAll (G t) args).foldl (fun t b => t.addHolds b (((G t).holds b).flatMap (G t).holds)) t
       let r := reaches (G t) args
-      match capturing role (G t) a with
-      | .makes | .captures | .finds | .stores => t.addHolds site.region (site.region :: r)
-      | .calls => t.addHolds site.region [site.region]
+      match roleHere role (G t) a with
+      | .makes | .captures => t.addHolds site.region (site.region :: r)
+      | .calls | .converts => t.addHolds site.region [site.region]
       | .lends => t.addLent r
       | _ => t
     | _ => t

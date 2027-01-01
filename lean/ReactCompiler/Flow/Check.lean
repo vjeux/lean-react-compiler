@@ -721,10 +721,10 @@ inductive Step where
   /-- This was seen before: it's the entry with this number. -/
   | arrive (entry : Nat)
 
-/-- The two instructions do the same. `exact` says that they have to be the same one. Another one has the same first operand. -/
+/-- The two instructions do the same. `exact` says that they have to be the same one. -/
 def Facts.fits {Op Ask : Type} [DecidableEq Op] (N : Knows Op Ask) (F : Facts N.Const) (exact : Bool) (op : Op) (args : List Nat) (op' : Op) (args' : List Nat) : Bool :=
   (op = op' && F.relatedAll args args') || !exact && match N.turns op (args.map F.leftConst) with
-    | some (op'', keep) => op'' = op' && keep.head? = some 0 && F.relatedAll (picks keep args) args'
+    | some (op'', keep) => op'' = op' && F.relatedAll (picks keep args) args'
     | none => false
 
 section
@@ -800,11 +800,11 @@ structure Enough (L : Likeness M) (N : Known M) (role : P → Role) (role' : Q �
   idle : ∀ {p vars op vs u k g v u'}, (role p).isHook = false → N.idle op = true → Nexts k (M.start op vs u) g → M.step g = .ends (.value v) u' → J.left (.inside p vars) op vs
   computes : ∀ {q vars op cs c vs}, role' q = .computes → N.gives op cs = some c → Fits N.value cs vs → J.right (.inside q vars) op vs
   same : ∀ {m p q vars vars' op vs ws}, role p = role' q → Pairs (L.value m) vs ws → J.both (.inside p vars) op vs (.inside q vars') op ws
-  turns : ∀ {m p q vars vars' op cs op' keep vs ws}, role p = role' q → (role p).isHook = false → N.turns op cs = some (op', keep) → keep.head? = some 0 → Fits N.value cs vs →
+  turns : ∀ {m p q vars vars' op cs op' keep vs ws}, role p = role' q → (role p).isHook = false → N.turns op cs = some (op', keep) → Fits N.value cs vs →
     Pairs (L.value m) (picks keep vs) ws → J.both (.inside p vars) op vs (.inside q vars') op' ws
 
 /-- It always is when nothing is asked. -/
-theorem Enough.any {role : P → Role} {role' : Q → Role} : Enough L N role role' .any := ⟨fun _ _ _ => trivial, fun _ _ _ _ => trivial, fun _ _ _ => trivial, fun _ _ => trivial, fun _ _ _ _ _ _ => trivial⟩
+theorem Enough.any {role : P → Role} {role' : Q → Role} : Enough L N role role' .any := ⟨fun _ _ _ => trivial, fun _ _ _ _ => trivial, fun _ _ _ => trivial, fun _ _ => trivial, fun _ _ _ _ _ => trivial⟩
 
 theorem Holds.fitting [DecidableEq M.Op] (hL : L.Lawful) (hN : N.Lawful K) {role : P → Role} {role' : Q → Role} {J : Pairing (Chart.form M P) (Chart.form M Q)} (hJ : Enough L N role role' J)
     {p : P} {q : Q} (hr : role p = role' q) (h : Holds L N m F vars vars') {op op' : M.Op} {args args' : List Nat} (hf : F.fits N.toKnows (role p).isHook op args op' args' = true) {vs : List M.Value}
@@ -825,7 +825,7 @@ theorem Holds.fitting [DecidableEq M.Op] (hL : L.Lawful) (hN : N.Lawful K) {role
       obtain ⟨⟨rfl, hk⟩, hrel⟩ := hf
       obtain ⟨ws, hws, hp⟩ := h.read hN hrel (read_picks hv keep)
       obtain ⟨n, g, k, g', hn, hg, hg', hgo⟩ := hN.turns ht (h.fits hv) hp hw
-      exact ⟨ws, n, g, k, g', hws, hJ.turns hr hh ht hk (h.fits hv) hp, hn, hg, hg', hgo⟩
+      exact ⟨ws, n, g, k, g', hws, hJ.turns hr hh ht (h.fits hv) hp, hn, hg, hg', hgo⟩
     · cases hf
 
 theorem _root_.ReactCompiler.Path.nexts {o : Past mem} {g g' : M.Going} (h : Path o g g') : ∃ k, Nexts k g g' := by

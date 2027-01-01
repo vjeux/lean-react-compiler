@@ -54,11 +54,11 @@ def usual : Op → Role
   | .make | .empty => .makes
   | .jsx => .shows
   | .closure => .closes
-  | .put _ => .stores
-  | .call _ | .print | .name | .react _ => .calls
+  | .call _ | .put _ | .print | .name | .react _ => .calls
   | .state | .effect => .hook
   | .get _ | .who | .ask => .reads
-  | .lit _ | .is | .over => .computes
+  | .lit _ | .over => .computes
+  | .is => .tells
 
 /-- The guide of a small function: of which regions the objects in a variable can be, of which ones all are that one gets to from the objects of a region, which variables belong to a block,
 and all regions. -/
@@ -102,7 +102,7 @@ def user : Going := ⟨.run (.call 0) [], .empty⟩
 
 /-! ## What one can compute of them -/
 
-def rules : List Rule := [.looks, .quiet, .reads, .computes, .makes, .closes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
+def rules : List Rule := [.looks, .quiet, .computes, .closes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
 
 theorem mem_rules (r : Rule) : r ∈ rules := by cases r <;> simp [rules]
 
@@ -220,39 +220,24 @@ def looks : Example where
 
 theorem looks_needed : Needs looks .looks := needs_of (by decide +kernel)
 
-/-- `f` looks as if it only read something, but it writes, as a getter can.
+/-- It takes `f(a)` for something like `typeof a`. But `f` changes `a`.
 ```
-main: print(C(0)); print(C(0))
-C(x): a = cached([x], {0: x}); y = a[0]; f(a); return y
-f(a): a[0] = 1
+main: p = C(0); print(p[0][0]); p = C(0); print(p[0][0])
+C(x): a = cached([x], {0: x}); f(a); return <p>{a}</p>
+f(a): a[0] = 1 / a[0]
 ``` -/
 def quiet : Example where
-  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
-    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 (.call 2) [1], ret 2],
-    fn [0] [set 1 (.lit .one) [], set 2 (.put 0) [0, 1]]]
-  role | .call 2 => .reads | o => usual o
-  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
-  logs _ := [[.num .zero, .num .zero]]
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.get 0) [1], set 3 (.get 0) [2], set 4 .print [3]] ++ rendering 5 [0] ++
+      [set 6 (.get 0) [5], set 7 (.get 0) [6], set 8 .print [7]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.call 2) [1], set 3 .jsx [1], ret 3],
+    fn [0] [set 1 (.get 0) [0], set 2 .over [1], set 3 (.put 0) [0, 2]]]
+  role | .call 2 => .tells | o => usual o
+  guide _ := knows [(1, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .inf, .num .inf]]
 
 theorem quiet_needed : Needs quiet .quiet := needs_of (by decide +kernel)
 
-/-- `f` looks as if it only read something, but it makes an object.
-```
-main: print(C()); print(C())
-C(): a = cached([], f()); y = a[0]; a[0] = 1; return y
-f(): return {0: 0}
-``` -/
-def reads : Example where
-  functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
-    fn [] [block 2 [] [1] [set 1 (.call 2) []], set 2 (.get 0) [1], set 3 (.lit .one) [], set 4 (.put 0) [1, 3], ret 2],
-    fn [] [set 0 (.lit .zero) [], set 1 .make [0], ret 1]]
-  role | .call 2 => .reads | o => usual o
-  guide _ := knows [(4, [0])] [(0, [0])] [(1, 2)] [0, 1, 2]
-  logs _ := [[.num .zero, .num .zero]]
-
-theorem reads_needed : Needs reads .reads := needs_of (by decide +kernel)
-
-/-- `f` looks as if it computed something, but it gives back its operand.
+/-- It takes `f(a)` for something like `typeof a`. But `f` gives back `a`, and no text.
 ```
 main: print(C(0)); print(C(0))
 C(x): a = cached([x], {0: x}); b = f(a); y = b[0]; b[0] = 1; return y
@@ -262,27 +247,11 @@ def computes : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
     fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.call 2) [1], set 3 (.get 0) [2], set 4 (.lit .one) [], set 5 (.put 0) [2, 4], ret 3],
     fn [0] [ret 0]]
-  role | .call 2 => .computes | o => usual o
+  role | .call 2 => .tells | o => usual o
   guide _ := knows [(1, [2]), (5, [0])] [(0, [0]), (2, [2])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem computes_needed : Needs computes .computes := needs_of (by decide +kernel)
-
-/-- `f` looks as if it made something, but it gives back its operand. What comes after the block belongs together, and isn't remembered.
-```
-main: print(C(0)); print(C(0))
-C(x): a = cached([x], {0: x}); b = f(a); y = b[0]; b[0] = 1; return y
-f(a): return a
-``` -/
-def makes : Example where
-  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
-    fn [0] [block 2 [0] [1] [set 1 .make [0]], together 3 [set 2 (.call 2) [1], set 3 (.get 0) [2], set 4 (.lit .one) [], set 5 (.put 0) [2, 4]], ret 3],
-    fn [0] [ret 0]]
-  role | .call 2 => .makes | o => usual o
-  guide _ := knows [(1, [2]), (2, [3]), (3, [2, 3]), (5, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2)] [0, 1, 2, 3]
-  logs _ := [[.num .zero, .num .zero]]
-
-theorem makes_needed : Needs makes .makes := needs_of (by decide +kernel)
 
 /-- It takes `new Empty(a)` for a function that captures `a`. But `a` isn't in it. So React hasn't got `a`, and the component may still change it.
 ```
@@ -293,7 +262,7 @@ def closes : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
     fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 .empty [1], set 3 .state [2], later [1] (set 4 (.get 0) [1]), set 5 (.lit .one) [], later [1] (set 6 (.put 0) [1, 5]), ret 4]]
   role | .empty => .closes | o => usual o
-  guide _ := knows [(1, [2]), (2, [0]), (6, [0])] [(0, [0, 2]), (2, [2])] [(1, 2)] [0, 1, 2]
+  guide _ := knows [(1, [2]), (2, [0, 2]), (6, [0])] [(0, [0, 2]), (2, [2])] [(1, 2)] [0, 1, 2]
   logs _ := [[.num .zero, .num .zero]]
 
 theorem closes_needed : Needs closes .closes := needs_of (by decide +kernel)
@@ -323,6 +292,22 @@ def elements : Example where
   logs _ := [[.num .zero, .num .zero]]
 
 theorem elements_needed : Needs elements .elements := needs_of (by decide +kernel)
+
+/-- `f` looks at something from outside, as `props.a` does. But that is a getter here, which makes an object, and the component changes that.
+```
+main: print(C()); print(C())
+C(): a = cached([], f()); y = a[0]; a[0] = 1; return y
+f(): return {0: 0}
+``` -/
+def reads : Example where
+  functions := [fn [] (rendering 1 [] ++ [set 2 .print [1]] ++ rendering 3 [] ++ [set 4 .print [3]]),
+    fn [] [block 2 [] [1] [set 1 (.call 2) []], set 2 (.get 0) [1], set 3 (.lit .one) [], set 4 (.put 0) [1, 3], ret 2],
+    fn [] [set 0 (.lit .zero) [], set 1 .make [0], ret 1]]
+  role | .call 2 => .reads | o => usual o
+  guide _ := knows [(4, [0])] [(0, [0])] [(1, 2)] [0, 1, 2]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem reads_needed : Needs reads .elements := needs_of (by decide +kernel)
 
 /-- Somebody changes what it has returned.
 ```
@@ -426,9 +411,7 @@ theorem all_needed (r : Rule) : ∃ E, Needs E r := by
   cases r with
   | looks => exact ⟨_, looks_needed⟩
   | quiet => exact ⟨_, quiet_needed⟩
-  | reads => exact ⟨_, reads_needed⟩
   | computes => exact ⟨_, computes_needed⟩
-  | makes => exact ⟨_, makes_needed⟩
   | closes => exact ⟨_, closes_needed⟩
   | given => exact ⟨_, given_needed⟩
   | elements => exact ⟨_, elements_needed⟩
@@ -603,12 +586,12 @@ theorem caught_wrong : Wrong caught := wrong_of (by decide +kernel)
 
 /-- ```
 main: print(C(0)); print(C(-0))
-C(x): box = cached([x], {0: x}); return 1 / box[0]
+C(x): y = cached([x], { box = {0: x}; y = 1 / box[0] }); return y
 ``` -/
 def zero : Example where
   functions := [fn [] ([set 0 (.lit .zero) [], set 1 (.lit .negZero) []] ++ rendering 2 [0] ++ [set 3 .print [2]] ++ rendering 4 [1] ++ [set 5 .print [4]]),
-    fn [0] [block 2 [0] [1] [set 1 .make [0]], set 2 (.get 0) [1], set 3 .over [2], ret 3]]
-  guide _ := knows [(1, [2]), (2, [2]), (3, [2])] [(2, [2])] [(1, 2)] [0, 1, 2]
+    fn [0] [block 2 [0] [3] [set 1 .make [0], set 2 (.get 0) [1], set 3 .over [2]], ret 3]]
+  guide _ := knows [(1, [2]), (2, [2])] [(2, [2])] [(1, 2), (2, 2), (3, 2)] [0, 1, 2]
   logs _ := [[.num .inf, .num .negInf]]
 
 /-- ```
@@ -643,16 +626,16 @@ def handler : Example where
   guide _ := knows [(1, [2]), (2, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .zero]]
 
-/-- An object that has one of another block in it is changed again. `b` is changed, and `a` isn't.
+/-- An object that has one of another block in it.
 ```
 main: b = C(0); print(b[0][0]); b = C(0); print(b[0][0])
-C(x): a = cached([x], {0: x}); b = cached([a], { b = {}; b[0] = a; b[0] = a }); return b
+C(x): a = cached([x], {0: x}); b = cached([a], {0: a}); return b
 ``` -/
 def nested : Example where
   functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.get 0) [1], set 3 (.get 0) [2], set 4 .print [3]] ++ rendering 5 [0] ++
       [set 6 (.get 0) [5], set 7 (.get 0) [6], set 8 .print [7]]),
-    fn [0] [block 2 [0] [1] [set 1 .make [0]], block 3 [1] [2] [set 2 .make [1], set 3 (.put 0) [2, 1], set 4 (.put 0) [2, 1]], ret 2]]
-  guide _ := knows [(1, [2]), (2, [3]), (3, [2, 3]), (4, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3), (3, 3), (4, 3)] [0, 1, 2, 3]
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], block 3 [1] [2] [set 2 .make [1]], ret 2]]
+  guide _ := knows [(1, [2]), (2, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .zero]]
 
 /-- An unknown function gets an object of a block, which React has got by then: `f` can't change it any more.

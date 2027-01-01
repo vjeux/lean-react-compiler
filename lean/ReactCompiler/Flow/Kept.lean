@@ -25,16 +25,6 @@ theorem mem_picks {α : Type} {keep : List Nat} {xs : List α} {x : α} (h : x �
   obtain ⟨_, _, h⟩ := List.mem_filterMap.mp h
   exact List.mem_of_getElem? h
 
-theorem head_picks {α : Type} {keep : List Nat} {xs : List α} (h : keep.head? = some 0) : (picks keep xs).head? = xs.head? := by
-  cases keep with
-  | nil => cases h
-  | cons k keep =>
-    cases h
-    cases xs with
-    | nil =>
-      have : picks (0 :: keep) ([] : List α) = [] := List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
-      rw [this]
-    | cons x xs => rfl
 
 /-- What the check has seen is what the rules ask for. -/
 theorem Check.Enough.rules {hm : mem.Starts} (hN : N.Lawful (.equal hm)) {A : Footing mem} (hA : N.Quick A) {P Q : Type} {r : P → Role} {r' : Q → Role} :
@@ -45,10 +35,10 @@ theorem Check.Enough.rules {hm : mem.Starts} (hN : N.Lawful (.equal hm)) {A : Fo
     | here => rw [h] at hs; cases hs
     | next h' => rw [h] at h'; cases h'⟩
   computes hr hg hf := ⟨hr, hA.blind hg hf, _, hA.gives hg hf, fun s t _ => by rw [hN.fixed, hN.fixed]⟩
-  same hr hp := by rw [← hp.eq]; exact ⟨hr, fun _ => rfl, fun _ h => h, rfl, fun _ => rfl⟩
-  turns hr hh ht hk hf hp := by
+  same hr hp := by rw [← hp.eq]; exact ⟨hr, fun _ => rfl, fun _ h => h, fun _ => rfl⟩
+  turns hr hh ht hf hp := by
     rw [← hp.eq]
-    exact ⟨hr, hA.turns ht hf, fun _ h => mem_picks h, head_picks hk, fun h => absurd (hh.symm.trans h) Bool.false_ne_true⟩
+    exact ⟨hr, hA.turns ht hf, fun _ h => mem_picks h, fun h => absurd (hh.symm.trans h) Bool.false_ne_true⟩
 
 /-- Roles that are the same for the functions and for their charts. -/
 theorem Chart.Draws.shown {A : Footing mem} {P Q : Type} {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {F G : Form M} {a : F.Body} {b : G.Body} {ha : c.Draws a} {hb : d.Draws b}
@@ -56,7 +46,7 @@ theorem Chart.Draws.shown {A : Footing mem} {P Q : Type} {c : Chart M.Op M.Ask P
     ha.Shown hb (Rules.pairing A (Chart.At.role r) (Chart.At.role r')) (Rules.pairing A role role') where
   left hp h := ⟨by rw [hr hp]; exact h.1, h.2⟩
   right hq h := ⟨by rw [hr' hq]; exact h.1, h.2⟩
-  both hp hq h := ⟨by rw [hr hp, hr' hq]; exact h.1, h.2.1, h.2.2.1, h.2.2.2.1, by rw [hr hp]; exact h.2.2.2.2⟩
+  both hp hq h := ⟨by rw [hr hp, hr' hq]; exact h.1, h.2.1, h.2.2.1, by rw [hr hp]; exact h.2.2.2⟩
 
 /-- spec 002 FR2: what the check says is enough for the rules of React: in the same world both functions go along with each other, and their instructions are the same for React. -/
 theorem Agrees.keeps {F G : Form M} {role : F.Place → Role} {role' : G.Place → Role} {a : F.Body} {b : G.Body} (h : Agrees N role role' a b) {hm : mem.Starts}
@@ -64,6 +54,6 @@ theorem Agrees.keeps {F G : Form M} {role : F.Place → Role} {role' : G.Place �
   cases h with
   | checked ha hb hr hr' plan h => exact ⟨ha.simulates hb (Chart.Draws.shown hr hr') (Plan.simulates (Likeness.equal_lawful M) hN (.rules hN hA) h)⟩
   | itself ha hb hr hr' =>
-    exact ⟨ha.simulates hb (Chart.Draws.shown hr hr') (Chart.itself (Likeness.equal_lawful M) _ fun hp => by rw [← hp.eq]; exact ⟨rfl, fun _ => rfl, fun _ h => h, rfl, fun _ => rfl⟩)⟩
+    exact ⟨ha.simulates hb (Chart.Draws.shown hr hr') (Chart.itself (Likeness.equal_lawful M) _ fun hp => by rw [← hp.eq]; exact ⟨rfl, fun _ => rfl, fun _ h => h, fun _ => rfl⟩)⟩
 
 end ReactCompiler

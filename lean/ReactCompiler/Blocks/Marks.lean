@@ -58,22 +58,22 @@ theorem read_mem {v : Vars M} : ∀ {xs : List Nat} {vs : List M.Value}, v.read 
     · obtain ⟨y, hy, h⟩ := read_mem has u hu
       exact ⟨y, List.mem_cons_of_mem _ hy, h⟩
 
-theorem read_head {v : Vars M} {xs : List Nat} {vs : List M.Value} (h : v.read xs = some vs) {u : M.Value} (hu : vs.head? = some u) : ∃ x, xs.head? = some x ∧ v x = some u := by
-  cases xs with
-  | nil => cases h; cases hu
-  | cons x xs =>
-    unfold Vars.read at h
-    obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.1 h
-    obtain ⟨as, _, rfl⟩ := Option.map_eq_some_iff.1 h
-    cases hu; exact ⟨x, rfl, ha⟩
 
 /-! ## The marks -/
 
 /-- The mark of what an instruction has made. -/
 def newMark (ρ : Nat) : Role → Option Nat
-  | .reads | .computes => some 1
-  | .makes | .captures | .finds | .stores | .calls => some ρ
+  | .computes | .tells => some 1
+  | .makes | .captures | .calls | .converts => some ρ
   | _ => none
+
+/-- The roles of instructions that can change something that the render has made. -/
+def changes : Role → Bool
+  | .calls | .converts => true
+  | _ => false
+
+theorem changes_mark {ρ : Nat} {r : Role} (h : changes r = true) : newMark ρ r = some ρ ∧ frees r = false := by
+  cases r <;> first | exact ⟨rfl, rfl⟩ | cases h
 
 open Classical in
 /-- The marks after an instruction at region `ρ` with the operands `vs`. -/
@@ -102,17 +102,16 @@ theorem marked_none (h : ¬mem.New w₀ w' t) (hk : κ t = none) : marked κ ρ 
 
 end
 
-/-- What the check has found out of an instruction at region `ρ` whose operands reach the regions `rs`, and the first one of them `rs₁`. -/
-structure Fits (G : Guide M.Op M.Ask) (r : Role) (ρ : Nat) (rs rs₁ : List Nat) : Prop where
+/-- What the check has found out of an instruction at region `ρ` whose operands reach the regions `rs`. -/
+structure Fits (G : Guide M.Op M.Ask) (r : Role) (ρ : Nat) (rs : List Nat) : Prop where
   closed : ∀ b ∈ rs, ∀ c ∈ G.holds b, c ∈ rs
-  closes : r = .closes → rs = []
-  makes : r = .makes ∨ r = .captures ∨ r = .finds ∨ r = .stores ∨ r = .calls → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
-  stores : r = .stores → ∀ b ∈ rs₁, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
-  calls : r = .calls → ∀ b ∈ rs, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
+  closes : r = .closes ∨ r = .reads ∨ r = .computes → rs = []
+  makes : r = .makes ∨ r = .captures ∨ r = .calls ∨ r = .converts → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
+  calls : r = .calls ∨ r = .converts → ∀ b ∈ rs, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
   lends : r = .lends → ∀ b ∈ rs, b ∈ G.lent
 
 section
-variable {G : Guide M.Op M.Ask} {all : List Nat} {κ : Marks mem} {ρ : Nat} {r : Role} {rs rs₁ : List Nat} {vs : List M.Value} {w₀ w' : M.World}
+variable {G : Guide M.Op M.Ask} {all : List Nat} {κ : Marks mem} {ρ : Nat} {r : Role} {rs : List Nat} {vs : List M.Value} {w₀ w' : M.World}
 
 theorem own_mem {here : Site} {b : Nat} (h : b ∈ here.own) : b = here.region ∧ here.region ≠ 0 ∧ here.region ≠ 1 := by
   unfold Site.own at h
@@ -126,37 +125,31 @@ theorem own_mem {here : Site} {b : Nat} (h : b ∈ here.own) : b = here.region �
 /-- What the check has found out of the instruction. -/
 theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {op : M.Op} {args targets : List Place} {k : Kind}
     (h : actionOK G role here (.op op args k targets) = true) :
-    Fits G (role (.op op args k targets)) here.region (reaches G args) (hasAll G (args.take 1)) := by
+    Fits G (role (.op op args k targets)) here.region (reaches G args) := by
   simp only [actionOK, Bool.and_eq_true] at h
   obtain ⟨⟨⟨_, hclosed⟩, _⟩, hrole⟩ := h
   simp only [List.all_eq_true, within_iff] at hclosed
   generalize role (.op op args k targets) = r at hrole ⊢
-  refine ⟨hclosed, ?_, ?_, ?_, ?_, ?_⟩
-  · rintro rfl; exact List.isEmpty_iff.1 hrole
-  · rintro (rfl | rfl | rfl | rfl | rfl)
+  refine ⟨hclosed, ?_, ?_, ?_, ?_⟩
+  · rintro (rfl | rfl | rfl) <;> exact List.isEmpty_iff.1 hrole
+  · rintro (rfl | rfl | rfl | rfl)
     · simp only [within_iff] at hrole
       exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
     · simp only [within_iff] at hrole
       exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
-    · simp only [within_iff] at hrole
-      exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
-    · simp only [Bool.and_eq_true, within_iff] at hrole
-      exact ⟨hrole.2 _ List.mem_cons_self, fun b hb => hrole.2 b (List.mem_cons_of_mem _ hb)⟩
-    · simp only [Bool.and_eq_true, within_iff] at hrole
+    all_goals
+      simp only [Bool.and_eq_true, within_iff] at hrole
       have := hrole.2 _ List.mem_cons_self
       exact ⟨this, fun b hb => by rw [(own_mem (hrole.1 b hb)).1]; exact this⟩
-  · rintro rfl
-    simp only [Bool.and_eq_true, within_iff] at hrole
-    exact fun b hb => own_mem (hrole.1 b hb)
-  · rintro rfl
-    simp only [Bool.and_eq_true, within_iff] at hrole
-    exact fun b hb => own_mem (hrole.1 b hb)
+  · rintro (rfl | rfl) <;>
+    · simp only [Bool.and_eq_true, within_iff] at hrole
+      exact fun b hb => own_mem (hrole.1 b hb)
   · rintro rfl
     simp only [Bool.and_eq_true, within_iff] at hrole
     exact hrole.2
 
 /-- All that an instruction could get to has a mark that an object of region `ρ` can hold, or none at all. -/
-theorem marked_given (hs : Fits G r ρ rs rs₁) (hr : ∀ t, Reach mem w₀ vs t → Allowed κ rs t) {t : mem.Ref} (ht : with_ mem (Given κ w₀ vs) w₀ w' t) {c : Nat}
+theorem marked_given (hs : Fits G r ρ rs) (hr : ∀ t, Reach mem w₀ vs t → Allowed κ rs t) {t : mem.Ref} (ht : with_ mem (Given κ w₀ vs) w₀ w' t) {c : Nat}
     (hc : marked κ ρ r vs w₀ w' t = some c) : newMark ρ r = some 1 ∨ newMark ρ r = some ρ ∧ c ∈ G.holds ρ := by
   by_cases hn : mem.New w₀ w' t
   · rw [marked_new hn] at hc
@@ -171,12 +164,11 @@ theorem marked_given (hs : Fits G r ρ rs rs₁) (hr : ∀ t, Reach mem w₀ vs 
       | exact .inl trivial
       | exact .inr ⟨by trivial, (hs.makes (by simp)).2 c hin⟩
       | exact absurd ⟨rfl, hreach⟩ hfree
-      | (rw [hs.closes rfl] at hin; cases hin)
+      | (rw [hs.closes (by simp)] at hin; cases hin)
 
 theorem marked_heap (hF : F.Lawful) (h : HeapOK G all κ w₀) (hw₀ : mem.Whole w₀) (hst : mem.Stays (Given κ w₀ vs) w₀ w') (hhas : ∀ t, mem.Has w₀ t → mem.Has w' t)
-    (hs : Fits G r ρ rs rs₁) (hr : ∀ t, Reach mem w₀ vs t → Allowed κ rs t) (hr₁ : ∀ v, vs.head? = some v → ∀ t, Occurs mem.onValue v t → Allowed κ rs₁ t)
-    (hch : r.isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell w' t ≠ mem.cell w₀ t → κ t ≠ none ∧
-      (r ≠ .calls → r = .stores ∧ ∃ v, vs.head? = some v ∧ Occurs mem.onValue v t))
+    (hs : Fits G r ρ rs) (hr : ∀ t, Reach mem w₀ vs t → Allowed κ rs t)
+    (hch : r.isHook = false → ∀ {t}, mem.Has w₀ t → mem.cell w' t ≠ mem.cell w₀ t → κ t = some ρ ∧ changes r = true)
     (hrest : r.isHook = false → mem.rest w' = mem.rest w₀) (hρ : ρ ∈ all) (h1 : 1 ∈ all) : HeapOK G all (marked κ ρ r vs w₀ w') w' where
   cells {t x} hx ht1 := by
     refine (hF.cell_only x).mono fun u hu c hc => ?_
@@ -214,15 +206,9 @@ theorem marked_heap (hF : F.Lawful) (h : HeapOK G all κ w₀) (hw₀ : mem.Whol
           exact hg.elim (marked_none hn) (marked_free hn hfr)
         | false =>
           obtain ⟨hk, hwhy⟩ := hch hh ht₀ he
-          have hreach : Reach mem w₀ vs t := hg.resolve_left hk
-          obtain ⟨b, hb⟩ := Option.ne_none_iff_exists'.1 hk
-          have hbρ : b = ρ ∧ newMark ρ r = some ρ ∧ frees r = false := by
-            by_cases hcalls : r = .calls
-            · subst hcalls; exact ⟨(hs.calls rfl b (hr t hreach b hb)).1, rfl, rfl⟩
-            · obtain ⟨rfl, v, hv, ho⟩ := hwhy hcalls
-              exact ⟨(hs.stores rfl b (hr₁ v hv t ho b hb)).1, rfl, rfl⟩
+          obtain ⟨hmark, hfr⟩ := changes_mark (ρ := ρ) hwhy
           refine holds ?_ ((hst.closed.cells (.inl hg) hx).occurs hu)
-          rw [marked_old hn (by rw [hbρ.2.2]; exact nofun), hb, hbρ.1, hbρ.2.1]
+          rw [marked_old hn (by rw [hfr]; exact nofun), hk, hmark]
   rest := by
     cases hh : r.isHook with
     | true =>
