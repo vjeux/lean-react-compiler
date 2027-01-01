@@ -1,3 +1,4 @@
+import EcmaEngine.KernelProgram
 import ReactCompiler.Compile
 
 /-!
@@ -112,6 +113,39 @@ def accepted (f : Function Op Ask) : Bool :=
 def method : Use := { op := .object [.method (.name "m")] }
 
 #guard role some' method = some .calls
+
+/-! ## What belongs to a function of the program alone -/
+
+namespace Own
+
+open Ecma Ecma.Machine EcmaEngine EcmaEngine.KernelTest Facts
+
+/-- JavaScript in one engine. -/
+abbrev Js : Model := EcmaEngine.model .v8
+
+/-- A function object whose code is `code`, with what the machine makes for a call of it: an Environment Record, and an execution context that has it. -/
+def called (code : Value Js) : Ref × Ref × Js.Store :=
+  let (f, σ) := Js.alloc Js.empty n%"Object" [(n%"Strict", .bool true), (n%"ECMAScriptCode", code), (n%"Environment", .enum n%"hidden")]
+  let (e, σ) := Js.alloc σ n%"Function Environment Record" [(n%"FunctionObject", .obj f), (n%"OuterEnv", .enum n%"hidden")]
+  let (c, σ) := Js.alloc σ n%"execution context" [(n%"Function", .obj f), (n%"Realm", .null), (n%"LexicalEnvironment", .record e)]
+  (f, c, σ)
+
+/-- One that is compiled, and one that isn't. -/
+def ours := called (Called.code ⟨0, 0, false, []⟩)
+def other := called .null
+
+/-- Whether a step can look at a slot of the function, and at a component of the execution context of its call. -/
+def sees (w : Ref × Ref × Js.Store) (ofFunction : Bool) (slot : Name) : Bool :=
+  match (keeping w.2.2).eval ⟨es2026, [], [], 0⟩ #[if ofFunction then .obj w.1 else .record w.2.1] (.field (.var 0) slot) w.2.2 with
+  | .ok _ _ => true
+  | .fail _ _ => false
+
+-- of a compiled function nobody sees the text, where it was made, or the variables of its call
+#guard sees ours true n%"Strict" && sees ours false n%"Realm"
+#guard !sees ours true n%"ECMAScriptCode" && !sees ours true n%"Environment" && !sees ours false n%"LexicalEnvironment"
+#guard sees other true n%"ECMAScriptCode" && sees other true n%"Environment" && sees other false n%"LexicalEnvironment"
+
+end Own
 
 /-! ## Calls of `useMemo` -/
 

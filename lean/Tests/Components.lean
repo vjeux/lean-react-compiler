@@ -89,11 +89,12 @@ def fresh (x : String) : Gen String := modifyGet fun s => (s!"{x}{s.next}", { s 
 
 def newGroup : Gen Nat := modifyGet fun s => (s.next + 1, { s with next := s.next + 1 })
 
-/-- These objects are in one another now. Group 0 is that of what comes from outside, and keeps its number. -/
-def join (a b : Nat) : Gen Unit := modify fun s =>
-  let (a, b) := if a == 0 then (b, a) else (a, b)
-  let to (g : Nat) : Nat := if g == a then b else g
-  { s with vars := s.vars.map (fun v => { v with group := to v.group }), frozen := (s.frozen.map to).eraseDups }
+/-- These objects are in one another now. All of them have the number that comes out: 0 when one comes from outside. -/
+def join (g : Nat) (gs : List Nat) : Gen Nat := do
+  let g := if gs.contains 0 then 0 else g
+  let to (h : Nat) : Nat := if gs.contains h then g else h
+  modify fun s => { s with vars := s.vars.map (fun v => { v with group := to v.group }), frozen := (s.frozen.map to).eraseDups }
+  return g
 
 def freeze (gs : List Nat) : Gen Unit := modify fun s => { s with frozen := (gs ++ s.frozen).eraseDups }
 
@@ -243,7 +244,7 @@ def declare (t : Ty) (kind : String) (e : Text) : Gen String := do
   -- What is in one another is one group.
   let g ← match e.2 with
     | [] => pure 0
-    | g :: gs => do gs.forM (join · g); pure g
+    | g :: gs => join g (g :: gs)
   add { name := x, ty := t, isLet := kind == "let", group := g }
   return s!"{kind} {x} = {e.1};"
 
@@ -264,12 +265,12 @@ def change (n : Nat) : Gen String := do
         let v ← one vs
         let o := v.name
         pick [(3, return s!"{o}.n = {← num};"), (2, return s!"{o}.n += {← num};"), (1, return s!"{o}.s = {(← expr .str n).1};"), (1, return s!"grow({o});"), (1, return s!"{o}.n++;"),
-          (1, do let (xs, gs) ← expr .nums n; gs.forM (join · v.group); return s!"{o}.xs = {xs};")]),
+          (1, do let (xs, gs) ← expr .nums n; discard (join v.group (v.group :: gs)); return s!"{o}.xs = {xs};")]),
     (2, do match ← own .things with
       | [] => otherwise
       | vs =>
         let v ← one vs
-        pick [(2, do let (o, gs) ← expr .thing n; gs.forM (join · v.group); return s!"{v.name}.push({o});"), (1, return s!"if ({v.name}.length > 0) {v.name}[0].n = {← num};")])]
+        pick [(2, do let (o, gs) ← expr .thing n; discard (join v.group (v.group :: gs)); return s!"{v.name}.push({o});"), (1, return s!"if ({v.name}.length > 0) {v.name}[0].n = {← num};")])]
 
 def assign (n : Nat) : Gen String := do
   let vs := (← get).vars.filter (·.isLet)
@@ -278,7 +279,7 @@ def assign (n : Nat) : Gen String := do
   if v.ty == .num && (← chance 40) then return s!"{v.name} {← one ["+=", "-=", "*="]} {(← expr .num n).1};"
   let (e, gs) ← expr v.ty n
   -- The variable has one of two objects now.
-  gs.forM (join · v.group)
+  discard (join v.group (v.group :: gs))
   return s!"{v.name} = {e};"
 
 /-- Takes something out of an iterator, or looks further in a text. -/
@@ -317,8 +318,7 @@ def destructure (n : Nat) : Gen String := do
         let r ← fresh "rest"
         -- The rest is a new object, and can have a list of the old one in it.
         let g ← newGroup
-        gs.forM (join · g)
-        add { name := r, ty := .rest, group := g }
+        add { name := r, ty := .rest, group := ← join g (g :: gs) }
         return s!"const \{ n: {a}{d}, s: {b}, ...{r} } = {o};"
       return s!"const \{ n: {a}{d}, s: {b} } = {o};"),
     (3, do

@@ -9,7 +9,7 @@ import ReactCompiler.Code.Steps
 `meaning S` is the `Meaning` of the instructions of JavaScript: lean-web's machine runs them. An instruction on its way is a configuration of the machine in which only the algorithms of that
 instruction are active: one of `Steps`, and what it has called. A world is all there is beside them, such as the store.
 
-Four things are not the machine's own:
+Five things are not the machine's own:
 
 - **A function of the program** has no text here. When the machine comes to run the body of one (OrdinaryCallEvaluateBody), that is `Progress.calls`, and its graph or its tree says what
   happens. What it captured is in the function object, where the machine finds the text of other functions. `Function.prototype.toString` shows the text of a function, which the compiler
@@ -18,9 +18,11 @@ Four things are not the machine's own:
   that nobody can tell from this one. No such configuration is known, and there is none when the facts say that the two do the same in both directions.
 - **It stops when the stack of execution contexts is full**, since the compiler can make it less deep, and when a value says that it is *undefined* although it is an object (Annex B.3.6),
   since a question about a value is asked without the store.
+- **It stops when a step looks at what belongs to a function of the program alone** (`isOwn`), such as the variables of its call. Nothing of that is here, and in the text it's something else.
+  No algorithm of the standard that a built-in function or another function runs does that, as far as a program can tell that looked at all of them (spec 002 FR3).
 - **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Facts.Memory.came`), so this is only about worlds that no program comes to.
 
-`running` is the same without the second and the fourth condition, so that it can be computed.
+`running` is the same without the second and the last condition, so that it can be computed.
 -/
 
 namespace ReactCompiler.Code
@@ -319,6 +321,20 @@ def ofStep : StepResult M H → Comes M H
   | .done v c => .ends (.value v) (world c)
   | .stop _ _ => .stops
 
+/-! ## What nobody else may look at
+
+The machine makes an execution context and an Environment Record for a call of a function of the program, as for every function. What is in some of their fields is the function's own business:
+the text has its variables there, and a graph has nothing. So no step may look at these, nor at those of the function object that say what its code is. -/
+
+/-- Whether a value is a function of the program. -/
+def isOurs (σ : M.Store) (v : Value M) : Bool := (functionOf σ v).isSome
+
+/-- Whether a cell is a function of the program, or the execution context or the Environment Record of a call of one. -/
+def isOwn (σ : M.Store) (r : Ref) : Bool := isOurs σ (.obj r) || isOurs σ (M.field σ r n%"Function") || isOurs σ (M.field σ r n%"FunctionObject")
+
+/-- What is known where these cells keep to themselves what they have. -/
+def keeping (σ : M.Store) : Knowledge M.toSorts := { Knowledge.nothing with secret := some (isOwn σ) }
+
 /-- What is different at a place from what the machine does by itself. -/
 inductive Spot where
   | begins
@@ -329,13 +345,19 @@ inductive Spot where
   | body
   /-- Where somebody wants the text of a function. -/
   | text
+  /-- A step before the body of a function that looks at what is the function's own: its environment goes into the Environment Record of the call, that gets the *this* value, and `new` keeps it
+  for later. -/
+  | prepares
   | other
 deriving DecidableEq
 
 def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq alg instruction, Nat.beq pc 0 with
   | true, _, _ => .begins
   | false, true, _ => .ended
-  | false, false, false => .other
+  | false, false, false => match Nat.beq alg n%"NewFunctionEnvironment" && Nat.beq pc 7 || Nat.beq alg n%"OrdinaryCallBindThis" && Nat.beq pc 4 ||
+      Nat.beq alg n%"ECMAScript function object.[[Construct]]" && Nat.beq pc 15 with
+    | true => .prepares
+    | false => .other
   | false, false, true => match Nat.beq alg n%"OrdinaryCallEvaluateBody", Nat.beq alg n%"React.Body", Nat.beq alg n%"%Function.prototype.toString%" with
     | true, _, _ => .entering
     | false, true, _ => .body
@@ -345,10 +367,10 @@ def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq
 /-- Whether there is no room for one more execution context. -/
 def isFull (c : Config M H) : Bool := Nat.ble M.limits.callDepth (Act.contextDepth c.store c.context)
 
-/-- One step of an instruction, where nothing else is known. -/
-def goOn (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c with
+/-- One step of an instruction, where nothing else is known than `K`. -/
+def goOn (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c with
   | true => .stops
-  | false => ofStep (Knowledge.nothing.step P H c)
+  | false => ofStep (K.step P H c)
 
 /-- One step. -/
 def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
@@ -363,7 +385,7 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
       | some f => match activation P n%"React.EvaluateBody" [local? L 0, local? L 1, .math (.int (.ofNat f.count)), .bool f.rest] d with
         | some frame => .next { c with frames := frame :: below }
         | none => .stops
-      | none => goOn P c
+      | none => goOn (keeping c.store) P c
     | .body => match functionOf c.store (local? L 0), local? L 1 with
       | some f, .list l => match (f.captured ++ M.elems c.store l).any (isOdd c.store) with
         | true => .stops
@@ -371,9 +393,10 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
       | _, _ => .stops
     | .text => match functionOf c.store (local? L 0) with
       | some _ => .stops
-      | none => goOn P c
-    | .other => goOn P c
-  | _ => goOn P c
+      | none => goOn (keeping c.store) P c
+    | .prepares => goOn .nothing P c
+    | .other => goOn (keeping c.store) P c
+  | _ => goOn (keeping c.store) P c
 
 /-- How a function of the program returns to the algorithm that called it. -/
 def completion : End (Value M) → Value M

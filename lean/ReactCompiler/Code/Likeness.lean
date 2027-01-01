@@ -239,8 +239,8 @@ theorem Moved.world {c d : Config S.M S.H} (h : S.Moved F c d) : S.Shifted F (wo
 theorem Moved.activations {c d : Config S.M S.H} (h : S.Moved F c d) (hF : F.Pure) : Moves F c.frames d.frames :=
   Eq.trans h.frames (List.map_congr_left fun f _ => (onFrame_eq hF f).symm)
 
-theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn S.P c ≠ .stops) (hd : goOn S.P d ≠ .stops) :
-    Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn S.P c) (goOn S.P d) := by
+theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn .nothing S.P c ≠ .stops) (hd : goOn .nothing S.P d ≠ .stops) :
+    Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn .nothing S.P c) (goOn .nothing S.P d) := by
   have full : isFull d = isFull c := by
     unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (by cases c.context with | nil => rfl | cons r cx => exact clear_none _)]
   unfold goOn at hc hd ⊢
@@ -263,8 +263,11 @@ theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc 
 
 theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : go S.P c ≠ .stops) (hd : go S.P d ≠ .stops) :
     Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
-  have other (ec : go S.P c = goOn S.P c) (ed : go S.P d = goOn S.P d) : Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
+  have machine (ec : go S.P c = goOn .nothing S.P c) (ed : go S.P d = goOn .nothing S.P d) : Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
     rw [ec] at hc ⊢; rw [ed] at hd ⊢; exact goOn_moves hF h hc hd
+  have other (ec : go S.P c = goOn (keeping c.store) S.P c) (ed : go S.P d = goOn (keeping d.store) S.P d) :
+      Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) :=
+    machine (ec.trans (goOn_keeping S.plain (ec ▸ hc))) (ed.trans (goOn_keeping S.plain (ed ▸ hd)))
   have hk := S.fills F
   obtain ⟨fs, cx, ag, σ, s, k⟩ := c
   obtain ⟨fs', cx', ag', τ, s', k'⟩ := d
@@ -279,6 +282,7 @@ theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : 
     | alg a pc L n =>
       have called := functionOf_moves hk hF hs (local? L 0)
       cases hp : spot a pc with
+      | prepares => exact machine (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
       | other => exact other (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
       | begins =>
         have hm := made_moves hk hF L.toList hs
