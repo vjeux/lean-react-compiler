@@ -27,6 +27,17 @@ def laterRegions {Op Ask : Type} : List Site → List (Frame Op Ask) → List Na
   | here :: sites, f :: around => here.region :: frameRegions f ++ laterRegions sites around
   | _, _ => []
 
+/-- The regions that were not over when the block began in which this is. -/
+def openRegions {Op Ask : Type} : List Site → List (Frame Op Ask) → List Nat
+  | _ :: sites, .scope _ :: around => laterRegions sites around
+  | _ :: sites, _ :: around => openRegions sites around
+  | _, _ => []
+
+/-- Code in a block is at the site of the block, and other code at one that is in no block. -/
+def SiteIn {Op Ask : Type} (here : Site) (sites : List Site) (around : List (Frame Op Ask)) : Prop := match openBlocks around with
+  | [] => here.block = false
+  | s :: _ => here.block = true ∧ here.region = s.id ∧ ∀ b ∈ openRegions sites around, b ∈ here.open_
+
 /-- A value that reaches these regions can go where it goes from here. -/
 def Takes (r : List Nat) : List Site → List (Frame M.Op M.Ask) → Prop
   | here :: _, .assign x _ :: _ | here :: _, .before x _ _ :: _ | here :: _, .optional _ x _ :: _ => lvalueOK G here r x = true
@@ -42,12 +53,13 @@ def FrameOK (here : Site) (later reads : List Nat) (sites : List Site) (around :
   | .init l | .test l | .body l | .update l => valueOK G role here blocks l.test = true ∧ (∀ u, l.update = some u → valueOK G role here blocks u = true) ∧
       stmtsOK G role blocks all here later reads l.body = true ∧ stmtsBlocks l.body = []
   | .try x h => stmtsOK G role blocks all here later reads h = true ∧ lvalueOK G here all x = true
-  | .label _ | .switch | .scope _ => True
+  | .label _ | .switch => True
+  | .scope _ => here.block = false
 
 /-- The check has seen what is around. -/
 def AroundOK : List Site → List (Frame M.Op M.Ask) → Prop
   | here :: sites, f :: around => (∃ later reads, (∀ b ∈ laterRegions sites around, b ∈ later) ∧ (∀ x ∈ framesReads around, x ∈ reads) ∧
-      FrameOK G role blocks all here later reads sites around f) ∧ AroundOK sites around
+      FrameOK G role blocks all here later reads sites around f) ∧ AroundOK sites around ∧ SiteIn here sites around
   | [], [] => True
   | _, _ => False
 
@@ -58,7 +70,22 @@ def NowOK (here : Site) (sites : List Site) (around : List (Frame M.Op M.Ask)) :
 
 /-- The check has seen the code that is left at a place: `here` is the site of what runs now, and `sites` are those of what is around it. -/
 def Typed (here : Site) (sites : List Site) (now : Tree.Now M) (around : List (Frame M.Op M.Ask)) : Prop :=
-  NowOK G role blocks all here sites around now ∧ AroundOK G role blocks all sites around
+  NowOK G role blocks all here sites around now ∧ AroundOK G role blocks all sites around ∧ SiteIn here sites around
+
+/-- Code with one frame more around it is at the same site. -/
+theorem SiteIn.push {Op Ask : Type} {here σ : Site} {sites : List Site} {around : List (Frame Op Ask)} (h : SiteIn here sites around) {f : Frame Op Ask}
+    (hf : ∀ s, f ≠ .scope s) : SiteIn here (σ :: sites) (f :: around) := by
+  have h₁ : openBlocks (f :: around) = openBlocks around := by cases f <;> first | rfl | exact absurd rfl (hf _)
+  have h₂ : openRegions (σ :: sites) (f :: around) = openRegions sites around := by cases f <;> first | rfl | exact absurd rfl (hf _)
+  unfold SiteIn at h ⊢
+  rw [h₁, h₂]
+  exact h
+
+theorem SiteIn.free {Op Ask : Type} {here : Site} {sites : List Site} {around : List (Frame Op Ask)} (h : SiteIn here sites around) (hb : here.block = false) : openBlocks around = [] := by
+  unfold SiteIn at h
+  split at h
+  · assumption
+  · rw [hb] at h; cases h.1
 
 /-! ## More is allowed -/
 

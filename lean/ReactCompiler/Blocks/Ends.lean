@@ -102,7 +102,7 @@ variable (hF : F.Lawful) {κ : Marks mem} {here : Site} {sites : List Site} {n :
 include hF top hruns E hG
 
 /-- After the instruction the guide is right again, with the new marks. -/
-theorem marked_top (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
+theorem marked_top (hone : ∀ b ∈ stmtsBlocks (P f).body, b.1.id ≠ 1) (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀) (hxw : x'.1.world mem = w') (hw' : mem.Whole w') (hev : Only mem.onValue (mem.Has w') e.val)
     (hrest : (roleAt role f p).isHook = false → mem.rest w' = mem.rest w₀) (hreads : roleAt role f p = .reads → ∀ v, e = .value v → Only mem.onValue (mem.Has w₀) v)
     (hmade : roleAt role f p = .shows ∨ roleAt role f p = .closes → ∀ t, mem.New w₀ w' t → Fixed P x' t) (hafter : After P y x') :
     ∃ here' sites', TopAt P G role render (marked κ here.region (roleAt role f p) vs w₀ w') here' sites' (n.done (roleAt role) x') f (after p e) w' x' ∧
@@ -176,7 +176,7 @@ theorem marked_top (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀)
     cases hr : roleAt role f p <;> rfl
   rw [hdone]
   have hmine : ∀ {t}, n.own t → mem.Has w₀ t := fun h => top.mine h
-  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_⟩, hsites, hregions⟩
+  refine ⟨here', sites', ⟨top.fn, rfl, hseen', (top.code.after e).1, hheap, fun {t b} hb => ?_, fun {t} ho hk => ?_, fun {h t} hr hm => ?_, fun {t} ho => ?_, hw', fun b hb => ?_, ?_⟩, hsites, hregions⟩
   · simp only
     by_cases hn : mem.New w₀ w' t
     · rw [marked_new hn] at hb
@@ -226,6 +226,22 @@ theorem marked_top (hnow : n.now = some (p, vs, y)) (hyw : y.1.world mem = w₀)
       | exact E.has t (hmine ho)
       | exact E.has t (hmine ho.1)
   · exact top.regions b (hregions b hb)
+  · have hsub := (top.code.after e).2.1
+    intro b hb
+    obtain ⟨h₁, h₂⟩ := top.fresh b (hsub.subset hb)
+    refine ⟨fun t ht => ?_, fun σ hσ => h₂ σ (hsites σ hσ)⟩
+    by_cases hn : mem.New w₀ w' t
+    · rw [marked_new hn] at ht
+      have h1 : (1 : Nat) ≠ b.1.id := by
+        have hin := (top.code.after e).1.1.subset hb
+        exact fun h => hone b hin h.symm
+      have hρ : here.region ≠ b.1.id := h₂ here List.mem_cons_self
+      generalize roleAt role f p = r at ht
+      cases r <;> simp only [newMark, Option.some.injEq] at ht <;> first
+        | (cases ht; done)
+        | exact h1 ht
+        | exact hρ ht
+    · exact h₁ t (marked_some hn ht).1
 
 end
 

@@ -91,6 +91,8 @@ structure TopAt (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem
   mine : ∀ {t}, n.own t → mem.Has w t
   whole : mem.Whole w
   regions : ∀ b ∈ placeRegions here sites p, b ∈ regionIds (P f)
+  /-- A block that is still to come has made nothing yet, and no code is in it. -/
+  fresh : ∀ b ∈ blocksAt p, (∀ t, κ t ≠ some b.1.id) ∧ ∀ σ ∈ here :: sites, σ.region ≠ b.1.id
 
 /-- An instruction of a render `n` of `f` is running. It began at `y`, in the world `w₀`, and now the run is at `x`. What is above the function has only what the instruction can get to. -/
 structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem (Tree.form M)) (f : M.Fn) (p : At M) (op : M.Op) (vs : List M.Value) (w₀ : M.World)

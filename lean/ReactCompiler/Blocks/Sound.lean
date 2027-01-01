@@ -110,7 +110,7 @@ theorem settled_next {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tr
     Settled P G role render F (c, x.2.after P x.1) (notes P (roleAt role) x (c, x.2.after P x.1) ns) t := by
   rcases h with h | ⟨κ, here, sites, n, f, p, k, i, hf, hst, hi, ho, hl⟩
   · exact .inl (Fixed.later h (.more .here (.writes hs hk)))
-  · rcases stands_writes hF K hcheck hT hlay hw hf hst hs hk with ⟨κ', here', sites', n', p', hst', he⟩ | ⟨_, he⟩
+  · rcases stands_writes hF K hcheck hT hlay hw hf hst hs hk with ⟨κ', here', sites', n', p', hst', _, he⟩ | ⟨_, he⟩
     · rcases (he t i hi ho hl).2 with h | h
       · exact .inr ⟨κ', here', sites', n', f, p', k, i, hf, hst', h.1, h.2, hl⟩
       · exact .inl h
@@ -135,7 +135,7 @@ theorem whole_writes (hF : F.Lawful) {c c' : Conf (Tree.form M)} (h : WholeConf 
 theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M.Value} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem} (hf : render f)
     (hw : mem.Whole w) (hvs : ∀ v ∈ vs, Only mem.onValue (mem.Has w) v) (hmade : ∀ h t, o.made h t → mem.Has w t) :
     TopAt P G role render (fun _ => none) {} [] ⟨f, fun _ => False, x, none⟩ f ((Tree.form M).enter (P f) vs) w (⟨.function f ((Tree.form M).enter (P f) vs) w, b⟩, o) := by
-  obtain ⟨hflat, _, _, _, hok⟩ := check_holds hcheck hf
+  obtain ⟨hflat, ⟨_, hone⟩, _, _, hok⟩ := check_holds hcheck hf
   have hR := reached_allows (M := M) hF (fun _ : mem.Ref => none) w
   have hvars : VarsOK (G f) (Reached mem (fun _ => none) w) (Vars.empty.setAll ((P f).context.map Place.decl ++ (P f).params.map (·.place.decl)) vs) := by
     have : ∀ (xs : List Nat) (vs : List M.Value) (v : Vars M), VarsOK (G f) (Reached mem (fun _ => none) w) v → (∀ u ∈ vs, Only mem.onValue (mem.Has w) u) →
@@ -150,9 +150,9 @@ theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M
         | nil => cases hu
         | cons a vs => cases hu; exact (hvs _ List.mem_cons_self).mono fun _ h => ⟨h, fun b hb => by cases hb⟩
     exact this _ vs _ (fun _ _ h => by cases h) hvs
-  refine ⟨rfl, rfl, ⟨⟨⟨[], [], fun _ h => h, fun _ h => h, hok⟩, trivial⟩, hvars, fun _ _ e => by cases e⟩, ⟨?_, hflat, rfl⟩, ?_, fun h => (by cases h), fun h => h.elim, fun _ hm => ⟨rfl, hmade _ _ hm⟩,
-    fun h => h.elim, hw, fun c hc => ?_⟩
-  · show (stmtsBlocks (P f).body ++ []).Sublist _; rw [List.append_nil]; exact .refl _
+  have hsub : (stmtsBlocks (P f).body ++ []).Sublist (stmtsBlocks (P f).body) := by rw [List.append_nil]; exact .refl _
+  refine ⟨rfl, rfl, ⟨⟨⟨[], [], fun _ h => h, fun _ h => h, hok⟩, trivial, rfl⟩, hvars, fun _ _ e => by cases e⟩, ⟨hsub, hflat, rfl⟩, ?_, fun h => (by cases h), fun h => h.elim,
+    fun _ hm => ⟨rfl, hmade _ _ hm⟩, fun h => h.elim, hw, fun c hc => ?_, fun b hb => ⟨fun _ => nofun, fun σ hσ e => ?_⟩⟩
   · exact ⟨fun hx _ => (hw.cells hx).mono fun _ _ _ h => (by cases h), hw.rest.mono fun _ _ => rfl, fun h => (by cases h), fun h => (by cases h)⟩
   · have hc : c = 0 ∨ c ∈ stmtsRegions (P f).body := by
       have : c ∈ 0 :: stmtsRegions (P f).body ++ [] := hc
@@ -160,6 +160,10 @@ theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M
     rcases hc with rfl | hc
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hc)
+  · cases List.mem_singleton.1 hσ
+    have := hone b (hsub.subset hb)
+    have e : 0 = b.1.id := e
+    omega
 
 /-- What stands for other objects is not changed by the next step. -/
 theorem right_leaves {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (h : Right P G role render F g ((c, o), ℓ) ns) {c' : Conf (Tree.form M)}
@@ -317,7 +321,7 @@ theorem stands_replaces {ns : List (Note mem (Tree.form M))} {κ : Marks mem} {h
       · obtain ⟨hk, ht'⟩ := ht.made hr₁ (h.old t hs)
         exact ⟨ht', fun b hb => by rw [hk] at hb; cases hb⟩
     refine ⟨ht.fn, ht.now, ht.seen.map (fun r v hv => hF.value_image hv (himage r)) (hF.undefined σ), (map_code _ _ _).1.2 ht.code, ht.heap, ht.own, fun ho hk => Fixed.later (ht.fixed ho hk) hstep,
-      ht.made, ht.mine, ht.whole, fun b hb => ht.regions b (by rw [map_regions] at hb; exact hb)⟩
+      ht.made, ht.mine, ht.whole, fun b hb => ht.regions b (by rw [map_regions] at hb; exact hb), fun b hb => ht.fresh b ((map_code (P := P) _ f₁ _).2.1 ▸ hb)⟩
   | @works op vs w₀ y above b _ _ hw hi hk =>
     have hconf := hw.conf
     simp only at hconf
