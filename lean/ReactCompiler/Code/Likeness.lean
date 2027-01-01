@@ -20,7 +20,7 @@ variable {M : Model} {F : Filling M.toSorts} {R : M.Store → M.Store → Prop} 
 
 theorem listed_moves (h : Fills M F R) (hR : R σ τ) (vs : List (Value M)) : (listed (vs.map F.val) τ).1 = F.val (listed vs σ).1 ∧ R (listed vs σ).2 (listed (vs.map F.val) τ).2 := by
   have hr : (M.alloc τ n%"List" []).1 = F.addr (M.alloc σ n%"List" []).1 := h.alloc_ref n%"List" [] hR
-  exact ⟨by simp only [listed, hr, Filling.val], by simp only [listed, hr]; exact h.setElems _ vs (h.alloc n%"List" [] hR)⟩
+  exact ⟨by simp only [listed, hr, Filling.val], by simp only [listed, hr]; exact h.setElems _ vs (h.alloc n%"List" [] hR) (h.alloc_alone n%"List" [] hR)⟩
 
 theorem made_moves (h : Fills M F R) (hF : F.Pure) : ∀ (as : List (Value M)) {σ τ : M.Store}, R σ τ →
     (made (as.map F.val) τ).1 = (made as σ).1.map F.val ∧ R (made as σ).2 (made (as.map F.val) τ).2

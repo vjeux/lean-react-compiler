@@ -30,6 +30,9 @@ theorem only_occurs (x : X) : Only Holds.on (Occurs Holds.on x) x := by
   intro r hr h
   exact only_iff.1 h r hr rfl
 
+theorem occurs_on {s : Ref → Ref} {x : X} {r : Ref} (h : Occurs Holds.on x r) : Occurs Holds.on (Holds.on s x) (s r) := fun hn =>
+  h (only_iff.2 fun t ht e => only_iff.1 hn (s t) (Holds.mem_on.2 ⟨t, ht, rfl⟩) (by rw [e]))
+
 end
 
 /-! ## The world without its objects -/
@@ -206,6 +209,8 @@ theorem footing_lawful : S.footing.Lawful where
       exact congrArg (Prod.mk p.1) (Holds.on_id p.2)
   value_only v := only_occurs (X := Value S.M) v
   cell_only x := only_occurs (X := Cell S.M) x
+  value_occurs h := occurs_on (X := Value S.M) h
+  cell_occurs h := occurs_on (X := Cell S.M) h
   undefined _ := rfl
   parts s v := parts_on (M := S.M) (s := s) v
   answer {T s vs} a hs hv := answer_on (M := S.M) (s := s) a vs fun r hr t ht => by

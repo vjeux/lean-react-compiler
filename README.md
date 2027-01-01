@@ -4,11 +4,11 @@ The passes of [React Compiler](https://react.dev/learn/react-compiler), written 
 
 React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when a theorem says that the change is safe for it. Otherwise it comes out as it is. What the theorem takes for granted of the rest of the program, such as that nobody changes an object that went into JSX, is written down as [statements about its runs](lean/ReactCompiler/Rules.lean), each with the rule of React that it stands for.
 
-**Status: started on Dec 31 2026. It compiles, and what comes out remembers:** of the 1,850 functions in React Compiler's own test inputs that get this far, 1,849 come out, and 1,311 of them remember something, 2,178 blocks in all. What is proved is the way between the compiler's two forms of a function. That a function gets into the first form right is tested and not proved yet. The [specs](specs) say what has to be proved.
+**Status: started on Dec 31 2026. It compiles, and what comes out remembers:** of the 1,850 functions in React Compiler's own test inputs that get this far, the check accepts 2,350 of 2,677 blocks, and 1,396 functions can remember something. What is proved is the way between the compiler's two forms of a function. That a function gets into the first form right is tested and not proved yet. The [specs](specs) say what has to be proved.
 
 What there is so far:
 
-- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean), and none of them can go: for each there is [a program](lean/ReactCompiler/Small/Examples.lean) that breaks only this one, and that comes out wrong. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The [passes that choose the blocks](lean/ReactCompiler/Choose) follow the original and need no proof, since the check decides. Of the 2,676 blocks that they choose in React Compiler's own test inputs it accepts 2,273. It's enough that the function as it was read keeps the rules, since the passes keep them. `theorem ReactCompiler.Code.Compiled.safe` says all of this at once, for everything between the two ends.
+- **A block can be skipped.** `theorem ReactCompiler.Blocks.check_safe`: a program whose blocks pass one check, and that keeps the Rules of React, does only what it can do as it is written when objects are reused. The rules are [statements about runs](lean/ReactCompiler/Rules.lean), and none of them can go: for each there is [a program](lean/ReactCompiler/Small/Examples.lean) that breaks only this one, and that comes out wrong. The instructions have to keep some laws, and those of JavaScript do (`theorem ReactCompiler.Code.Setting.footing_lawful`), given two facts about lean-web's machine that aren't proved yet ([spec 001](specs/001-architecture/spec.md)). The [passes that choose the blocks](lean/ReactCompiler/Choose) follow the original and need no proof, since the check decides. Of the 2,677 blocks that they choose in React Compiler's own test inputs it accepts 2,350. It's enough that the function as it was read keeps the rules, since the passes keep them. `theorem ReactCompiler.Code.Compiled.safe` says all of this at once, for everything between the two ends.
 - **Thirteen passes that change a function keep what it does**, also when objects are reused: `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.DeadCodeElimination.correct` and the others in [Flow](lean/ReactCompiler/Flow). One check goes through a function before and after a pass at once and accepts only what does the same (`theorem ReactCompiler.Plan.simulates`). Where it refuses, the function stays as it was. What these theorems ask of the instructions holds for those of JavaScript (`theorem ReactCompiler.Code.Setting.known_right`).
 - **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
 - **From the compiler's form to text** nothing has to be trusted: the text is read again, and what came of it is the last version of the function that all checks look at, with its blocks (`theorem ReactCompiler.Tree.agreesApart_agrees`). So `theorem ReactCompiler.Code.Compiled.safe` is about the text that comes out. [Texts that are wrong in one place](lean/Tests/Text.lean) are refused, one that forgets a dependency among them.
@@ -19,7 +19,16 @@ What there is so far:
 
 ## Why a proof
 
-Three components, tried on Dec 31 2026 with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler:
+All of these were tried with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler. The first one is ordinary code:
+
+```jsx
+function First({users, title}) {
+  const [first] = users.values();
+  return <p>{title}: {first}</p>;
+}
+```
+
+It keeps the Rules of React. With a Map of two names, and another title in each render, it shows *Ada* each time. Compiled, it shows *Ada*, then *Grace*, and then nothing: the compiler keeps the iterator that `users.values()` has made, and each render takes the next value out of it. Here it comes out right. Who takes a value out of an object changes it, and the check lets no block remember an object that is changed after the block.
 
 ```jsx
 function Zero({x}) {
@@ -50,7 +59,7 @@ function Effect({log}) {
 
 In three renders the effect runs three times. Compiled, it runs once. This one is what the compiler is for. But whether it's harmless depends on the effect, so it has to be said exactly what may change, and proved that nothing else does.
 
-In a small language that has just enough for them, all three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
+In a small language that has just enough for them, the last three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
 
 Compiled here and rendered with the same React:
 
@@ -89,6 +98,28 @@ function Zero(t0) {
 
 function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
 ```
+
+## Without the Rules of React
+
+`theorem ReactCompiler.Code.Compiled.safe` is about one module, and takes for granted that the rest of the program keeps the rules. One module can't tell: this component shows something else when it's compiled and another module pushes into `items`.
+
+```jsx
+function List({items}) {
+  return <ul>{items.map((item) => <li>{item}</li>)}</ul>;
+}
+```
+
+**With the whole page at hand nothing has to be taken for granted.** [lean-js-minifier](https://github.com/vjeux/lean-js-minifier) has a check, with a theorem, that says whether two scripts show the same on a page however often the visitor clicks. It knows nothing of React and doesn't ask who wrote the second script. Here are five small apps, each in one file with a React of 50 lines, and the same pages with their components compiled:
+
+| | React Compiler 1.0.0 | Here |
+|---|---|---|
+| a list whose current step moves with each click | the same | the same |
+| an app that changes an array after it was a prop, against the rules | **not the same** | **not the same** |
+| `First` from above | **not the same** | the same |
+| a component that tells *0* and *-0* apart | **not the same** | the same |
+| an assignment that throws and is caught | **not the same** | the same |
+
+This works for small pages. The real React isn't among them yet, and neither is a page that gets something from outside. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
 
 ## What is proved of what
 

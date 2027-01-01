@@ -1,4 +1,5 @@
 import ReactCompiler.Blocks.Check
+import ReactCompiler.Flow.Order
 import Std.Data.HashMap
 
 /-!
@@ -89,7 +90,7 @@ structure Tables where
   /-- Something was added. -/
   more : Bool := false
 
-def Tables.guide (t : Tables) : Guide where
+def Tables.guide {Ask : Type} (t : Tables) : Guide Op Ask where
   has x := t.has.getD x []
   holds b := t.holds.getD b []
   home _ := none
@@ -112,16 +113,18 @@ def Tables.addLent (t : Tables) (bs : List Nat) : Tables :=
   if new.length == t.lent.length then t else { t with lent := new, more := true }
 
 /-- One of these things is said. -/
-def Tables.say (role : Action Op → Role) (all : List Nat) (t : Tables) : Wants Op → Tables
-  | .has site x from_ => t.addHas x (from_.flatMap (actionHas t.guide (capturing role t.guide) site ·))
+def Tables.say (role : Action Op → Role) (all : List Nat) (t : Tables) (w : Wants Op) : Tables :=
+  let G (t : Tables) : Guide Op Unit := t.guide
+  match w with
+  | .has site x from_ => t.addHas x (from_.flatMap (actionHas (G t) (capturing role (G t)) site ·))
   | .all x => t.addHas x all
   | .runs site a => match a with
     | .op _ args _ _ =>
       -- what one gets to from something that one gets to
-      let t := (hasAll t.guide args).foldl (fun t b => t.addHolds b ((t.guide.holds b).flatMap t.guide.holds)) t
-      let r := reaches t.guide args
-      match capturing role t.guide a with
-      | .makes | .finds | .stores => t.addHolds site.region (site.region :: r)
+      let t := (hasAll (G t) args).foldl (fun t b => t.addHolds b (((G t).holds b).flatMap (G t).holds)) t
+      let r := reaches (G t) args
+      match capturing role (G t) a with
+      | .makes | .captures | .finds | .stores => t.addHolds site.region (site.region :: r)
       | .calls => t.addHolds site.region [site.region]
       | .lends => t.addLent r
       | _ => t
@@ -144,7 +147,7 @@ def homes (params : List Nat) (wants : List (Wants Op)) : Std.HashMap Nat (Optio
     | _ => t) {}
 
 /-- The smallest guide that agrees with each instruction of `f`. -/
-def propose (role : Action Op → Role) (f : Function Op Ask) : Guide :=
+def propose (role : Action Op → Role) (f : Function Op Ask) : Guide Op Ask :=
   let wants := stmtsWants {} f.body
   let all := regionIds f
   let home := homes ((f.context ++ f.params.map (·.place)).map Place.decl) wants
@@ -188,9 +191,185 @@ end
 
 end
 
-/-- The same function, where each block says all that it depends on and all that it gives, and the guide for it. Blocks in loops and in others have to be given up before. -/
-def complete (role : Action Op → Role) (f : Function Op Ask) : Function Op Ask × Guide :=
-  let G := propose role f
-  ({ f with body := completeStmts G.home [] f.body }, G)
+/-! ## What is so from some place on -/
+
+/-- A number by which a statement is found again. Two different ones can have the same, and so can two values and two points. -/
+def stmtMark : Stmt Op Ask → UInt64
+  | .instr i => mixHash 1 (hash i.id)
+  | .terminal _ _ n _ => mixHash 2 (hash n)
+  | .scope s _ => mixHash 3 (hash s.id)
+  | .prunedScope s _ => mixHash 4 (hash s.id)
+
+def stmtsMark : List (Stmt Op Ask) → UInt64
+  | [] => 5
+  | s :: _ => stmtMark s
+
+partial def valueMark : Value Op Ask → UInt64
+  | .action a => mixHash 6 (hash ((a.reads ++ a.targets).map Place.decl))
+  | .logical _ l r => mixHash 7 (mixHash (valueMark l) (valueMark r))
+  | .conditional _ t y n => mixHash 8 (mixHash (valueMark t) (mixHash (valueMark y) (valueMark n)))
+  | .sequence is v => is.foldl (fun h i => mixHash h (valueMark i.value)) (valueMark v)
+  | .optional _ _ o r => mixHash 9 (mixHash (valueMark o.value) (valueMark r))
+
+def frameMark : Frame Op Ask → UInt64
+  | .stmts rest => mixHash 10 (stmtsMark rest)
+  | .assign x rest => mixHash 11 (mixHash (hash (x.map Place.decl)) (stmtsMark rest))
+  | .before x rest w => mixHash 12 (mixHash (hash (x.map Place.decl)) (mixHash (hash rest.length) (valueMark w)))
+  | .logical _ r => mixHash 13 (valueMark r)
+  | .conditional _ y n => mixHash 14 (mixHash (valueMark y) (valueMark n))
+  | .optional _ x r => mixHash 15 (mixHash (hash (x.map Place.decl)) (valueMark r))
+  | .init l => mixHash 16 (stmtsMark l.body)
+  | .test l => mixHash 17 (stmtsMark l.body)
+  | .update l => mixHash 18 (stmtsMark l.body)
+  | .body l => mixHash 19 (stmtsMark l.body)
+  | .scope s => mixHash 20 (hash s.id)
+  | .try _ h => mixHash 21 (stmtsMark h)
+  | .label _ => 22
+  | .switch => 23
+
+def pointMark (p : Point Op Ask) : UInt64 := p.around.foldl (fun h f => mixHash h (frameMark f)) <| match p.spot with
+  | .stmts rest => mixHash 24 (stmtsMark rest)
+  | .value v => mixHash 25 (valueMark v)
+  | .given short => if short then 26 else 27
+
+/-- The points of a function, with what is known there and how many ways come in. -/
+structure Points (Op Ask : Type) where
+  all : Array (Point Op Ask × List Fact × Nat) := #[]
+  marks : Std.HashMap UInt64 (List Nat) := {}
+
+/-- Where a point comes in the text: what runs next after it, and the inner ones first. So a place where ways come together waits for all of them. -/
+def order (p : Point Op Ask) : Nat × Nat :=
+  let first (ss : List (Stmt Op Ask)) : Option Nat := match ss with
+    | .instr i :: _ => some i.id
+    | .terminal _ _ n _ :: _ => some n
+    | .scope s _ :: _ | .prunedScope s _ :: _ => some s.first
+    | [] => none
+  let here := match p.spot with
+    | .stmts ss => first ss
+    | _ => none
+  let next := here <|> p.around.findSome? fun
+    | .stmts ss | .assign _ ss => first ss
+    | _ => none
+  (next.getD 1000000000, 1000000000 - p.around.length)
+
+section
+variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role)
+
+/-- Where it goes on, with what is known there. -/
+def nexts (p : Point Op Ask) (fs : List Fact) : List (Point Op Ask × List Fact) :=
+  let go (e : Chart.Edge (Point Op Ask)) := (e.to, moved e.moves fs)
+  match p.act with
+  | .stops | .returns _ | .throws _ => []
+  | .goes e => [go e]
+  | .asks _ _ yes no => [go yes, go no]
+  | .picks _ _ arms otherwise => arms.map (go ·.2) ++ [go otherwise]
+  | .runs _ args x xs after caught => (after, ran (p.role role) args x xs fs) :: caught.toList.map fun (y, e) => (e.to, moved e.moves (kept (p.role role) y.toList fs))
+
+/-- Goes through the function until nothing changes any more. `keeps` says which facts are worth it. -/
+partial def explore (keeps : Point Op Ask → Fact → Bool) (todo : Std.TreeMap ((Nat × Nat) × Nat) Unit (compareLex (compareOn fun x => x.1.1) (compareLex (compareOn fun x => x.1.2) (compareOn fun x => x.2))))
+    (F : Points Op Ask) : Points Op Ask := match todo.minKey? with
+  | none => F
+  | some k => match F.all[k.2]? with
+    | none => F
+    | some (p, fs, _) =>
+      let (todo, F) := (nexts role p fs).foldl (init := (todo.erase k, F)) fun (todo, F) (q, gs) =>
+        let gs := (gs.filter (keeps q)).eraseDups
+        let m := pointMark q
+        let same := F.marks.getD m []
+        match same.find? fun i => match F.all[i]? with | some (q', _) => decide (q = q') | none => false with
+        | some i => match F.all[i]? with
+          | some (_, old, n) =>
+            let new := old.filter gs.contains
+            (if new.length = old.length then todo else todo.insert (order q, i) (), { F with all := F.all.set! i (q, new, n + 1) })
+          | none => (todo, F)
+        | none => (todo.insert (order q, F.all.size) (), { all := F.all.push (q, gs, 1), marks := F.marks.insert m (F.all.size :: same) })
+      explore keeps todo F
+
+/-- All points of a function. Facts are worth it about variables that are read somewhere and have objects of this render. -/
+def pointsOf (G : Guide Op Ask) (f : Function Op Ask) : Points Op Ask :=
+  let start : Point Op Ask := ⟨.stmts f.body, []⟩
+  let reads : Std.HashMap Nat Nat := (stmtsReads f.body).foldl (fun m x => m.insert x (m.getD x 0 + 1)) {}
+  let useful (q : Point Op Ask) (x : Nat) : Bool := match x with
+    | 0 => !(q.spot matches .stmts _)
+    | x + 1 => 0 < reads.getD x 0 && !(G.has x).isEmpty
+  let keeps (q : Point Op Ask) : Fact → Bool
+    | .given x => useful q x
+    | .same x y | .inside x y => useful q x && useful q y
+  explore role keeps (Std.TreeMap.empty.insert (order start, 0) ()) { all := #[(start, [], 1)], marks := ({} : Std.HashMap UInt64 (List Nat)).insert (pointMark start) [0] }
+
+end
+
+/-- For each instruction, by the variable that gets its value and those that it reads: which of these React has got before, wherever it stands. -/
+abbrev Givens := Std.HashMap (Nat × List Nat) (List Nat)
+
+def givenKey (to : Option Place) (a : Action Op) : Nat × List Nat := ((to.map fun x => x.decl + 1).getD 0, a.reads.map Place.decl)
+
+def Points.givens (F : Points Op Ask) : Givens := F.all.foldl (init := {}) fun m (p, fs, _) => match p with
+  | ⟨.value (.action a), around⟩ =>
+    let to := match around with
+      | .assign x _ :: _ | .before x _ _ :: _ | .optional _ x _ :: _ => x
+      | _ => none
+    let k := givenKey to a
+    let now := (a.reads.map Place.decl).filter fun x => fs.contains (.given (x + 1))
+    m.insert k (match m[k]? with | some old => old.filter now.contains | none => now)
+  | _ => m
+
+section
+variable (G : Guide Op Ask) (m : Givens)
+
+mutual
+partial def flagValue (to : Option Place) : Value Op Ask → Value Op Ask
+  | .action a =>
+    let given := m.getD (givenKey to a) []
+    .action (a.mapReads fun x => { x with given := given.contains x.decl && !(G.has x.decl).isEmpty })
+  | .logical q l r => .logical q (flagValue none l) (flagValue to r)
+  | .conditional q t y n => .conditional q (flagValue none t) (flagValue to y) (flagValue to n)
+  | .sequence is v => .sequence (is.map flagInstr) (flagValue to v)
+  | .optional b q o r => .optional b q (flagInstr o) (flagValue to r)
+partial def flagInstr (i : Instr Op Ask) : Instr Op Ask := { i with value := flagValue i.lvalue i.value }
+end
+
+mutual
+partial def flagStmt : Stmt Op Ask → Stmt Op Ask
+  | .instr i => .instr (flagInstr G m i)
+  | .scope s b => .scope s (b.map flagStmt)
+  | .prunedScope s b => .prunedScope s (b.map flagStmt)
+  | .terminal t l n c => .terminal (flagTerminal t) l n c
+partial def flagTerminal : Terminal Op Ask → Terminal Op Ask
+  | .switch q x cases => .switch q x (cases.map fun c => { c with body := c.body.map flagStmt })
+  | .doWhile b q t => .doWhile (b.map flagStmt) q (flagValue G m none t)
+  | .while q t b => .while q (flagValue G m none t) (b.map flagStmt)
+  | .for i q t u b => .for (flagValue G m none i) q (flagValue G m none t) (u.map (flagValue G m none)) (b.map flagStmt)
+  | .forOf i q t b => .forOf (flagValue G m none i) q (flagValue G m none t) (b.map flagStmt)
+  | .forIn q i b => .forIn q (flagValue G m none i) (b.map flagStmt)
+  | .if q x y n => .if q x (y.map flagStmt) (n.map (·.map flagStmt))
+  | .label b => .label (b.map flagStmt)
+  | .try b x h => .try (b.map flagStmt) x (h.map flagStmt)
+  | t => t
+end
+
+end
+
+/-- The table for the check has the points where ways come together, and some others, so that the facts are only those that are worth it. -/
+def Points.table (F : Points Op Ask) : Table Op Ask :=
+  let isEntry : Nat × Point Op Ask × List Fact × Nat → Bool | (i, p, _, n) => 1 < n || p.spot matches .stmts _ && i % 8 = 0
+  let chosen := (F.all.toList.zipIdx.map fun (x, i) => (i, x)).filter isEntry
+  let places : Std.HashMap UInt64 (List Nat) := chosen.zipIdx.foldl (fun m ((_, p, _), i) => let k := pointMark p; m.insert k (i :: m.getD k [])) {}
+  { entries := (chosen.map fun (_, p, fs, _) => (p, fs)).toArray, find := fun p => places.getD (pointMark p) [], fuel := F.all.size + 1 }
+
+section
+variable [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (f : Function Op Ask)
+
+/-- The same function, where each read says whether React has got the objects by then, and the guide for it. -/
+def withMarks : Function Op Ask × Guide Op Ask :=
+  let G₀ := propose role f
+  let f := { f with body := f.body.map (flagStmt G₀ (pointsOf role G₀ f).givens) }
+  -- for the new guide the marked reads have no objects, so the first one says what is worth it
+  (f, { propose role f with known := (pointsOf role G₀ f).table })
+
+/-- The same function, where each block says all that it depends on and all that it gives, and has these marks, and the guide for it. Blocks in loops and in others have to be given up before. -/
+def complete : Function Op Ask × Guide Op Ask := withMarks role { f with body := completeStmts (propose role f).home [] f.body }
+
+end
 
 end ReactCompiler.Blocks

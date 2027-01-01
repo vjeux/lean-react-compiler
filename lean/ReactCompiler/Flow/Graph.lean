@@ -36,6 +36,8 @@ structure Place where
   effect : Effect := .unknown
   /-- Whether the value can be another one in another render. Written down by the passes that decide. -/
   reactive : Bool := false
+  /-- Where it's read: React has got all objects in it by now that this render has made. Written down for the check of the blocks, which sees whether it's so. -/
+  given : Bool := false
   loc : Loc := {}
 deriving DecidableEq, Repr, Inhabited
 

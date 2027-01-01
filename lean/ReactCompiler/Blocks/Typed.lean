@@ -11,7 +11,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} (G : Guide) (role : Action M.Op → Role) (blocks all : List Nat)
+variable {M : Meaning} (G : Guide M.Op M.Ask) (role : Action M.Op → Role) (blocks all : List Nat)
 
 /-! ## At a place -/
 

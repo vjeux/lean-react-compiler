@@ -248,7 +248,7 @@ theorem done_is {role : Nat → Place → Role} {fuel : Nat} {n n' : SNote} {m :
           refine and_congr_right fun _ => ?_
           simp only [Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, reached_iff hrs]
         · cases hn
-      | reads | computes | makes | finds | closes | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
+      | reads | computes | makes | finds | closes | captures | shows | stores | calls => rw [hr] at hrole; simp only [hr, hrole] at hn ⊢; exact rest hn
 
 /-- What is remembered goes on in the same way. -/
 theorem notes_is {role : Nat → Place → Role} {fuel : Nat} {x x' : SState} {ns ns' : List SNote} {ms : List (Note mem (Tree.form lang))} (h : Pairs (SNote.Is P) ns ms)
@@ -383,8 +383,17 @@ def keeps (x : SState) (ns : List SNote) (l : List (World × List Nat)) : Rule �
     | _, _ => true
   | .makes => match x.1.now, ns with
     | .instr g, n :: _ => match n.working role renders with
-      | some (p, _, w) => !(decide (role n.fn p = .makes) || decide (role n.fn p = .closes)) || match Going.step g with
+      | some (p, _, w) => !(decide (role n.fn p = .makes) || decide (role n.fn p = .closes) || decide (role n.fn p = .captures)) || match Going.step g with
         | .ends (.value v) w' => (Holds.refs v).all (news w w').contains
+        | _ => true
+      | none => true
+    | _, _ => true
+  | .closes => match x.1.now, ns with
+    | .instr g, n :: _ => match n.working role renders with
+      | some (p, vs, _) => !(decide (role n.fn p = .closes) || decide (role n.fn p = .captures)) || match Going.step g with
+        | .ends (.value v) w' => match reached w' [v] with
+          | some rs => vs.all fun u => (Holds.refs u).all rs.contains
+          | none => false
         | _ => true
       | none => true
     | _, _ => true
@@ -535,8 +544,22 @@ theorem keeps_says {role : Nat → Place → Role} {component renders : Nat → 
       have hs : Going.step g' = .ends (.value v) w := hs
       rw [his.fn] at hrole
       simp only [keeps, hg, hwk, hs, Bool.or_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
-      have hk := hk.resolve_left fun h => hrole.elim h.1 h.2
+      have hk := hk.resolve_left fun h => hrole.elim h.1.1 (·.elim h.1.2 h.2)
       exact (only_iff (X := Value)).2 fun t ht => mem_news.1 (List.contains_iff_mem.1 (List.all_eq_true.1 hk t ht))
+  | closes =>
+    intro X ms m p vs y g' v w hw hrole hg hs u hu
+    obtain ⟨x, ns, _, rfl, hp, hk⟩ := h hw.told
+    cases hp with
+    | cons his =>
+      have hwk := is_working his hw.render hw.now hw.noHook
+      have hg : x.1.now = .instr g' := hg
+      have hs : Going.step g' = .ends (.value v) w := hs
+      rw [his.fn] at hrole
+      simp only [keeps, hg, hwk, hs, Bool.or_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not] at hk
+      have hk := hk.resolve_left fun h => hrole.elim h.1 h.2
+      split at hk
+      · next rs hrs => exact (only_iff (X := Value)).2 fun t ht => (reached_iff hrs t).1 (List.contains_iff_mem.1 (List.all_eq_true.1 (List.all_eq_true.1 hk u hu) t ht))
+      · cases hk
   | given =>
     intro f p w b o ms m op vs c hT hr ht hrole hs t ho hreach
     obtain ⟨x, ns, _, hx, hp, hk⟩ := h hT
