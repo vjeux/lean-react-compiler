@@ -1,4 +1,6 @@
 import Facts.Syntax.Print
+import ReactCompiler.Flow.Live
+import ReactCompiler.Flow.Order
 import ReactCompiler.Code.Scopes
 import ReactCompiler.Code.Instruction
 
@@ -30,6 +32,8 @@ structure Lowered where
   /-- The names of the variables of the source, by their numbers. All others are temporary. -/
   names : List (Nat × String)
   variables : Variables
+  /-- What one sees of the function of the source. -/
+  shape : FunctionShape
 
 namespace Lower
 
@@ -206,7 +210,7 @@ def usesOfFunc (f : Func) : List String := ((((usesVisit true).func f).run #[]).
 def capturedBy (f : Func) : M (List String) := do
   let s ← get
   (usesOfFunc f).filterM fun x => match s.variables[x]? with
-    | some v => if v.declared == .own && s.depth < v.depth then unsupported s!"a function expression that uses its own name ({x})" else return decide (v.depth ≤ s.depth)
+    | some v => if v.declared == .own && s.depth < v.depth then unsupported s!"a function expression that uses its own name: {x}" else return decide (v.depth ≤ s.depth)
     | none => return false
 
 /-- Whether nobody can tell when an expression is evaluated: it changes nothing, and it gives the same at any other time. -/
@@ -262,6 +266,14 @@ def Partial.flush (p : Partial) : M Partial := do
   | some _, [] => return p
   | some o, ms => return { object := some (← run (.extend ms) (o :: p.values)) }
   | none, ms => return { object := some (← run (.object ms) p.values) }
+
+def shapeOf (f : Func) (name : Utf16) (form : FunctionForm) (strict : Bool) : FunctionShape :=
+  let isPlain : Slot → Bool | .slot _ none | .hole => true | _ => false
+  { form, name, length := (f.params.takeWhile isPlain).length, params := f.params.length, rest := f.rest.isSome, strict }
+
+def hasUseStrict (ss : List Stmt) : Bool := ss.any fun
+  | .directive t => t == Source.ofString "'use strict'" || t == Source.ofString "\"use strict\"" || t == Source.ofString "use strict"
+  | _ => false
 
 def Partial.add (p : Partial) (m : Member) (vs : List Place) : Partial := { p with members := p.members ++ [m], values := p.values ++ vs, copies := p.copies || m == .spread }
 
@@ -421,8 +433,10 @@ partial def members (p : Partial) (ps : List Facts.Syntax.Property) : M Partial 
     | .method _ _ _ => unsupported "a getter or a setter"
   return p
 where
+  /-- A key that isn't a literal becomes text, which can do anything. -/
   isQuietKey : Key → M Bool
-    | .computed e => isQuiet e
+    | .computed (.str _) | .computed (.num _) => return true
+    | .computed _ => return false
     | _ => return true
   /-- The name, and whether it is written as one; or the key. -/
   memberKey : Key → M ((String × Bool) ⊕ Place)
@@ -562,7 +576,7 @@ partial def update (prefixed up : Bool) (e : Expr) : M Place := do
   match e with
   | .name x =>
     if !(← isLocal x) then unsupported s!"{if up then "++" else "--"} of a variable that is declared outside"
-    if ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+    if ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"a constant that is written: {x}"
     let p ← placeOf x
     if ← isShared x then run (.updateContext prefixed up) [p] else give (.op (.update prefixed up) [p] .reassign [p])
   | .member e false k =>
@@ -614,9 +628,9 @@ partial def assignment (op : Option BinaryOp) (t : Facts.Syntax.Pattern) (e : Ex
 /-- Writes a variable. With another kind than `reassign` this is its declaration. -/
 partial def assignName (kind : Kind) (x : String) (v : Place) : M Place := do
   if !(← isLocal x) then
-    if kind == .reassign then run (.storeGlobal x) [v] else unsupported s!"{x} isn't declared"
+    if kind == .reassign then run (.storeGlobal x) [v] else unsupported s!"a variable that isn't declared: {x}"
   else
-    if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+    if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"a constant that is written: {x}"
     let p ← placeOf x
     if ← isShared x then
       unless kind == .reassign || (← get).hoisted.contains x do push p (.op (.declareContext true) [] (← hoistedKind x))
@@ -640,7 +654,8 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
   | .target _ => unsupported "a pattern that writes something else"
   | .array ps rest =>
     -- All parts are written after the last one is there. So nobody must be able to see one before.
-    unless (← ps.allM fun | .hole => return true | .slot p init => canWait p init) && (← rest.toList.allM (canWait · none)) do
+    let later (i : Nat) := Scopes.boundInAll (ps.drop (i + 1)) ++ rest.elim [] Scopes.boundIn
+    unless (← ps.zipIdx.allM fun (p, i) => match p with | .hole => return true | .slot p init => canWait p init (later i)) && (← rest.toList.allM (canWait · none [])) do
       unsupported "an array pattern with a part that somebody can see before the next one is there"
     let mut items : List Code.Item := []
     let mut targets := []
@@ -678,7 +693,8 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
         names := names ++ [ReactCompiler.Property.name x]
         targets := targets ++ [t]
         after := after ++ more.toList
-        if !(← canWait p init) && i + 1 < ps.length then
+        let later := (ps.drop (i + 1)).flatMap (fun | .mk _ p _ => Scopes.boundIn p) ++ rest.elim [] Scopes.boundIn
+        if !(← canWait p init later) && i + 1 < ps.length then
           if rest.isSome then unsupported "an object pattern with a rest and a part that somebody can see before the next one is there"
           discard <| give (.op (.destructure (.object names false)) [v] kind targets)
           after.forM id
@@ -693,18 +709,21 @@ partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit
       discard <| give (.op (.destructure (.object names rest.isSome)) [v] kind targets)
     after.forM id
 
-/-- Whether nobody can tell when a part of a pattern is written: it goes into a variable that only this function has. -/
-partial def canWait (p : Facts.Syntax.Pattern) (init : Option Expr) : M Bool := do
-  match p with
-  | .target (.name x) => return (← isLocal x) && !(← isShared x) && (← init.toList.allM isQuiet)
-  | _ => return false
+/-- Whether nobody can tell when a part of a pattern is written: it goes into a variable that only this function has, and the parts after it don't write that one or one that `init` needs. -/
+partial def canWait (p : Facts.Syntax.Pattern) (init : Option Expr) (later : List String) : M Bool := do
+  match p, init with
+  | .target (.name x), none => return (← isLocal x) && !(← isShared x)
+  | .target (.name x), some e =>
+    let uses := ((((usesVisit false).expr e).run #[]).2.toList.filter (!·.2)).map (·.1)
+    return (← isLocal x) && !(← isShared x) && (← isQuiet e) && !(x :: uses).any later.contains
+  | _, _ => return false
 
 /-- The variable for a part of a pattern, and what is left to do with it. -/
 partial def part (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) : M (Place × Option (M Unit)) := do
   match p, init with
   | .target (.name x), none =>
     if (← isLocal x) && !(← isShared x) then
-      if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+      if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"a constant that is written: {x}"
       return (← placeOf x, none)
     else let t ← temporary; return (t, some (discard <| assignName kind x t))
   | p, init =>
@@ -730,13 +749,8 @@ partial def function (f : Func) (name : Utf16) (form : FunctionForm) : M Place :
   let strict := (← get).strict || hasUseStrict f.body
   let args ← captured.mapM placeOf
   let fn ← body f captured strict
-  let isPlain : Slot → Bool | .slot _ none | .hole => true | _ => false
-  let shape : FunctionShape := { form, name, length := (f.params.takeWhile isPlain).length, params := f.params.length, rest := f.rest.isSome, strict }
+  let shape := shapeOf f name form strict
   run (if form == .method then .objectMethod fn shape else .function fn shape) args
-
-partial def hasUseStrict (ss : List Stmt) : Bool := ss.any fun
-  | .directive t => t == Source.ofString "'use strict'" || t == Source.ofString "\"use strict\"" || t == Source.ofString "use strict"
-  | _ => false
 
 /-- The graph of a function, with its number. -/
 partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := do
@@ -745,6 +759,16 @@ partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := d
   let entry := before.nextBlock
   set { before with nextFn := fn + 1, nextBlock := entry + 1, depth := before.depth + 1, strict, id := entry, kind := .block, instrs := #[], done := [], targets := [], handlers := [], later := {} }
   let context ← captured.mapM placeOf
+  /- A parameter that is a plain variable has its value from the start here, and only after those before it in the source. So they can't use it. -/
+  let slots := f.params ++ (f.rest.map (Slot.slot · none)).toList
+  let usesOf (p : Slot) := (((usesVisit false).slots [p]).run #[]).2.toList
+  for (p, i) in slots.zipIdx do
+    for q in slots.drop (i + 1) do
+      if let .slot (.target (.name x)) none := q then
+        if (usesOf p).any (·.1 == x) then unsupported s!"a parameter that one before it uses: {x}"
+  -- What the body declares with the name of a parameter is another variable when a parameter has an expression, and a function there can tell the two apart.
+  let again := f.body.flatMap Scopes.varNames ++ (Scopes.lexical f.body).map (·.1)
+  if let some (x, _) := (slots.flatMap usesOf).find? fun (x, inside) => inside && again.contains x then unsupported s!"a parameter that is declared again: {x}"
   -- A parameter that isn't a plain variable gets one of its own, and is taken apart in the order of the source.
   let mut params := []
   let mut after := []
@@ -875,21 +899,7 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
     continueWith (.doWhile loop test.id next.id) test
     let v ← expr c
     continueWith (.branch .truth v loop next.id test.id) next
-  | .forOf isAwait start e body =>
-    if isAwait then unsupported "for await"
-    let next ← reserve .block
-    let init ← reserve .loop
-    let test ← reserve .loop
-    let loop ← enter .block do
-      within { label, breaks := next.id, continues := some test.id } (stmt body)
-      return .goto .continue test.id
-    let v ← expr e
-    continueWith (.forOf init.id test.id loop next.id) init
-    let iterator ← run .getIterator [v]
-    continueWith (.goto .break test.id) test
-    let x ← temporary
-    let isOne ← give (.op .iteratorNext [iterator] .const [x])
-    loopVariable start x isOne loop next
+  | .forOf isAwait _ _ _ => unsupported (if isAwait then "for await" else "for-of, whose iterator has to be closed when the loop is left early")
   | .forIn start e body =>
     let next ← reserve .block
     let init ← reserve .loop
@@ -965,7 +975,7 @@ partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
 partial def loopFor (label : Option String) (start : Option Stmt) (test step : Option Expr) (body : Stmt) : M Unit := do
   -- There is a new variable for each time around, and functions that capture it see theirs.
   for x in (match start with | some (.decl .let_ ds) => Scopes.boundInAll ds | _ => []) do
-    if (← get).variables[x]?.any Variable.isShared then unsupported s!"a function that captures the variable {x} of a loop"
+    if (← get).variables[x]?.any Variable.isShared then unsupported s!"a function that captures the variable of a loop: {x}"
   let test' ← reserve .loop
   let next ← reserve .block
   let init ← enter .loop do
@@ -1003,47 +1013,12 @@ partial def loopVariable (start : ForStart) (x isOne : Place) (loop : Nat) (next
 
 end
 
-/-! ## The order of the blocks -/
-
-structure Visited where
-  visited : HashSet Nat := {}
-  used : HashSet Nat := {}
-  /-- Blocks that come after a statement that is reached. -/
-  fallthroughs : HashSet Nat := {}
-  order : List Nat := []
-
-partial def visit (blocks : HashMap Nat (Block Op Ask)) (id : Nat) (isUsed : Bool) (v : Visited) : Visited := Id.run do
-  let wasUsed := v.used.contains id
-  let wasVisited := v.visited.contains id
-  let mut v := { v with visited := v.visited.insert id, used := if isUsed then v.used.insert id else v.used }
-  if wasVisited && (wasUsed || !isUsed) then return v
-  let some b := blocks[id]? | return v
-  if let some f := b.last.fallthrough then
-    if isUsed then v := { v with fallthroughs := v.fallthroughs.insert f }
-    v := visit blocks f false v
-  for s in b.last.successors.reverse do v := visit blocks s isUsed v
-  if !wasVisited then v := { v with order := id :: v.order }
-  return v
-
-/-- spec 002 FR4: the blocks that a run can come to, each before those that it goes to, but for loops. A block after a statement stays as the end of it also when no run comes there. -/
-def ordered (f : Function Op Ask) : Function Op Ask :=
-  let all : HashMap Nat (Block Op Ask) := .ofList (f.blocks.map fun b => (b.id, b))
-  let v := visit all f.entry true {}
-  let blocks := v.order.filterMap fun id => (all[id]?).bind fun b =>
-    if v.used.contains id then some b else if v.fallthroughs.contains id then some { b with instrs := [], last := .unreachable } else none
-  let has (id : Nat) := blocks.any (·.id == id)
-  let blocks := blocks.map fun b => { b with last := match b.last with
-    | .for init test (some u) loop next => .for init test (if has u then some u else none) loop next
-    | .doWhile loop test next => if has test then b.last else .goto .break loop
-    | .try block x handler next => if has handler then .try block x handler next else .goto .break block
-    | t => t }
-  -- The numbers of the instructions.
-  let blocks := (blocks.foldl (init := (1, [])) fun (n, done) b =>
-    let instrs := b.instrs.zipIdx.map fun (i, k) => { i with id := n + k }
-    (n + instrs.length + 1, { b with instrs, lastId := n + instrs.length } :: done)).2.reverse
-  { f with blocks }
-
 end Lower
+
+/-- A variable that can be read before it has a value. The meaning of a graph says nothing about what happens then. -/
+def readEarly (f : Function Op Ask) : Option Nat :=
+  let given := (f.context ++ f.params.map fun p : Graph.Param => p.place).map (·.id)
+  ((f.live.getD f.entry {}).toList.filter (!given.contains ·)).head?
 
 /-- The graph of a function of the source and of those within it. `first` is the first number that isn't used yet. -/
 def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Bool := true) (first : Fn := 0) : Except String Lowered := do
@@ -1051,7 +1026,12 @@ def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Boo
   let shared : HashSet String := variables.fold (init := {}) fun s x v => if v.isShared then s.insert x else s
   if f.async then throw "an async function"
   if f.generator then throw "a generator"
-  let (main, s) ← ((Lower.body f [] (strict || Lower.hasUseStrict f.body)).run outside).run { variables, shared, strict, nextFn := first }
-  return { main, functions := s.functions.reverse.map fun (n, g) => (n, Lower.ordered g), names := s.ids.toList.map fun (x, i) => (i, x), variables }
+  let strict := strict || Lower.hasUseStrict f.body
+  let (main, s) ← ((Lower.body f [] strict).run outside).run { variables, shared, strict, nextFn := first }
+  let functions := s.functions.reverse.map fun (n, g) => (n, g.cleanUp.markPredecessors)
+  for (_, g) in functions do
+    if let some x := readEarly g then throw s!"a variable that can be read before it's declared: {((s.ids.toList.find? (·.2 == x)).map (·.1)).getD "a value"}"
+  let shape := Lower.shapeOf f (.ofString (f.name.getD "")) (if f.arrow then .arrow else if isExpr then .expression else .declaration) strict
+  return { main, shape, functions, names := s.ids.toList.map fun (x, i) => (i, x), variables }
 
 end ReactCompiler.Code
