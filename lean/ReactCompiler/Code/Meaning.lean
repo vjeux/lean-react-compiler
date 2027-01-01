@@ -283,9 +283,6 @@ def activation (P : Machine.Program) (alg : AlgId) (args : List (Value M)) (d : 
 
 variable {H : HostOps M}
 
-/-- A configuration that can't go on. -/
-def halted (c : Config M H) : Config M H := { c with frames := [] }
-
 /-- The activations that an instruction begins with. Nothing in the world changes yet. -/
 def Plan.frames : Plan M → List (Frame M.toSorts)
   | .gives v => [.alg instruction 0 #[v] 0]

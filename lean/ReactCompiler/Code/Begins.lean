@@ -122,6 +122,9 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map (onVal s)) = (
 
 theorem frames_on (p : Plan M) : (p.on s).frames = Holds.on s p.frames := by cases p <;> rfl
 
+/-- The activations that an instruction begins with, when others are in the place of its operands. -/
+theorem start_on (s : Ref → Ref) (op : Op) (vs : List (Value M)) : (op.plan (vs.map (onVal s))).frames = Holds.on s (op.plan vs).frames := by rw [plan_on, frames_on]
+
 /-- The operands are all that an instruction begins with. -/
 theorem plan_refs (op : Op) (vs : List (Value M)) : ∀ r ∈ Holds.refs (op.plan vs).frames, r ∈ Holds.refs vs := by
   classical
