@@ -121,6 +121,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
     let early := Validate.early config C types f
     let (inners, n) ← analyseFunctions config C types f {} (next fs)
     let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
+    let calm := calm sources.look types doings f
     all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
     all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
     let { graph := f, ranges, complaints, .. } := inferMutationAliasingRanges C types inners false doings {} (← found ((← get).graphs.lookup main))
@@ -149,7 +150,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
       outermost "buildReactiveScopeTerminalsHIR" f
       let f := f.flattenReactiveLoopsHIR
       outermost "flattenReactiveLoopsHIR" f
-      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role types matches .hook | .lends
+      let f := f.flattenScopesWithHooksOrUseHIR fun i => (sources.look i).role types calm matches .hook | .lends
       outermost "flattenScopesWithHooksOrUseHIR" f
       let f := propagateScopeDependenciesHIR config C types inners s reactive f
       outermost "propagateScopeDependenciesHIR" f
@@ -170,7 +171,7 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
       made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
       let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
       let types' := declared types fs
-      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types', mistakes, advice }
+      return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types' calm, mistakes, advice }
     tryCatch blocks fun why => throw (mistakes ++ why)
   return (← run.run start).1
 

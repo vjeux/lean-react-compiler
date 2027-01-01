@@ -1,6 +1,6 @@
 import Ecma.Utf16
 import Facts.Source
-import ReactCompiler.Choose.InferTypes
+import ReactCompiler.Choose.InferMutationAliasingEffects
 import ReactCompiler.Code.Instruction
 import ReactCompiler.Rules
 
@@ -12,8 +12,8 @@ import ReactCompiler.Rules
 
 namespace ReactCompiler.Code
 
-open Std (TreeMap)
-open Choose (Look Arg Part Binding Types)
+open Std (TreeMap TreeSet)
+open Choose (Look Arg Part Binding Types Doings)
 
 def Global.binding : Global → Binding
   | .importDefault n m => .importDefault n m
@@ -67,15 +67,25 @@ structure Sources where
   collections : TreeMap Nat Place := {}
   /-- The functions of React that make elements. -/
   runtime : TreeMap Nat Unit := {}
+  /-- The variables that get their place directly before their value: nobody needs them before the declaration. -/
+  atOnce : TreeMap Nat Unit := {}
 
-def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (init := {}) fun s f => f.blocks.foldl (init := s) fun s b => b.instrs.foldl (init := s) fun s i => match i.action with
-  | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
-  | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
-  | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
-  | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
-  | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
-    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
-  | _ => s
+/-- With what the instructions of a block say. -/
+def Sources.add (s : Sources) : List (Graph.Instr Op) → Sources
+  | [] => s
+  | i :: is => add (match i.action with
+    | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
+    | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
+    | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
+    | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
+    | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
+      if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
+    | .op (.declareContext _) _ _ _ => match is with
+      | ⟨_, _, .op (.storeContext _) (x :: _) _ _, _⟩ :: _ => if x.decl = i.lvalue.decl then { s with atOnce := s.atOnce.insert x.decl () } else s
+      | _ => s
+    | _ => s) is
+
+def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (fun s f => f.blocks.foldl (fun s b => s.add b.instrs) s) {}
 
 /-- `jsx(tag, { … }, key)`: the children are a property there, and an array when there are several. -/
 def Sources.jsx (s : Sources) (tag : Option Place) (name : String) (members : List (Option String × Place)) (object key : Option Place) : Look :=
@@ -147,11 +157,11 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .await, [x], _ => .await x
     | .getIterator, [x], _ => .getIterator x
     | .iteratorNext, [x], [y] => .advance x s.collections[x.decl]? y
-    | .iteratorClose, [x], _ => .close x
+    | .iteratorClose, [x], _ => .close x s.collections[x.decl]?
     | .getProperties, [x], _ => .getProperties x
     | .nextPropertyOf, [x], [y] => .advance x none y
     | .update .., [x], [y] => .update y x
-    | .declareContext isHoisted, _, _ => .declareContext (if isHoisted then kind else .let) i.lvalue
+    | .declareContext isHoisted, _, _ => .declareContext (if isHoisted && !s.atOnce.contains i.lvalue.decl then kind else .let) i.lvalue
     | .loadContext, [x], _ => .loadContext x
     | .storeContext _, [x, y], _ => .storeContext kind x y
     | .updateContext .., [x], _ => .updateContext x
@@ -172,19 +182,46 @@ def known (types : Types) (f : Place) (args : List Arg) : Option Rules.Role := d
   | .store => some .stores
   | _ => none
 
+/-- What an instruction asks for an iterator, to go over it: `[a] = x`, `[...x]`, `f(...x)`, `new Set(x)`, `for (const a of x)`. -/
+def _root_.ReactCompiler.Choose.Look.over (types : Types) : Look → List Place
+  | .pattern _ true _ x | .getIterator x => [x]
+  | .array args => args.filterMap fun
+    | .spread x => some x
+    | _ => none
+  | .call f args | .callMethod _ f args | .new f args =>
+    let c := types.signature? (types.get f)
+    args.zipIdx.filterMap fun
+      | (.spread x, _) => some x
+      | (.one x, n) => if (c.bind fun c => c.params[n]? <|> c.rest) = some .mutateIteratorMaybe then some x else none
+      | (.hole, _) => none
+  | _ => []
+
+/-- The variables that one can go over without a change: they have an array, a map or a set, or something that nobody may change any more, since it came from a hook or the props, or went to one or
+into JSX. `doings` says what each instruction does. -/
+def calm (look : Graph.Instr Op → Look) (types : Types) (doings : Doings) (f : Graph.Function Op Ask) : TreeSet Nat :=
+  let all := f.blocks.flatMap fun b => b.instrs.flatMap fun i => ((look i).over types).map fun x =>
+    (x, (doings.of[i.lvalue.id]?).any fun es => !es.any fun | .mutate _ _ y _ => x.id = y.id | _ => false)
+  .ofList ((all.filter fun (x, isCalm) => isCalm && !all.any fun (y, c) => x.decl = y.decl && !c).map (·.1.decl))
+
 /-- What an instruction is for the rules of React. `types` say which functions are hooks, those whose names begin with *use*, and which ones are known. The rules are about what this says: with
-`a.push(b)` also that `a` is an array, and that nobody has given another meaning to `push`. -/
-def _root_.ReactCompiler.Choose.Look.role (types : Types) : Look → Rules.Role
+`a.push(b)` also that `a` is an array, and that nobody has given another meaning to `push`.
+
+Going over something that isn't `calm` is a call of a function that nobody knows. It can be its own iterator: after `const [a] = numbers` a generator has other values left. The next steps of an
+iterator change only the iterator when it's the one of an array, a map or a set. Any other one can have more that it changes. -/
+def _root_.ReactCompiler.Choose.Look.role (types : Types) (calm : TreeSet Nat) (l : Look) : Rules.Role := match l with
+  | .call f _ | .callMethod _ f _ => match types.hook? f with
+    | some h => if h == "useRef" then .lends else .hook
+    | none => if types.isUse f then .hook else plain
+  | _ => plain
+where plain : Rules.Role := if (l.over types).any (!calm.contains ·.decl) then .calls else match l with
+  | .advance _ (some x) _ | .iteratorNext _ x | .close _ (some x) => if types.isCollection x then .stores else .calls
   | .array _ | .object .. | .regExp | .getProperties _ | .declareContext .. => .makes
   | .getIterator _ => .finds
   | .pattern _ _ parts _ => if parts.any (· matches .rest _) then .finds else .reads
   | .function _ | .objectMethod _ => .closes
   | .jsx .. | .jsxFragment .. => .shows
-  | .storeProperty .. | .storeElement .. | .deleteProperty .. | .deleteElement .. | .extend .. | .storeContext .. | .updateContext _ | .advance .. | .iteratorNext .. | .close _ => .stores
-  | .call f args | .callMethod _ f args => match types.hook? f with
-    | some h => if h == "useRef" then .lends else .hook
-    | none => if types.isUse f then .hook else (known types f args).getD .calls
-  | .new f args => (known types f args).getD .calls
+  | .storeProperty .. | .storeElement .. | .deleteProperty .. | .deleteElement .. | .extend .. | .storeContext .. | .updateContext _ | .advance .. | .close .. => .stores
+  | .call f args | .callMethod _ f args | .new f args => (known types f args).getD .calls
   | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
   -- whatever the operands are, the value is a primitive one
   | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes

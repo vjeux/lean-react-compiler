@@ -508,6 +508,10 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   let to := i.lvalue
   let types := env.types
   let primitive : List Fx := [new to .primitive]
+  match env.context.look i with
+  | .call f args | .callMethod _ f args =>
+    if (types.hook? f).isSome || types.isUse f then for arg in args do if let .spread x := arg then if !(← goesOver x).isEmpty then throw (spreadsIntoHook x)
+  | _ => pure ()
   let call (receiver callee : Place) (mutates : Bool) (args : List Arg) : List Fx := [.apply receiver callee mutates args to ((types.signature? (types.get callee)).map Call.signature) i.loc]
   match env.context.look i with
   | .array xs =>
@@ -533,7 +537,7 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .advance it x y => return [.mutate .plain true it, match x with
       | some x => .createFrom x y
       | none => new y .primitive, new to .primitive]
-  | .close it => return [.mutate .plain true it, new to .primitive]
+  | .close it _ => return [.mutate .plain true it, new to .primitive]
   | .loadForUpdate x _ y => return [new y .primitive, if types.isPrimitive to then new to .primitive else .createFrom x to]
   | .jsx tag _ attributes children parts =>
     let all := tag.toList ++ attributes.map Prod.snd ++ children
@@ -546,8 +550,10 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       (tag.toList ++ children.filter fun x => !parts.any (·.id = x.id)).map .render ++ (attributes.filter fun (n, x) => n.isSome && shows x).map fun (_, x) => .render x
   | .jsxFragment children _ => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
   | .declare _ x => return [new x .primitive, new to .primitive]
-  | .pattern _ _ parts x =>
-    return parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
+  -- the original says nothing of a change here. `const [a, b] = numbers()` takes two values out of the generator, and it has others after that
+  | .pattern _ isArray parts x =>
+    let over ← if isArray then goesOver x else pure []
+    return over ++ parts.flatMap (fun p => if types.isPrimitive p.place then [new p.place .primitive] else match p with
       | .one _ y => [.createFrom x y]
       | .rest y => [new y (if env.frozenRests.contains y.id then .frozen else .mutable), .capture x y]) ++ [.assign x to]
   | .loadContext x => return [.createFrom x to]
@@ -566,13 +572,13 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
 
 /-! ## Before it begins -/
 
-/-- The variables that are read before they are declared, with the first place where that happens. One can have its place before its declaration, and nobody reads it there. -/
+/-- The variables that are read before they are declared, with the first place where that happens. -/
 def hoisted (C : Context Op Ask) (f : Graph.Function Op Ask) : TreeMap Nat (Option Place) :=
   let use (m : TreeMap Nat (Option Place)) (x : Place) := if m[x.decl]? = some none then m.insert x.decl (some x) else m
   f.blocks.foldl (init := {}) fun m b =>
     let m := b.instrs.foldl (init := m) fun m i => match C.look i with
       | .declareContext kind x => if kind matches .hoistedConst | .hoistedLet | .hoistedFunction then m.insert x.decl none else m
-      | .storeContext kind x y => use (if kind ≠ .reassign && m[x.decl]? = some none then m.erase x.decl else use m x) y
+      | .storeContext _ x y => use (use m x) y
       | _ => i.action.reads.foldl use m
     b.last.variables.foldl use m
 
