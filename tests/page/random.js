@@ -7,19 +7,23 @@
 const fs = require("fs"), path = require("path");
 const { withoutJsx, compiledHere, real, direct } = require("./build.js");
 
-const places = ["update", "insertion", "insertion ends", "layout", "layout ends", "effect", "effect ends", "ref ends", "render", "listener"];
+const places = ["update", "insertion", "insertion ends", "layout", "layout ends", "effect", "effect ends", "ref ends", "render", "listener", "did mount", "did update", "will unmount"];
 
 // What one seed stands for. In every second one something is thrown.
 function make(seed) {
   let at = seed * 7919 + 1;
   const below = (n) => { at = (at * 1103515245 + 12345) % 2147483648; return Math.floor(at / 65536) % n; }, one = (all) => all[below(all.length)];
   const types = ["item", "item without a key", "around", "two", "list in an element", "fragment", "fragment around a list", "fragment with a key", "leaf", "many", "wrap", "follower", "box",
-    "reader", "giver", "given"].concat(seed % 2 ? ["thrower"] : []);
+    "reader", "giver", "given", "class", "pure", "holder", "changer", "away", "store"].concat(seed % 2 ? ["thrower", "thrower", "boundary", "boundary", "catcher"] : []);
   const tree = (depth) => {
     if (depth <= 0 || !below(5)) return one([null, false, "", "x", "y", 0, 1, true, NaN]);
     if (!below(8)) return list(depth - 1);
     const type = one(types), key = type !== "item without a key" && below(3) ? "k" + below(4) : undefined;
-    return { type, key, text: "t" + below(3), inner: type === "many" ? list(depth - 1) : tree(depth - 1), other: type === "two" ? tree(depth - 1) : undefined };
+    const made = { type, key, text: "t" + below(3), inner: type === "many" ? list(depth - 1) : tree(depth - 1), other: type === "two" ? tree(depth - 1) : undefined };
+    // most of what throws is in something that catches it, with something beside it
+    if (type !== "thrower" || !below(4)) return made;
+    const thrower = { ...made, key: undefined }, other = tree(depth - 1), text = made.text;
+    return { type: one(["boundary", "boundary", "catcher"]), key, text, inner: one([[thrower, other], [other, thrower], { type: "wrap", text, inner: thrower }, { type: "wrap", text, inner: [other, thrower] }]) };
   };
   // No key is there twice.
   const once = (trees) => {
@@ -64,18 +68,20 @@ function play(script, { trees, steps, throws }) {
       kept.push(before.get(node) ?? "new");
       now.set(node, now.size);
       node.children.forEach(walk);
-    })(browser.root);
+    })(browser.document.body);
     before = now;
-    out.push([button.textContent, kept.join(" "), log.splice(0).join("\n      ")]);
+    out.push([button.textContent + " and " + AWAY.t0.textContent + "|" + AWAY.t1.textContent, kept.join(" "), log.splice(0).join("\n      ")]);
   };
+  const AWAY = {};
   // Of each component the newest function that sets its state.
   const SETTERS = { push(s) { const i = setters.findIndex((t) => t[0] === s[0]); if (i < 0) setters.push(s); else setters[i] = s; } };
   const LOG = (x) => { log.push(x); }, REPORT = (error) => LOG(error.message);
-  browser = new Function("document", "TREES", "LOG", "SETTERS", "THROWS", "REPORT", script)({ getElementById: () => button }, trees, LOG, SETTERS, throws, REPORT);
+  const console = { error: (error) => LOG("caught " + error.message) };
+  browser = new Function("document", "TREES", "LOG", "SETTERS", "THROWS", "REPORT", "AWAY", "console", script)({ getElementById: () => button }, trees, LOG, SETTERS, throws, REPORT, AWAY, console);
   look();
   for (const step of steps) {
     const elements = [], [what, n, k, isEvent] = step;
-    (function walk(node) { node.children.forEach((child) => { if (child.nodeType === 1) { elements.push(child); walk(child); } }); })(browser.root);
+    (function walk(node) { node.children.forEach((child) => { if (child.nodeType === 1) { elements.push(child); walk(child); } }); })(browser.document.body);
     if (step === "next") elements.filter((node) => node.attributes.id === "next").forEach(browser.click);
     else if (what === "click" && elements.length) browser.click(elements[n % elements.length]);
     else if (what === "set and click" && setters.length) {
@@ -107,7 +113,7 @@ function* smaller({ trees, steps, throws }) {
     } else if (t && typeof t === "object") {
       yield null;
       for (const part of ["inner", "other"]) if (t[part] !== undefined) for (const u of trees_(t[part])) if (t.type !== "many" || Array.isArray(u)) yield { ...t, [part]: u };
-      if (!["many", "thrower"].includes(t.type)) yield t.inner ?? null;
+      if (t.type !== "many") yield t.inner ?? null;
     } else if (t !== null) yield null;
   };
   for (let i = 0; i < steps.length; i++) yield { trees, steps: without(steps, i), throws };
@@ -116,6 +122,7 @@ function* smaller({ trees, steps, throws }) {
 
 // The page as a function that gives its browser. `SHOWN` is for the app.
 const script = (page) => page.replace("(function (window", `browser.report = REPORT;
+  AWAY.t0 = browser.document.body.appendChild(browser.document.createElement("aside")); AWAY.t1 = browser.document.body.appendChild(browser.document.createElement("aside")); AWAY.t2 = AWAY.t0;
   var SHOWN = browser.shown = function (when) { browser.later(function () { LOG(when + ": " + browser.root.textContent); }); };
   (function (window`).replace(/browser\.start\(\);\n$/, "browser.start();\nreturn browser;");
 
@@ -129,16 +136,28 @@ const mistakes = {
   "an item isn't moved": ["if (inner.at < last) inner.isPlaced = false;", "if (inner.at < last) {}"],
   "an item isn't found by its key": ["inner.key ?? inner.at, inner]", "inner.at, inner]"],
   "a fragment alone is a list": ["value.type === Fragment && value.key === null", "false"],
-  "the text of an element is a child": ["if (isText !== place.isText)", "if (false)"],
+  "the text of an element is a child": ["isText !== place.isText ? () => {} : undefined", "undefined"],
   "a value isn't written": ["if (value !== before && (", "if (value !== before && !(old && name === 'title') && ("],
   "a listener is an old one": ["if (value !== before && (", "if (value !== before && !(old && name === 'onClick') && ("],
   "a context tells nobody": ["place.places.forEach((inner) => tell(inner, context));", "{}"],
   "a state set by an event waits": ["isUrgent ?? urgent.test(window.event?.type)", "isUrgent ?? false"],
   "a state set by no event doesn't wait": ["isUrgent ?? urgent.test(window.event?.type)", "isUrgent ?? true"],
-  "effects run before the page is shown": ["beginning.push(() => of(2).forEach(begin));", "layoutEffects.push(() => of(2).forEach(begin));"],
-  "an effect begins before the last one ends": ["...ends(0), () => of(0).forEach(begin)", "() => of(0).forEach(begin), ...ends(0)"],
+  "effects run before the page is shown": ["beginning.push(at(place, () => of(2).forEach(begin)));", "layoutEffects.push(at(place, () => of(2).forEach(begin)));"],
+  "an effect begins before the last one ends": ["...ends(0), at(place, () => of(0).forEach(begin))", "at(place, () => of(0).forEach(begin)), ...ends(0)"],
   "an effect has the values of a run that was done again": ["due = [];\n", "due ||= [];\n"],
-  "an error takes nothing away": ["root.next = null;\n", "\n"],
+  "an error takes nothing away": ["place.next = null;\n", "\n"],
+  "an error goes past who catches it": ["!place.instance?.isReactComponent.catches(place)", "true"],
+  "an error is believed at once": ["if (!thrown.length) return;", "if (true) return;"],
+  "what was before an error is lost": ["for (const [one, before] of kept.reverse()) Object.assign(one, before);", ""],
+  "what was wrong is shown again": ["isBroken ? () => {} : undefined), fail", "undefined), fail"],
+  "what a broken part has begun is done": ["lists.forEach((list, i) => { list.length = sizes[i]; });", ""],
+  "a class is told of an update too early": ["layoutEffects.push(at(place, () => instance.componentDidUpdate(", "changes.push(at(place, () => instance.componentDidUpdate("],
+  "a class always runs": ["runs = isForced || (", "runs = true || isForced || ("],
+  "the second of two updates counts alone": ["else if (part != null) state = { ...state, ...part };", "else if (part != null) state = { ...instance.state, ...part };"],
+  "a key that a child has gets lost in `Children`": ["keyIn(child, at++)", "(at++).toString(36)"],
+  "a portal tells its component of nothing": ["node = { parentNode: hostOf(portal.up).node };", "node = { parentNode: null };"],
+  "a portal is left in the page": ["remove(inner, isPortal ? node : node ? null : host, above)", "remove(inner, node ? null : host, above)"],
+  "a store tells nobody": ["      wait(place, true);\n    },\n  }));", "    },\n  }));"],
   "a ref keeps its node": ["isFunction ? ref(null) : ref.current = null", "isFunction ? null : ref.current = null"],
   "a stopped event goes on": ["if (!isStopped) {", "{"],
 };
@@ -150,9 +169,9 @@ async function tryMistakes(written, real_) {
     if (!source.includes(right)) throw new Error(`${right} isn't in direct/index.js`);
     const differs = compare([real_, script((await direct(written, source.replaceAll(right, wrong))).page)]);
     let seed = 0;
-    while (seed < 1000 && differs(make(seed)) < 0) seed++;
-    if (seed === 1000) missed++;
-    console.log(`${what}: ${seed === 1000 ? "not found" : "found by app " + seed}`);
+    while (seed < 5000 && differs(make(seed)) < 0) seed++;
+    if (seed === 5000) missed++;
+    console.log(`${what}: ${seed === 5000 ? "not found" : "found by app " + seed}`);
   }
   process.exitCode = missed ? 1 : 0;
 }

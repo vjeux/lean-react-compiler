@@ -4,19 +4,11 @@
 //   lake build react-compiler && cd tests/page && npm install && CHROMIUM=/usr/bin/chromium node fields.js
 //
 // `node fields.js wrong` puts mistakes into direct/index.js, one at a time, and says whether each of them is found.
-const fs = require("fs"), os = require("os"), path = require("path"), { withoutJsx, scripts } = require("./build.js"), open = require("./chromium.js");
-
-const text = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
+const fs = require("fs"), path = require("path"), { withoutJsx, scripts } = require("./build.js"), beside = require("./beside.js");
 
 /* ---- What a user does ---- */
 
-const codes = { Enter: 13, Backspace: 8, Tab: 9, ArrowDown: 40, ArrowUp: 38, " ": 32 };
-const press = (key) => async (page) => {
-  const typed = { Enter: "\r", " ": " " }[key] ?? (key.length === 1 ? key : undefined);
-  const event = { key, code: codes[key] ? key : undefined, windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0) };
-  await page.call("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...event, text: typed });
-  await page.call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
-};
+const press = (key) => (page) => page.press(key);
 const type = (keys) => [...keys].map(press);
 
 const mouse = (id, types) => async (page) => {
@@ -61,43 +53,11 @@ function look() {
     "the document": document.getElementById("root").innerHTML,
     "the fields": nodes.map((node) => `${node.id || node.value}: ${fields.filter((name) => name in node).map((name) => `${name} ${node[name]}`).join(", ")}`).join("\n"),
     "the focus": `${active.id} ${/^(text|password|textarea)$/.test(active.type) ? active.selectionStart + " to " + active.selectionEnd : ""}`,
-    "what was said": logs.splice(0).join("\n"),
     "elements that aren't HTML": [...document.querySelectorAll("svg, svg *")].map((node) => node.namespaceURI + " " + node.tagName).join("\n"),
   };
 }
 
 /* ---- The comparison ---- */
-
-// The first lines that differ after some step, and what the listeners have said in all.
-async function compare(pair) {
-  const pages = [], files = [], said = [];
-  for (const script of pair) {
-    const file = path.join(os.tmpdir(), `react-compiler-fields-${process.pid}-${files.length}.html`);
-    files.push(file);
-    fs.writeFileSync(file, `<!doctype html><meta charset="utf-8"><body><div id="root"></div><script>
-      var logs = [], LOG = (x) => { logs.push(x); }; addEventListener("error", (event) => LOG("error " + event.message));
-    </script><script>${script.replaceAll("</script", "<\\/script")}</script></body>`);
-    pages.push(await open(file));
-  }
-  const differences = [];
-  for (let i = -1; i < steps.length && !differences.length; i++) {
-    const seen = [];
-    for (const page of pages) {
-      if (i >= 0) await steps[i](page);
-      await page.run("new Promise((done) => setTimeout(done, 20))");
-      seen.push(await page.run(`(${look})()`));
-    }
-    const [there, here] = seen;
-    if (there["what was said"]) said.push(there["what was said"]);
-    for (const what in there) if (there[what] !== here[what]) {
-      const [a, b] = [there, here].map((one) => one[what].split("\n")), at = a.findIndex((line, k) => line !== b[k]);
-      differences.push(`step ${i + 1}, ${what}:\n  with React ${a[at] ?? "nothing more"}\n  without ${b[at] ?? "nothing more"}`);
-    }
-  }
-  for (const page of pages) await page.close();
-  files.forEach((file) => fs.rmSync(file));
-  return { differences, said: said.join("\n").split("\n").length };
-}
 
 // Each of these is in direct/index.js, with what it would be by mistake.
 const mistakes = {
@@ -114,20 +74,12 @@ const mistakes = {
 };
 
 async function main(what) {
-  const written = withoutJsx(text("fields.jsx")), runtime = text("../../direct/index.js");
-  if (what !== "wrong") {
-    const { differences, said } = await compare(await scripts(written));
-    differences.forEach((difference) => console.log(difference));
-    console.log(`${steps.length} steps, in which the listeners say ${said} lines: ${differences.length ? "different" : "the same"}`);
-    process.exitCode = differences.length ? 1 : 0;
-    return;
-  }
-  for (const [name, [right, wrong]] of Object.entries(mistakes)) {
-    if (!runtime.includes(right)) throw new Error(`${right} isn't in direct/index.js`);
-    const { differences } = await compare(await scripts(written, runtime.replace(right, () => wrong)));
-    console.log(`${name}: ${differences.length ? "found, " + differences[0].split("\n")[0].replace(/:$/, "") : "not found"}`);
-    if (!differences.length) process.exitCode = 1;
-  }
+  const written = withoutJsx(fs.readFileSync(path.join(__dirname, "fields.jsx"), "utf8")), compare = async (runtime) => beside(await scripts(written, runtime), steps, look);
+  if (what === "wrong") return beside.tryMistakes(mistakes, compare);
+  const { difference, lines } = await compare();
+  if (difference) console.log(difference);
+  console.log(`${steps.length} steps, in which the listeners say ${lines} lines: ${difference ? "different" : "the same"}`);
+  process.exitCode = difference ? 1 : 0;
 }
 
 main(process.argv[2]);

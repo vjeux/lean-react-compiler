@@ -66,7 +66,8 @@ def Given.pass (g : Given) (tools : Option Memo.Tools) (allowed : Nat → Bool :
     return { passed := p, remembering := forget g.named p.look p.role (treeOf p) }
   let (p, r) ← chosen {} (g.lowered.names.lookup ·) g.graphs fun p =>
     let fits (t : Tree.Function Op Ask) : Bool := (g.write (p.trees.map fun (n, u) => (n, if n == main then { t with body := without (fun _ => true) t.body } else u)) true (some tools)).isOk
-    remember g.named p.look p.role (treeOf p) fits allowed
+    -- what has a mistake stays as it is, so nothing is looked for
+    if p.mistakes.isEmpty then remember g.named p.look p.role (treeOf p) fits allowed else { versions := [], tree := treeOf p, guide := { has := fun _ => [], holds := fun _ => [], home := fun _ => none }, blocks := [] }
   unless p.mistakes.isEmpty do throw p.mistakes
   let fine (body : List (Tree.Stmt Op Ask)) : Bool := let t := { r.tree with body }; Blocks.check p.role (Blocks.propose p.role t) t
   let none_ := without (fun _ => true) r.tree.body
@@ -111,7 +112,8 @@ def Given.accept (g : Given) (r : Ready) (new : Func) (tools : Option Memo.Tools
   let read ← l.functions.filterMapM fun (n, f) => match map[n]? with
     | some n => do let f := renumber map f; return some (n, f, ← treeOf f)
     | none => return none
-  let role := rolesAgain r.passed.role free (old.filterMap (trees.lookup ·)) (old.filterMap fun n => (read.lookup n).map (·.2))
+  let both := bothOf (old.filterMap (trees.lookup ·)) (old.filterMap fun n => (read.lookup n).map (·.2))
+  let role := rolesAgain r.passed.role free both
   for (n, f, _) in read do
     let some t := trees.lookup n | throw "there is no function"
     unless Tree.agreesApart knows t f role do throw s!"what comes out says something else, {Tree.whyApart knows t f}"
@@ -173,14 +175,17 @@ def namesIn (script : Script) : Std.HashSet String := (((script.mapM (Scopes.nam
 
 /-- Which functions of a module can remember something: `tools`, or why not. React gives the caches, and what its hooks keep, in the order in which a render asks for them. So a function that
 asks for a cache has to be called by React or as a hook, and whoever calls one that has hooks and doesn't say so has to call it in every render. -/
-def whoRemembers (script : Script) (tools : Memo.Tools) : Top → Except String Memo.Tools :=
-  let called := Entry.calledIn script
-  let hidden := Entry.hiddenHooks (topsOf script)
-  fun t =>
-    if t.name.any fun x => called.contains x && !Entry.isHookName x then .error "it's called like a function, and isn't a hook by its name"
-    else match (Entry.callsOf t.func).find? hidden.contains with
-      | some x => .error s!"it calls a function that has hooks, and that isn't a hook by its name: {x}"
-      | none => .ok tools
+structure Callers where
+  called : Std.HashSet String
+  hidden : Std.HashSet String
+
+def Callers.of (script : Script) : Callers := { called := Entry.calledIn script, hidden := Entry.hiddenHooks script (topsOf script) }
+
+def Callers.whoRemembers (c : Callers) (tools : Memo.Tools) (t : Top) : Except String Memo.Tools :=
+  if t.name.any fun x => c.called.contains x && !Entry.isHookName x then .error "it's called like a function, and isn't a hook by its name"
+  else match (Entry.callsOf t.func).find? c.hidden.contains with
+    | some x => .error s!"it calls a function that has hooks, and that isn't a hook by its name: {x}"
+    | none => .ok tools
 
 /-- What came of a module. -/
 structure Outcome where
@@ -190,22 +195,35 @@ structure Outcome where
   /-- The functions that were compiled. No two have the same number. -/
   compiled : List Compiled := []
 
+/-- How many numbers each function at the top of a module has for itself and those within it. So all can be compiled at the same time. -/
+def room : Nat := 1000000
+
 /-- A module in which the functions that `mode` wants are compiled. -/
 def compileModule (mode : Mode) (isModule : Bool) (script : Script) : Outcome :=
   let strict := isModule || Lower.hasUseStrict script
-  let outside := Entry.outside script
+  let names := Entry.Outside.of script
+  let outside := names.find
   let taken := namesIn script
   let fresh (x : String) : String := ((x :: (List.range 100).map fun i => s!"{x}{i}").find? (!taken.contains ·)).getD x
   let tools : Memo.Tools := { cache := fresh "_c", changed := fresh "_changed" }
-  let remembers := whoRemembers script tools
-  let compile (t : Top) : StateM Outcome Func := do
-    if !Entry.isWanted mode outside t then return t.func
+  let callers := Callers.of script
+  let remembers := callers.whoRemembers tools
+  let results := (topsOf script).zipIdx.map fun (t, i) => Task.spawn fun _ =>
+    if !Entry.isWanted mode outside t then none else some <| do
+      let w ← compileFunction outside strict t (if isModule then remembers t else .error "") (i * room)
+      unless w.compiled.functions.all fun (f, _) => i * room ≤ f && f < (i + 1) * room do throw (Refusal.broken "there are too many functions in it")
+      return w
+  -- `eachTop` meets them in the same order
+  let put (t : Top) : StateM (List (Task (Option (Except Refusal Written))) × Outcome) Func := do
+    let (r :: rest, o) ← get | return t.func
     let name := t.name.getD "a function without a name"
-    let next := (← get).compiled.foldl (fun n c => c.functions.foldl (fun n (f, _) => max n (f + 1)) n) 0
-    match compileFunction outside strict t (if isModule then remembers t else .error "") next with
-    | .ok w => modify fun o => { o with said := (name, w.verdict) :: o.said, compiled := w.compiled :: o.compiled }; return w.text
-    | .error why => modify fun o => { o with said := (name, if why.isMistake then .wrong why else .alone why.reasons) :: o.said }; return t.func
-  let (out, o) := (eachTop compile script).run { out := [] }
+    let (o, f) := match r.get with
+      | none => (o, t.func)
+      | some (.ok w) => ({ o with said := (name, w.verdict) :: o.said, compiled := w.compiled :: o.compiled }, w.text)
+      | some (.error why) => ({ o with said := (name, if why.isMistake then .wrong why else .alone why.reasons) :: o.said }, t.func)
+    set (rest, o)
+    return f
+  let (out, _, o) := (eachTop put script).run (results, { out := [] })
   let out := if o.said.any fun (_, v) => v matches .remembers _ then
       let (ds, ss) := out.span (· matches .directive _)
       ds ++ tools.import_ :: ss ++ [tools.declaration]

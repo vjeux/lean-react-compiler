@@ -1,6 +1,9 @@
 // An app that shows what it's told to, for random.js. `TREES` has what it shows: the first two, and one further with each click on the line between them. `LOG` gets what happens in which
 // order, `SHOWN` notes a task later what the page shows then, `SETTERS` gets functions that set a state, and `THROWS` says where something is thrown, and how often that goes well before.
-import { Fragment, createContext, memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+// `AWAY` has the elements for portals.
+import { Children, Component, Fragment, PureComponent, cloneElement, createContext, createElement, forwardRef, isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle,
+  useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal, flushSync } from "react-dom";
 
 const Theme = createContext("none");
 
@@ -63,6 +66,82 @@ function Thrower({ children }) {
   return <em ref={(node) => { LOG("thrower's ref " + !!node); return () => { LOG("thrower's ref ends"); may("ref ends"); }; }}>{n}{children}</em>;
 }
 
+// A class with the methods that React has for one. What it says while it renders isn't in the log: after an error React renders once more.
+class Classy extends Component {
+  state = { n: 0, m: 0 };
+  static contextType = Theme;
+  constructor(props) {
+    super(props);
+    SETTERS.push([this, (k) => [() => this.setState({ n: this.state.n + 1 }), () => this.setState((state) => ({ n: state.n + 1 }), () => LOG("class set " + this.state.n)), () => this.forceUpdate(),
+      () => { this.setState({ m: this.state.m + 1 }); this.setState({ n: 3 }); this.setState(null); }][k % 4]()]);
+  }
+  shouldComponentUpdate(next, state) { return next.text !== "t1" || state.n !== 1; }
+  getSnapshotBeforeUpdate(before, state) { return before.text + state.n; }
+  componentDidMount() { LOG("class mounts " + this.props.text + this.context); may("did mount"); }
+  componentDidUpdate(before, state, snapshot) {
+    LOG("class updates " + snapshot + " to " + this.props.text + this.state.n);
+    may("did update");
+    if (this.state.n === 2) this.setState({ n: 5 });
+  }
+  componentWillUnmount() { LOG("class goes " + this.props.text + this.state.n); may("will unmount"); }
+  render() { return <dl title={this.context}>{this.props.text}{this.state.n}{this.state.m}{this.props.children}</dl>; }
+}
+
+class Pure extends PureComponent {
+  state = {};
+  static defaultProps = { text: "default" };
+  static getDerivedStateFromProps({ text }, { last, changes = 0 }) { return last === text ? null : { last: text, changes: changes + 1 }; }
+  componentDidUpdate() { LOG("pure updates " + this.state.changes); }
+  componentWillUnmount() { LOG("pure goes"); }
+  render() { return <code>{this.state.changes}{this.props.children}</code>; }
+}
+
+// Shows what went wrong in it, until it gets another text.
+class Boundary extends Component {
+  state = { message: null, text: null };
+  static getDerivedStateFromError(error) { return { message: error.message }; }
+  static getDerivedStateFromProps({ text }, state) { return state.text === text ? null : { text, message: null }; }
+  componentDidCatch(error) { LOG("boundary caught " + error.message); }
+  componentWillUnmount() { LOG("boundary goes " + this.state.message); }
+  // what is shown then can be the same component as before
+  render() { return this.state.message ? <Wrap>{this.state.message}</Wrap> : this.props.children; }
+}
+
+class Catcher extends Component {
+  state = { message: null };
+  componentDidCatch(error) { LOG("catcher caught " + error.message); if (this.props.text !== "t2") this.setState({ message: error.message }); }
+  render() { return this.state.message ? <b>caught {this.state.message}</b> : this.props.children; }
+}
+
+const Framed = forwardRef(function Framed({ text, children }, ref) {
+  useImperativeHandle(ref, () => ({ text }), [text]);
+  useAll("framed " + text, [text]);
+  return <q>{children}</q>;
+});
+
+function Holder({ text, children }) {
+  const ref = useRef(null), instance = useRef(null);
+  useLayoutEffect(() => { LOG("holder " + ref.current?.text + " " + (instance.current instanceof Pure)); });
+  return <Framed text={text} ref={text === "t2" ? undefined : ref}><Pure ref={text === "t1" ? (x) => { LOG("pure ref " + (x && x.state.changes)); } : instance} text={text}>{children}</Pure></Framed>;
+}
+
+// Looks at its children and changes them.
+const Changer = ({ text, children }) => <menu title={Children.toArray(children).map((x) => x.key ?? x).join(" ") + Children.count(children)}>{Children.map(children, (child, i) => {
+  if (!isValidElement(child)) return child === null ? "none" : [<u key="a/b">{child}</u>, createElement("u", { key: "=", lang: "x" + i }, i, "!")];
+  return child.type === "li" ? cloneElement(child, { title: i + (child.props.title || "") }, child.props.children, "+") : cloneElement(child, { key: child.key === "k1" ? "k1" : undefined });
+})}</menu>;
+
+const Away = ({ text, children }) => <ol onClick={(event) => LOG("around the portal " + event.target.tagName)}>{createPortal(<Theme value={"away " + text}>{children}<Reader text="in portal" /></Theme>, AWAY[text], text)}</ol>;
+
+const store = { value: 0, all: [] };
+const subscribe = (f) => { LOG("subscribes"); store.all = [...store.all, f]; return () => { LOG("unsubscribes"); store.all = store.all.filter((g) => g !== f); }; };
+function Store({ text }) {
+  const value = useSyncExternalStore(subscribe, () => text === "t1" ? store.value % 2 : store.value), [n, setN] = useState(0);
+  SETTERS.push([setN, (k) => { if (k % 2) flushSync(() => setN((x) => x + 1)); store.value++; store.all.forEach((f) => f()); LOG("store told " + n); }]);
+  useAll("store " + value, [value]);
+  return <var>{value}{n}</var>;
+}
+
 function Many({ items }) { useAll("many", []); return items; }
 
 function Wrap({ children }) { useAll("wrap"); return children; }
@@ -96,6 +175,14 @@ function view(tree) {
     case "giver": return <Giver key={key} text={text}>{inner}</Giver>;
     case "given": return <Theme key={key} value={text}>{inner}<Theme.Consumer>{(theme) => <s>{theme}</s>}</Theme.Consumer></Theme>;
     case "thrower": return <Thrower key={key}>{inner}</Thrower>;
+    case "class": return <Classy key={key} text={text}>{inner}</Classy>;
+    case "pure": return <Pure key={key} text={text === "t0" ? undefined : text}>{inner}</Pure>;
+    case "boundary": return <Boundary key={key} text={text}>{inner}</Boundary>;
+    case "catcher": return <Catcher key={key} text={text}>{inner}</Catcher>;
+    case "holder": return <Holder key={key} text={text}>{inner}</Holder>;
+    case "changer": return <Changer key={key} text={text}>{inner}</Changer>;
+    case "away": return <Away key={key} text={text}>{inner}</Away>;
+    case "store": return <Store key={key} text={text} />;
   }
 }
 

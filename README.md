@@ -154,12 +154,32 @@ The last one has to give up one block more here: when the element `<List items={
 
 | [An app](tests/page/tea.jsx) whose list changes with each click | with React DOM 19.3.1 | without |
 |---|---|---|
-| its script, minified | 224 KB | 9.9 KB |
-| a click, in steps of ECMA-262 | 4.9 to 5.0 million | 1.1 to 1.2 million |
+| its script, minified | 224 KB | 10.6 KB |
+| a click, in steps of ECMA-262 | 4.9 to 5.0 million | 1.2 to 1.3 million |
 
 The check says that nobody can see a difference, however often they click. In place of a real browser both pages have [a small one](tests/page/browser.js) in JavaScript, which has clicks and little else. The check says the same of an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). Nothing is taken for granted of React there, since the real one is on the page that it compares with. 10,000 apps that were made by chance do the same with React and without, too, down to the order in which effects run. In Chromium each attribute that React DOM knows gets [the same out of each kind of value](tests/page/attributes.js), and [a page of form fields](tests/page/fields.js) does the same with the same keys and clicks.
 
-An app that uses something that isn't done yet keeps React, and the compiler says what it is: components from another module, error boundaries and `Suspense` are among these ([spec 003](specs/003-without-react/spec.md)). Of the 740 components in the tests of React Compiler 501 need no React, and 223 more need it only for something of another module. [Written by hand](tests/page/tea.direct.js) the same app has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
+**Libraries come along.** A bundler puts an app and its libraries into one module, with React outside, and `--direct` converts that:
+
+```
+esbuild app.js --bundle --format=esm --external:react --external:react-dom --outfile=all.js
+lake build react-compiler && lake exe react-compiler --direct all.js -o out.js
+```
+
+No library has a case of its own. [Small apps](tests/libraries/list.js) with 23 popular ones do the same with React DOM and without, in Chromium, after each step of what somebody does in them. Some of them, minified:
+
+| An app with | with React DOM | without React |
+|---|---|---|
+| zustand | 225 KB | 12 KB |
+| react-redux | 236 KB | 37 KB |
+| react-router | 268 KB | 77 KB |
+| react-hook-form | 273 KB | 73 KB |
+| @mui/material | 500 KB | 307 KB |
+| antd | 630 KB | 436 KB |
+
+These are tests and no proofs: one list of steps for each, and not every page. [Spec 003](specs/003-without-react/spec.md) has the others, and what each of them needs of React.
+
+An app that uses something that isn't done yet keeps React, and the compiler says what it is: `Suspense` and `useTransition` are among these. Of the 740 components in the tests of React Compiler 508 need no React, and 229 more need it only for something of another module. [Written by hand](tests/page/tea.direct.js) the app of the first table has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
 
 ## What is proved of what
 

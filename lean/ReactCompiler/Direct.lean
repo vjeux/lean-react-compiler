@@ -31,8 +31,8 @@ structure Jsx where
 
 def jsx? (outside : String → Global) : Expr → Option Jsx
   | .call (.name f) false (.expr tag :: .expr props :: more) => match outside f with
-    | .importSpecifier _ m "jsx" | .importSpecifier _ m "jsxs" | .importSpecifier _ m "jsxDEV" =>
-      if !isJsxModule m then none else match more with
+    | .importSpecifier _ m x =>
+      if !isJsxModule m || !["jsx", "jsxs", "jsxDEV"].contains x then none else match more with
       | [] => some ⟨tag, props, none⟩
       | .expr (.unary .void _) :: _ => some ⟨tag, props, none⟩
       | .expr k :: _ => some ⟨tag, props, some k⟩
@@ -49,16 +49,25 @@ def named? : List Facts.Syntax.Property → Option (List (String × Expr))
 
 /-! ## What isn't done yet -/
 
-/-- What `direct/index.js` has of React. -/
-def has : List String :=
-  ["useState", "useReducer", "useRef", "useMemo", "useCallback", "useEffect", "useLayoutEffect", "useInsertionEffect", "useContext", "createContext", "memo", "Fragment", "StrictMode"]
+/-- What `direct/index.js` has of each module of React, under the same name. -/
+def has (m : String) : List String :=
+  if m == "react" then ["useState", "useReducer", "useRef", "useMemo", "useCallback", "useEffect", "useLayoutEffect", "useInsertionEffect", "useContext", "createContext", "memo", "Fragment",
+    "StrictMode", "createElement", "cloneElement", "isValidElement", "Children", "createRef", "forwardRef", "Component", "PureComponent", "useImperativeHandle", "useSyncExternalStore", "useId",
+    "useDebugValue", "startTransition", "use", "version"]
+  else if m == "react-dom" then ["createPortal", "flushSync", "unstable_batchedUpdates", "version"]
+  else if m == "react-dom/client" then ["createRoot"]
+  else if m == "react/compiler-runtime" then ["c"]
+  else if isJsxModule m then ["jsx", "jsxs", "jsxDEV", "Fragment"]
+  else []
+
+def isReact (m : String) : Bool := !(has m).isEmpty
 
 /-! ### Elements, attributes and events
 
 `direct/index.js` has a function for each way in which React DOM writes an attribute, and a module brings only those that it uses. -/
 
-/-- What goes to the head of the page, or is the page, or has an element class of its own. -/
-def isSpecialTag (t : String) : Bool := ["title", "meta", "link", "script", "html", "head", "body", "noscript"].contains t || t.contains '-'
+/-- What is the page itself, or has an element class of its own. -/
+def isSpecialTag (t : String) : Bool := ["html", "head", "body"].contains t || t.contains '-'
 
 /-- A field whose value React keeps as the component says. -/
 def isField (t : String) : Bool := ["input", "textarea", "select"].contains t
@@ -123,6 +132,7 @@ def event? (x : String) : Option Listens :=
   let x := ofEvent x
   let type := (x.drop 2).toString.toLower
   if x == "onChange" then some (.by "forms")
+  else if x == "onKeyPress" then some (.by "keys")
   else if ["onMouseEnter", "onMouseLeave", "onPointerEnter", "onPointerLeave"].contains x then some (.by "hover")
   else if x == "onDoubleClick" then some (.goesUp "dblclick")
   else if x == "onFocus" then some (.goesUp "focusin")
@@ -146,10 +156,11 @@ def isNoFunction : Expr → Bool
   | _ => false
 
 def whyProperty (t x : String) (v : Expr) : Option String :=
-  if x == "is" || t == "input" && x == "children" then some s!"the attribute {x} of <{t}>"
+  -- with a `precedence` React has each style sheet only once, and it waits for it. So it does for a script that is `async`
+  if x == "is" || t == "input" && x == "children" || (t == "link" || t == "style") && x == "precedence" || t == "script" && x == "async" then some s!"the attribute {x} of <{t}>"
   -- with a function here React sends the form itself
   else if (x == "action" || x == "formAction") && !isNoFunction v then some s!"the attribute {x} of <{t}>, when its value isn't written out"
-  else if ["onSelect", "onBeforeInput", "onKeyPress"].contains (ofEvent x) then some s!"the listener {x} of <{t}>"
+  else if ["onSelect", "onBeforeInput"].contains (ofEvent x) then some s!"the listener {x} of <{t}>"
   else if t == "textarea" && x == "children" then some "the text of a <textarea>"
   else none
 
@@ -173,22 +184,145 @@ def moduleOf? (outside : String → Global) : Expr → Option String
     | _ => none
   | _ => none
 
-section
-variable (outside : String → Global) (isComponent isContext : String → Bool)
+/-- The module of React and the name there that an expression stands for. `withOwnNames` has made `useState` of `React.useState`. -/
+def ofReact? (outside : String → Global) : Expr → Option (String × String)
+  | .name x => match outside x with
+    | .importSpecifier _ m y => if isReact m then some (m, y) else none
+    | _ => none
+  | _ => none
 
-def whyComponent (tag props : Expr) : List String := match tag with
-  | .name c => match outside c with
-    | .importSpecifier _ "react" "StrictMode" => []
-    | .importSpecifier _ m "Fragment" =>
-      if !isJsxModule m && m != "react" then [s!"<{c}>, which comes from {m}"]
-      else if mayHave "ref" props then ["a fragment with a ref"] else []
-    | .moduleLocal _ => if isComponent c || isContext c then [] else [s!"<{c}>, which is no function of this module"]
-    | .importDefault _ m | .importNamespace _ m | .importSpecifier _ m _ => [s!"<{c}> of {m}"]
-    | .global _ => []
-  | .member (.name c) false (.name x) => if isContext c && (x == "Provider" || x == "Consumer") then [] else match outside c with
-    | .importDefault _ m | .importNamespace _ m | .importSpecifier _ m _ => [s!"<{c}.{x}> of {m}"]
+/-- All names that get a value somewhere, each with that value, when it's a constant, a function or a class. The blocks write the type of a piece of JSX so: `const t1 = Row;`. -/
+partial def givenVisit (_ : Unit) : Visit (StateM (List (String × Option Expr))) where
+  expr e := do
+    if let .func f := e then modify (f.name.toList.map (·, some e) ++ ·)
+    (givenVisit ()).inExpr e
+  stmt s := do
+    match s with
+    | .decl .const ds =>
+      for d in ds do match d with
+        | .slot (.target (.name x)) init => modify ((x, init) :: ·); discard (init.mapM (givenVisit ()).expr)
+        | d => discard ((givenVisit ()).slots [d])
+      return s
+    | .func f => modify (f.name.toList.map (·, some (.func f)) ++ ·); (givenVisit ()).inStmt s
+    | .class_ c => modify (c.name.toList.map (·, some (.class_ c)) ++ ·); (givenVisit ()).inStmt s
+    | s => (givenVisit ()).inStmt s
+  stmts ss := ss.mapM (givenVisit ()).stmt
+  target
+    | .name x => do modify ((x, none) :: ·); return .name x
+    | e => (givenVisit ()).inExpr e
+
+/-! ## The names of React
+
+In a bundle an import of React has a short name, and functions have variables with the same one. So have the constants of the blocks, like `t10`. From here on everything of React is imported once,
+under a name that stands for nothing else, and `React.useState` and `r.useState` are `useState`. -/
+
+section
+open Code.Scopes (boundIn boundInAll lexical varNames)
+
+/-- One of the exports of a module of React, or all of that module. -/
+structure OfReact where
+  module_ : String
+  name : Option String
+deriving DecidableEq
+
+/-- What an expression stands for, when nothing of `its` is hidden. Libraries that are no ES modules have `require("react")`, and a bundler that leaves React outside calls that `__require`. -/
+def importOf? (its : Std.HashMap String OfReact) : Expr → Option OfReact
+  | .name x => its[x]?
+  | .call (.name f) false [.expr (.str m)] =>
+    let m := Facts.Source.toText m
+    if (f == "require" || f == "__require") && isReact m then some ⟨m, none⟩ else none
+  | .member e false (.name x) => match importOf? its e with
+    | some ⟨m, none⟩ => some ⟨m, if x == "default" then none else some x⟩
+    | _ => none
+  | _ => none
+
+/-- Writes `to i` in the place of each import `i` of React. `its` has those that no variable hides, and the state has those that were met. -/
+partial def importsVisit (to : OfReact → String) (its : Std.HashMap String OfReact) : Visit (StateM (List OfReact)) where
+  expr e := match importOf? its e, e with
+    | some i, _ => .name <$> use i
+    | none, .call (.seq [.num _, f]) o args => match importOf? its f with
+      -- `(0, r.useState)(x)`. None of these asks for its `this`
+      | some i => return .call (.name (← use i)) o (← args.mapM (importsVisit to its).item)
+      | none => (importsVisit to its).inExpr e
+    | none, .func f => .func <$> func f.name.toList f
+    | none, .object ps => .object <$> ps.mapM fun
+      | .method k kind f => return .method (← (importsVisit to its).key k) kind (← func [] f)
+      | p => (importsVisit to its).property p
+    | none, .class_ c => .class_ <$> class_ c
+    | none, e => (importsVisit to its).inExpr e
+  stmt s := match s with
+    | .func f => .func <$> func [] f
+    | .class_ c => .class_ <$> class_ c
+    | .for_ (some (.decl kind ds)) .. => if kind == .var then (importsVisit to its).inStmt s else (importsVisit to (hide (boundInAll ds))).inStmt s
+    | .forIn (.decl kind p _) .. | .forOf _ (.decl kind p _) .. => if kind == .var then (importsVisit to its).inStmt s else (importsVisit to (hide (boundIn p))).inStmt s
+    | .switch e cases => do
+      let inner := importsVisit to (hide ((lexical (cases.flatMap (·.body))).map (·.1)))
+      return .switch (← (importsVisit to its).expr e) (← cases.mapM fun c => return ⟨← maybe inner.expr c.test, ← c.body.mapM inner.stmt⟩)
+    | .try_ body handler finalizer => do
+      let v := importsVisit to its
+      let body ← v.stmts body
+      let handler ← handler.mapM fun h => do
+        let inner := importsVisit to (hide (h.param.elim [] boundIn))
+        return ⟨← inner.patternMaybe h.param, ← inner.stmts h.body⟩
+      return .try_ body handler (← finalizer.mapM v.stmts)
+    | .exportNames names none as => return .exportNames (← names.mapM fun (x, y) => return (← (its[x]?).elim (pure x) use, y)) none as
+    | s => (importsVisit to its).inStmt s
+  stmts ss := ss.mapM (importsVisit to (hide ((lexical ss).map (·.1)))).stmt
+  target
+    | .name x => return .name x
+    | e => (importsVisit to its).inExpr e
+where
+  use (i : OfReact) : StateM (List OfReact) String := do
+    modify fun is => if is.contains i then is else is ++ [i]
+    return to i
+  hide (xs : List String) : Std.HashMap String OfReact := if xs.any its.contains then xs.foldl (·.erase ·) its else its
+  func (own : List String) (f : Func) : StateM (List OfReact) Func :=
+    (importsVisit to (hide (own ++ boundInAll f.params ++ f.rest.elim [] boundIn ++ (lexical f.body).map (·.1) ++ f.body.flatMap varNames))).func f
+  class_ (c : Class) : StateM (List OfReact) Class := do
+    let v := importsVisit to (hide c.name.toList)
+    return { c with
+      extends_ := ← maybe v.expr c.extends_
+      elements := ← c.elements.mapM fun
+        | .method s k kind f => return .method s (← v.key k) kind (← func c.name.toList f)
+        | e => v.element e }
+
+/-- What all of a module of React is called in `direct/index.js`. -/
+def wholeOf (m : String) : String :=
+  if m == "react" then "React" else if m == "react-dom" then "ReactDOM" else if m == "react-dom/client" then "ReactDOMClient" else if m == "react/compiler-runtime" then "ReactCompilerRuntime"
+  else "ReactJSX"
+
+def withOwnNames (module_ : Script) : Script :=
+  let its : Std.HashMap String OfReact := .ofList <| module_.flatMap fun
+    | .importFrom names m _ => if !isReact m then [] else
+      (names.default_.toList ++ names.all.toList).map (·, ⟨m, none⟩) ++ (names.some_.getD []).map fun (x, y) => (y, ⟨m, if x == "default" then none else some x⟩)
     | _ => []
-  | _ => []
+  let taken := Code.namesIn module_
+  let given : Std.HashSet String := .ofList (((module_.mapM (givenVisit ()).stmt).run []).2.map (·.1))
+  let to (i : OfReact) : String :=
+    let x := i.name.getD (wholeOf i.module_)
+    -- its own name is right when that isn't there for anything else
+    ((x :: (List.range 1000).map fun n => s!"{x}_{n}").find? fun y => !given.contains y && (!taken.contains y || its[y]? == some i)).getD x
+  let (out, used) := ((module_.filter fun | .importFrom _ m _ => !isReact m | _ => true).mapM (importsVisit to its).stmt).run []
+  let (ds, ss) := out.span (· matches .directive _)
+  ds ++ ((used.map (·.module_)).eraseDups.map fun m =>
+    let here := used.filter (·.module_ == m)
+    let some_ := here.filterMap fun i => i.name.map (·, to i)
+    .importFrom { default_ := (here.find? (·.name.isNone)).map to, all := none, some_ := if some_.isEmpty then none else some some_ } m []) ++ ss
+
+end
+
+section
+variable (outside : String → Global)
+
+/-- A component of another module could do anything with its elements, and it could need React. What comes from within this one is looked at where it is. -/
+def whyComponent (tag props : Expr) : List String := match ofReact? outside tag with
+  | some (_, "Fragment") => match props with
+    | .object ps => if ((named? ps).map fun ps => ps.any (·.1 == "ref")).getD false then ["a fragment with a ref"] else []
+    | _ => []
+  | some (m, x) => if (has m).contains x then [] else [x]
+  | none => match moduleOf? outside tag with
+    | some m => [match tag with | .name c => s!"<{c}> of {m}" | .member (.name c) _ (.name x) => s!"<{c}.{x}> of {m}" | _ => s!"a component of {m}"]
+    | none => []
 
 partial def whyVisit : Visit (StateM (List String)) where
   expr e := do
@@ -196,23 +330,25 @@ partial def whyVisit : Visit (StateM (List String)) where
     if let some j := jsx? outside e then
       match j.tag with
       | .str t => say (whyElement (Facts.Source.toText t) j.props)
-      | tag => say (whyComponent outside isComponent isContext tag j.props)
+      | tag =>
+        say (whyComponent outside tag j.props)
+        -- what makes the component can need React itself
+        unless tag matches .name _ | .member (.name _) _ (.name _) do discard (whyVisit.expr tag)
       for x in j.props :: j.key.toList do discard (whyVisit.expr x)
       return e
-    match e with
-    | .name x => do
-      match outside x with
-      | .importSpecifier _ m y => if m == "react" && !has.contains y then say [y] else if isJsxModule m && y != "Fragment" then say [s!"{y}, which isn't called here"]
-      | .importDefault _ "react" | .importNamespace _ "react" => say ["all of React as a value"]
-      | _ => pure ()
+    if let some (m, x) := ofReact? outside e then
+      unless (has m).contains x do say [x]
       return e
-    | .member (.name r) _ (.name x) => match outside r with
-      | .importDefault _ "react" | .importNamespace _ "react" => say [s!"React.{x}"]; return e
-      | _ => whyVisit.inExpr e
+    match e with
     | .call f _ args => do
       if let some m := moduleOf? outside f then
-        if m != "react" && Code.Entry.isHook f then say [s!"a hook from {m}"]
-        if let .name f := f then if outside f matches .importSpecifier _ "react" "useContext" then if let .expr c :: _ := args then if let some m := moduleOf? outside c then say [s!"a context from {m}"]
+        if !isReact m && Code.Entry.isHook f then say [s!"a hook from {m}"]
+      if (ofReact? outside f).any (·.2 == "useContext") then if let .expr c :: _ := args then if let some m := moduleOf? outside c then say [s!"a context from {m}"]
+      if (ofReact? outside f).any (·.2 == "createElement") then if let .expr tag :: props := args then say <| match tag, props with
+        | .str t, .expr (.object ps) :: _ => whyElement (Facts.Source.toText t) (.object ps)
+        | .str t, _ => if isSpecialTag (Facts.Source.toText t) then [s!"<{Facts.Source.toText t}>"] else []
+        | tag, .expr props :: _ => whyComponent outside tag props
+        | tag, _ => whyComponent outside tag (.object [])
       whyVisit.inExpr e
     | e => whyVisit.inExpr e
   stmt s := whyVisit.inStmt s
@@ -233,37 +369,36 @@ def constants (module_ : Script) : List (String × Expr) := module_.flatMap fun 
 
 /-- What a call of a function of React gets. -/
 def calls? (outside : String → Global) (name : String) : Expr → Option (List Item)
-  | .call (.name f) _ args => if (match outside f with | .importSpecifier _ "react" x => x == name | _ => false) then some args else none
+  | .call f _ args => if ofReact? outside f == some ("react", name) then some args else none
   | _ => none
 
-/-- The variables of a module with a context. -/
-def contextsOf (module_ : Script) : List String :=
-  (constants module_).filterMap fun (x, e) => (calls? (Code.Entry.outside module_) "createContext" e).map fun _ => x
-
-/-- Those with a component: a function, or what `memo` gives for one. -/
-def componentsOf (module_ : Script) : List String :=
-  let all := constants module_
-  let functions := all.filterMap fun (x, e) => if e matches .func _ then some x else none
-  functions ++ all.filterMap fun (x, e) => match calls? (Code.Entry.outside module_) "memo" e with
-    | some (.expr (.func _) :: _) => some x
-    | some (.expr (.name f) :: _) => if functions.contains f then some x else none
-    | _ => none
-
-def isReact (m : String) : Bool := m == "react" || m == "react-dom/client" || m == "react/compiler-runtime" || isJsxModule m
+/-- What a module needs that has all of React as a value and reads one of these of something. Nobody knows whether that's React: `const safe = { ...React }; safe.useTransition`. -/
+partial def readsVisit (_ : Unit) : Visit (StateM (List String)) where
+  expr e := do
+    if let .member _ _ (.name x) := e then
+      if ["Suspense", "SuspenseList", "Activity", "ViewTransition", "useTransition", "useDeferredValue", "useOptimistic", "useActionState", "useEffectEvent"].contains x then
+        modify fun xs => if xs.contains x then xs else xs ++ [x]
+    (readsVisit ()).inExpr e
+  stmt s := (readsVisit ()).inStmt s
+  stmts ss := ss.mapM (readsVisit ()).stmt
+  target e := (readsVisit ()).inTarget e
 
 /-- What a module uses that isn't done yet, with the function in which it is. -/
 def whyNot (module_ : Script) : List (String × String) :=
-  let outside := Code.Entry.outside module_
-  let names := componentsOf module_
+  let tops := Code.Entry.Outside.of module_
+  let outside := tops.find
+  let hasAll := module_.any fun | .importFrom { default_ := some _, .. } "react" _ => true | _ => false
   let others := module_.flatMap fun
-    | .importFrom names m _ =>
-      if m == "react-dom/client" then ((names.some_.getD []).map (·.1)).filter (· != "createRoot") ++ names.default_.toList ++ names.all.toList
-      else if m.startsWith "react-dom" then [m] else []
+    | .importFrom _ m _ => if m.startsWith "react-dom" && !isReact m then [m] else []
     | .exportNames _ (some m) _ | .exportAll _ m _ => if isReact m || m.startsWith "react-dom" then [s!"what it exports of {m}"] else []
+    | .exportNames names none _ => names.flatMap fun (x, _) => match outside x with
+      | .importDefault _ m | .importNamespace _ m => if isReact m then [s!"what it exports of {m}"] else []
+      | .importSpecifier _ m _ => if isJsxModule m then [s!"what it exports of {m}"] else []
+      | _ => []
     | _ => []
   others.map ("the module", ·) ++ module_.flatMap fun s =>
     let owner := ((topsOf [s]).head?.bind (·.name)).getD "the module"
-    ((((whyVisit outside names.contains (contextsOf module_).contains).stmt s).run []).2.eraseDups).map (owner, ·)
+    ((((whyVisit outside).stmt s).run []).2 ++ (if hasAll then (((readsVisit ()).stmt s).run []).2 else [])).eraseDups.map (owner, ·)
 
 /-! ## Templates -/
 
@@ -275,8 +410,10 @@ inductive Need where
   | listens (type name : String)
   /-- `alone("load", "onLoad")` -/
   | alone (type name : String)
-  /-- `forms()`, `svg()`, `hover()`, `keepsFocus()` -/
+  /-- `forms()`, `svg()`, `head()`, `scripts()`, `hover()`, `keys()`, `keepsFocus()` -/
   | calls (f : String)
+  /-- What React calls an attribute, for a module in which somebody looks at elements: `reactNames.class = "className"`. -/
+  | named (name react : String)
 deriving DecidableEq
 
 structure State where
@@ -286,6 +423,8 @@ structure State where
   spreads : Bool := false
   /-- Whether an element gets them, or nobody knows what is made. -/
   isOpen : Bool := false
+  /-- Whether somebody can look at elements. -/
+  looks : Bool := false
   needs : List Need := []
 
 /-- What a property of an element is called in its template, and what it needs. -/
@@ -300,11 +439,12 @@ def propertyOf (t x : String) : String × List Need :=
   else if x == "ref" || isField t && ["type", "name", "value", "defaultValue", "checked", "defaultChecked", "multiple"].contains x then (x, [])
   else
     let a := attributeOf x
-    (a.name, a.writer.toList.map (.writes a.name) ++ a.mount.toList.map (.mounts a.name))
+    (a.name, a.writer.toList.map (.writes a.name) ++ a.mount.toList.map (.mounts a.name) ++ if a.name == x then [] else [.named a.name x])
 
 /-- What an element needs by itself. The focus is given back when something that can have it is moved. -/
 def needsOf (t : String) (ps : List (String × Expr)) : List Need :=
-  (if isField t then [.calls "forms"] else []) ++ (if t == "svg" || t == "math" then [.calls "svg"] else []) ++
+  (if isField t then [.calls "forms"] else []) ++ (if t == "svg" || t == "math" then [.calls "svg"] else []) ++ (if t == "script" then [.calls "scripts"] else []) ++
+  (if ["title", "meta", "link", "noscript"].contains t then [.calls "head"] else []) ++
     if isField t || ["button", "a", "iframe", "summary", "audio", "video", "object", "embed", "area"].contains t || ps.any (fun p => p.1 == "tabIndex" || p.1 == "contentEditable") then
       [.calls "keepsFocus"] else []
 
@@ -353,43 +493,22 @@ def withoutKey : Expr → Expr
   | .call f o (tag :: props :: _) => .call f o [tag, props]
   | e => e
 
-/-- All names that get a value somewhere, each with that value, when it's a constant or a function. The blocks write the type of a piece of JSX so: `const t1 = Row;`. -/
-partial def givenVisit (_ : Unit) : Visit (StateM (List (String × Option Expr))) where
-  expr e := do
-    if let .func f := e then modify (f.name.toList.map (·, some e) ++ ·)
-    (givenVisit ()).inExpr e
-  stmt s := do
-    match s with
-    | .decl .const ds =>
-      for d in ds do match d with
-        | .slot (.target (.name x)) init => modify ((x, init) :: ·); discard (init.mapM (givenVisit ()).expr)
-        | d => discard ((givenVisit ()).slots [d])
-      return s
-    | .func f => modify (f.name.toList.map (·, some (.func f)) ++ ·); (givenVisit ()).inStmt s
-    | .class_ c => modify (c.name.toList.map (·, none) ++ ·); (givenVisit ()).inStmt s
-    | s => (givenVisit ()).inStmt s
-  stmts ss := ss.mapM (givenVisit ()).stmt
-  target
-    | .name x => do modify ((x, none) :: ·); return .name x
-    | e => (givenVisit ()).inExpr e
+/-- For each name the values that it gets. -/
+abbrev Given := Std.HashMap String (List (Option Expr))
+
+def givenIn (ss : List Stmt) : Given := ((ss.mapM (givenVisit ()).stmt).run []).2.foldl (fun m (x, e) => m.insert x (e :: (m[x]?).getD [])) {}
 
 /-- Whether the type of a piece of JSX is surely no name of an element, in one statement at the top of the module: a component, a part of a context, or a fragment. A name is one when each value that
-it gets is one, in all of the module. So it doesn't matter which of several variables with this name is meant. -/
-def isKnownIn (outside : String → Global) (module_ : Script) : Stmt → Expr → Bool :=
-  let given (ss : List Stmt) : Std.HashMap String (List (Option Expr)) :=
-    ((ss.mapM (givenVisit ()).stmt).run []).2.foldl (fun m (x, e) => m.insert x (e :: (m[x]?).getD [])) {}
-  let all := given module_
+it gets is one, in all of the module. So it doesn't matter which of several variables with this name is meant. `all` is from the whole module, and `here` from this statement. -/
+def isKnownIn (outside : String → Global) (all here : Given) (e : Expr) : Bool :=
   let isContext (e : Expr) : Bool := (calls? outside "createContext" e).isSome
-  let isMade (e : Expr) : Bool := (calls? outside "memo" e).isSome || isContext e || (match e with | .func _ => true | _ => false)
-  let isImported (c : String) : Bool := match outside c with | .importSpecifier _ _ x => x == "Fragment" || x == "StrictMode" | _ => false
-  let values (m : Std.HashMap String (List (Option Expr))) (x : String) (isOne : Expr → Bool) : Bool := ((m[x]?).getD [none]).all fun e => e.any isOne
+  let isMade (e : Expr) : Bool := ["memo", "forwardRef"].any (fun f => (calls? outside f e).isSome) || isContext e || (match e with | .func _ | .class_ _ => true | _ => false)
+  let values (m : Given) (x : String) (isOne : Expr → Bool) : Bool := ((m[x]?).getD [none]).all fun e => e.any isOne
   let isOne (e : Expr) : Bool := match e with
-    | .name c => isImported c && !all.contains c || values all c isMade
+    | .name c => (ofReact? outside e).any (fun (_, x) => x == "Fragment" || x == "StrictMode") && !all.contains c || values all c isMade
     | .member (.name c) _ (.name x) => (x == "Provider" || x == "Consumer") && values all c isContext
     | _ => false
-  fun s =>
-    let here := given [s]
-    fun e => isOne e || (match e with | .name x => values here x isOne | _ => false)
+  isOne e || (match e with | .name x => values here x isOne | _ => false)
 
 /-- `name` is that of a template, by its number. `isKnown` says of the type of a piece of JSX that it's no element. -/
 partial def visit (outside : String → Global) (isKnown : Expr → Bool) (element : String) (name : Nat → String) : Visit (StateM State) where
@@ -421,34 +540,60 @@ partial def visit (outside : String → Global) (isKnown : Expr → Bool) (eleme
     | .name x => return .name x
     | e => (visit outside isKnown element name).inExpr e
 
+/-- The properties that an element has for a program, and the functions of React that look at one. A module with one of these gets elements as React has them. That costs something, and a mistake here
+is no wrong page: the check says no. -/
+partial def looksVisit (outside : String → Global) : Visit (StateM Bool) where
+  expr e := do
+    match e with
+    | .member _ _ (.name x) => if ["props", "$$typeof", "_owner"].contains x then set true
+    -- `child.type === Tab`, and not `action.type === "add"`
+    | .binary _ (.member _ _ (.name "type")) b => if isComponent b then set true
+    | .binary _ a (.member _ _ (.name "type")) => if isComponent a then set true
+    | _ => pure ()
+    if let some (_, x) := ofReact? outside e then if ["cloneElement", "isValidElement", "Children", "createElement"].contains x then set true
+    -- who has all of React can look at elements with it
+    if let .name x := e then if let .importDefault _ "react" := outside x then set true
+    (looksVisit outside).inExpr e
+  stmt s := (looksVisit outside).inStmt s
+  stmts ss := ss.mapM (looksVisit outside).stmt
+  target e := (looksVisit outside).inTarget e
+where
+  isComponent (e : Expr) : Bool := (ofReact? outside e).isSome || match e with
+    | .name x | .member _ _ (.name x) => Code.Entry.isComponentName x
+    | _ => false
+
 /-- The module with templates for its JSX. What it has of React comes from `runtime`. -/
 def convert (module_ : Script) : Script :=
-  let outside := Code.Entry.outside module_
+  let tops := Code.Entry.Outside.of module_
+  let outside := tops.find
   let taken := Code.namesIn module_
   let fresh (x : String) : String := ((x :: (List.range 1000).map fun i => s!"{x}{i}").find? (!taken.contains ·)).getD x
   let element := fresh "_element"
   let prefix_ := fresh "_t"
   let name (n : Nat) : String := fresh s!"{prefix_}{n}_"
   -- a component of this module, a part of a context, and what comes from another module are never the name of an element
-  let isKnown := isKnownIn outside module_
-  let (out, s) := (module_.mapM fun s => (visit outside (isKnown s) element name).stmt s).run {}
-  let out := out.filterMap fun
-    | .importFrom names m as => if !isReact m then some (.importFrom names m as) else
-      match (names.some_.getD []).filter fun (x, _) => !["jsx", "jsxs", "jsxDEV"].contains x with
-      | [] => none
-      | xs => some (.importFrom { default_ := none, all := none, some_ := some xs } runtime [])
-    | s => some s
-  let (ds, ss) := out.span (· matches .directive _)
+  let all := givenIn module_
+  let looks := ((module_.mapM (looksVisit outside).stmt).run false).2
+  let (out, s) := (module_.mapM fun s => let here := givenIn [s]; (visit outside (isKnownIn outside all here) element name).stmt s).run { looks }
   let local_ (x : String) : String := fresh ("_" ++ x)
+  -- what is still used of React, under the same name. For JSX that's `jsx`, where somebody has it as a value
+  let (imports, out) := out.partition fun | .importFrom _ m _ => isReact m | _ => false
+  let used := Code.namesIn out
+  let ofReact := (imports.flatMap fun
+    | .importFrom names m _ => names.default_.toList.map (wholeOf m, ·) ++ (names.some_.getD []).map fun (x, y) => (if isJsxModule m && x != "Fragment" then "jsx" else x, y)
+    | _ => []).filter fun (_, y) => used.contains y
+  let (ds, ss) := out.span (· matches .directive _)
   let put (object x y : String) : Stmt := .expr (.assign none (.target (.member (.name (local_ object)) false (keyOf x))) (.name (local_ y)))
-  let all := s.needs.eraseDups.map fun
+  let all := (s.needs.eraseDups.filter fun n => s.looks || !(n matches .named ..)).map fun
+    | .named x y => (["reactNames"], .expr (.assign none (.target (.member (.name (local_ "reactNames")) false (keyOf x))) (.text y)))
     | .writes x f => (["writers", f], put "writers" x f)
     | .mounts x f => (["mounts", f], put "mounts" x f)
     | .listens type x => (["events"], .expr (.assign none (.target (.member (.name (local_ "events")) false (.name type))) (.text x)))
     | .alone type x => (["alone"], .expr (.call (.name (local_ "alone")) false [.expr (.text type), .expr (.text x)]))
     | .calls f => ([f], .expr (.call (.name (local_ f)) false []))
+  let all := if s.looks then (["looks"], .expr (.call (.name (local_ "looks")) false [])) :: all else all
   let names := ("element", element) :: (if s.spreads then [("spread", element ++ "Spread")] else []) ++ (if s.isOpen then [("jsx", element ++ "Jsx")] else []) ++
-    (all.flatMap (·.1)).eraseDups.map fun x => (x, local_ x)
+    (all.flatMap (·.1)).eraseDups.map (fun x => (x, local_ x)) ++ ofReact
   let templates := s.templates.zipIdx.map fun (t, n) => .decl .const [.slot (.target (.name (name n))) (some t)]
   ds ++ .importFrom { default_ := none, all := none, some_ := some names } runtime [] :: templates ++ all.map (·.2) ++ ss
 
@@ -461,6 +606,7 @@ inductive Outcome where
 /-- A module as text, and what it becomes: first its blocks, and then its templates. -/
 def compileText (mode : Mode) (source : String) : Except String (Outcome × List (String × Verdict)) := do
   let (isModule, script) ← readText (Facts.Source.ofString source)
+  let script := withOwnNames script
   let o := compileModule mode isModule script
   let why := whyNot script
   if !why.isEmpty then return (.react why, o.said)

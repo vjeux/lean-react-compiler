@@ -1,6 +1,8 @@
 // A page in Chromium: loads a file, runs scripts in it, and gives it keys and the mouse as a user would. `CHROMIUM` is the path of the program.
 const { spawn } = require("child_process"), fs = require("fs"), os = require("os"), path = require("path");
 
+const codes = { Enter: 13, Backspace: 8, Tab: 9, ArrowDown: 40, ArrowUp: 38, " ": 32 };
+
 module.exports = async function open(file) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "react-compiler-chromium-"));
   const options = ["--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + folder, "about:blank"];
@@ -42,6 +44,12 @@ module.exports = async function open(file) {
       const { result, exceptionDetails } = await call("Runtime.evaluate", { expression: script, returnByValue: true, awaitPromise: true });
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
       return result.value;
+    },
+    async press(key) {
+      const typed = { Enter: "\r", " ": " " }[key] ?? (key.length === 1 ? key : undefined);
+      const event = { key, code: codes[key] ? key : undefined, windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0) };
+      await call("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...event, text: typed });
+      await call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
     },
     async close() {
       const isOver = new Promise((done) => child.on("exit", done));

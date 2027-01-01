@@ -31,19 +31,26 @@ structure Top where
 
 namespace Entry
 
-/-- What the names stand for that are declared outside of all functions. -/
-def outside (module_ : Script) : String → Global :=
-  let imports : HashMap String Global := .ofList <| module_.flatMap fun
+/-- The names that are declared outside of all functions. It's a value of its own, so that it is made once for a module and not once for each question: with `let` in front of the `fun` of a
+definition that gives a function, Lean would do that. -/
+structure Outside where
+  imports : HashMap String Global
+  declared : HashSet String
+
+def Outside.of (module_ : Script) : Outside where
+  imports := .ofList <| module_.flatMap fun
     | .importFrom names source _ =>
       (names.default_.toList.map fun x => (x, .importDefault x source)) ++ (names.all.toList.map fun x => (x, .importNamespace x source)) ++
         ((names.some_.getD []).map fun (imported, x) => (x, .importSpecifier x source imported))
     | _ => []
-  let declared : HashSet String := .ofList <| module_.flatMap fun s =>
+  declared := .ofList <| module_.flatMap fun s =>
     let s := match s with | .exportDecl s | .exportDefault s => s | s => s
     (Scopes.lexical [s]).map (·.1) ++ Scopes.varNames s
-  fun x => match imports[x]? with
-    | some g => g
-    | none => if declared.contains x then .moduleLocal x else .global x
+
+/-- What such a name stands for. -/
+def Outside.find (o : Outside) (x : String) : Global := match o.imports[x]? with
+  | some g => g
+  | none => if o.declared.contains x then .moduleLocal x else .global x
 
 def isComponentName (x : String) : Bool := x.toList.head?.any fun c => 'A' ≤ c && c ≤ 'Z'
 
@@ -133,15 +140,42 @@ def isWanted (mode : Mode) (outside : String → Global) (t : Top) : Bool :=
 /-- The names of the functions that a function calls itself. -/
 def callsOf (f : Func) : List String := ownIn (fun | .call (.name x) _ _ | .tagged (.name x) _ _ => [x] | _ => []) f
 
-/-- The functions of a module that have hooks, and aren't hooks by their names. One that calls such a function is one of these, too. -/
-def hiddenHooks (tops : List Top) : List String :=
-  let has (f : Func) (found : List String) : Bool := !(ownIn (fun | .call g _ _ => if isHook g then [()] else [] | _ => []) f).isEmpty || (callsOf f).any found.contains
-  let rec go : Nat → List String → List String
+/-- Whether the value of an expression can be a hook, going by the names: `React.useId`, or `React.useId || (() => undefined)`. -/
+partial def standsForHook (outside : String → Global) : Expr → Bool
+  | .name x => isHookName x || match outside x with | .importSpecifier _ _ i => isHookName i | _ => false
+  | .member _ _ (.name x) => isHookName x
+  | .member _ _ (.computed (.str s)) => isHookName (Facts.Source.toText s).trimAscii.toString
+  | .cond _ a b | .binary .or a b | .binary .and a b | .binary .coalesce a b => standsForHook outside a || standsForHook outside b
+  | .seq es => es.getLast?.any (standsForHook outside)
+  | .chain e => standsForHook outside e
+  | _ => false
+
+/-- All names that get such a value somewhere in a module, and aren't hooks by their own names. -/
+partial def aliasesVisit (outside : String → Global) : Visit (StateM (HashSet String)) where
+  expr e := do
+    if let .assign none (.target (.name x)) e := e then gets x e
+    (aliasesVisit outside).inExpr e
+  stmt s := do
+    if let .decl _ ds := s then for d in ds do if let .slot (.target (.name x)) (some e) := d then gets x e
+    (aliasesVisit outside).inStmt s
+  stmts ss := ss.mapM (aliasesVisit outside).stmt
+  target e := (aliasesVisit outside).inTarget e
+where
+  gets (x : String) (e : Expr) : StateM (HashSet String) Unit := if !isHookName x && standsForHook outside e then modify (·.insert x) else pure ()
+
+/-- The functions of a module that have hooks, and aren't hooks by their names, and the variables that stand for one. One that calls such a function is one of these, too. -/
+def hiddenHooks (module_ : Script) (tops : List Top) : HashSet String :=
+  let all := Outside.of module_
+  let hasHook (f : Func) : Bool := !(ownIn (fun | .call g _ _ => if standsForHook all.find g then [()] else [] | _ => []) f).isEmpty
+  let aliases := ((module_.mapM (aliasesVisit all.find).stmt).run {}).2
+  -- what each of them calls, and who has hooks by itself
+  let all := tops.filterMap fun t => t.name.bind fun x => if isHookName x then none else some (x, callsOf t.func, hasHook t.func)
+  let rec go : Nat → HashSet String → HashSet String
     | 0, found => found
     | n + 1, found =>
-      let more := tops.filterMap fun t => t.name.filter fun x => !isHookName x && has t.func found
-      if more == found then found else go n more
-  go tops.length []
+      let more := all.filter fun (x, calls, _) => !found.contains x && calls.any found.contains
+      if more.isEmpty then found else go n (more.foldl (fun found (x, _) => found.insert x) found)
+  go all.length ((all.filter (·.2.2)).foldl (fun found (x, _) => found.insert x) aliases)
 
 partial def callsVisit (_ : Unit) : Visit (StateM (Std.HashSet String)) where
   expr e := do
