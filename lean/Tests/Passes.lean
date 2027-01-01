@@ -5,11 +5,13 @@ import ReactCompiler.Flow.DeadCodeElimination
 import ReactCompiler.Flow.PruneUnusedLabelsHIR
 import ReactCompiler.Flow.BuildReactiveFunction
 import ReactCompiler.Flow.PruneUnusedLabels
+import ReactCompiler.Flow.Assert
 
 /-!
 # The passes of control flow, on real functions
 
-spec 002 FR1. Each function of some modules becomes a graph, and goes through the passes one after the other. This counts how often a pass changes something, and how often the check refuses it.
+spec 002 FR1. Each function of some modules becomes a graph, and goes through the passes one after the other. This counts how often a pass changes something, and how often the check refuses it,
+or what it gives isn't well-formed.
 -/
 
 namespace Tests.Passes
@@ -85,20 +87,24 @@ def note (pass name : String) (result : Option Bool) : Counts Unit := modify fun
 def all (name : String) (l : Lowered) : Counts Unit := do
   let named (d : Nat) := (l.names.lookup d).isSome
   let mut fs : Functions := each (·.markPredecessors) (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main))
+  -- the variable of a `declareContext` is where the one of the source is
+  let places := fs.flatMap fun (_, f) => f.blocks.flatMap fun b => b.instrs.filterMap fun i => if i.action matches .op (.declareContext _) .. then some i.lvalue.decl else none
+  let isNamed (d : Nat) := named d && !places.contains d
+  for (_, f) in fs do note "lower" name (if f.isWellFormed isNamed then some true else none)
   for (pass, drops, run) in graphs named do
     let new := run fs
     let mut out := []
     for (f, old) in fs do
       let g := (new.lookup f).getD old
       let agrees := Graph.agrees known drops old g
-      note pass name (if agrees then some (old != g) else none)
+      note pass name (if agrees && g.isWellFormed isNamed then some (old != g) else none)
       out := (f, if agrees then g else old) :: out
     fs := out.reverse
   for (_, g) in fs do
     match g.buildReactiveFunction named with
     | .error why => note "buildReactiveFunction" s!"{name}: {why}" none
     | .ok t =>
-      let agrees := Tree.agreesWith known g t
+      let agrees := Tree.agreesWith known g t && t.isWellFormed
       note "buildReactiveFunction" name (if agrees then some true else none)
       if agrees then note "pruneUnusedLabels" name (if Tree.agrees known t t.pruneUnusedLabels then some (t != t.pruneUnusedLabels) else none)
 
