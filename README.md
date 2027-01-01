@@ -11,7 +11,7 @@ What there is so far:
 - **A block can be skipped.** `theorem ReactCompiler.Blocks.safe`: a program that remembers its blocks does only what the program as it is written can do when objects are reused. It holds for any instructions that keep some laws, and for blocks that are fine, which a check has to find out. That the instructions of JavaScript keep these laws, and the check, are still missing.
 - **Two functions do the same.** `theorem ReactCompiler.Plan.simulates`: a check that goes through both at once and accepts only what does the same, also when objects are reused. So most passes need no proof of their own: their output goes through the check.
 - **The instructions of JavaScript**, each as an algorithm in the notation of ECMA-262, run by lean-web's machine. `theorem ReactCompiler.Code.Setting.likeness_lawful`: nobody can tell two worlds apart that differ only in where the objects are and in what nobody can get to.
-- **From the source to the compiler's form.** Tested, not proved: 395 lines of output are the same as when lean-web runs the source.
+- **From the source to the compiler's form.** Tested, not proved: six scripts print the same 418 lines as when lean-web runs their source. Five mistakes had got past the first tests, each a wrong graph without a word, so there may be more.
 
 ## Why a proof
 
