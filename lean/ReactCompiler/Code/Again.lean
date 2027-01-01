@@ -34,13 +34,13 @@ def Graph.hintsApart {Op Ask Op' Ask' : Type} (f : Graph.Function Op Ask) (g : G
 
 namespace Graph
 
-/-- The second graph does what the first one does, though they weren't made from each other. `role` says what the instructions are for the rules of React. -/
-def agreesApart {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask) (f g : Graph.Function Op Ask) (role : Action Op → Rules.Role := fun _ => .computes) : Except String Unit :=
-  match Search.plan N f.chart g.chart (hintsApart f g) with
+/-- The second graph does what the first one does, though they weren't made from each other. -/
+def agreesApart {Op Ask : Type} [DecidableEq Op] [DecidableEq Ask] (N : Knows Op Ask) (f g : Graph.Function Op Ask) (role : Action Op → Rules.Role := fun _ => .computes) :
+    Except String Unit := match Search.plan N f.chart g.chart (hintsApart f g) with
   | .ok plan => if plan.holds N f.chart g.chart (Point.role role) (Point.role role) then .ok () else .error "the check says no"
   | .error (why, _) => .error why
 
-theorem agreesApart_agrees {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M) {f g : Graph.Function M.Op M.Ask} {role : Action M.Op → Rules.Role}
+theorem agreesApart_agrees {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask] {N : Known M} {f g : Graph.Function M.Op M.Ask} {role : Action M.Op → Rules.Role}
     (h : agreesApart N.toKnows f g role = .ok ()) : Agrees N (F := form M) (G := form M) (At.role role) (At.role role) f g := by
   unfold agreesApart at h
   split at h

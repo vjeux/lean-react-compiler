@@ -328,6 +328,9 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
           have := K .reads (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg')
           rw [hyw] at this; exact this)
         (fun hr v he => K .computes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact hr) rfl (he ▸ hg'))
+        (fun hr v he => by
+          have := K .makes (hworks (by rw [hr]; rfl)) (by rw [hfn]; exact .inl hr) rfl (he ▸ hg')
+          rw [hyw] at this; exact this)
         (fun hr t ht => K .elements (hworks (by rcases hr with hr | hr <;> rw [hr] <;> rfl)) (by rw [hfn]; exact hr) rfl hg' hs hk t (by rw [hyw]; exact ht)) hafter hbegan
       simp only
       rw [hnotes]

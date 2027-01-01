@@ -20,7 +20,7 @@ structure Allows (R : List Nat → M.Value → Prop) : Prop where
   parts : ∀ {r v u}, R r v → u ∈ M.parts v → R r u
 
 /-- Each variable has a value that the guide allows for it, and if it belongs to a block, then that has begun (`H`). -/
-def VarsOK (G : Guide) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.reach x) a ∧ ∀ b, G.home x = some b → H b
+def VarsOK (G : Guide) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.has x) a ∧ ∀ b, G.home x = some b → H b
 
 variable (G role blocks all) in
 /-- The check has seen the code that is left, and the values are what the guide allows. -/
@@ -45,7 +45,7 @@ section
 variable {R : List Nat → M.Value → Prop} {H : Nat → Prop} (hR : Allows R)
 include hR
 
-theorem VarsOK.set {v : Vars M} (h : VarsOK G R H v) {x : Nat} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b) (hr : ∀ b ∈ r, b ∈ G.reach x)
+theorem VarsOK.set {v : Vars M} (h : VarsOK G R H v) {x : Nat} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b) (hr : ∀ b ∈ r, b ∈ G.has x)
     (hh : ∀ b, a = some b → ∀ c, G.home x = some c → H c) : VarsOK G R H (v.set x a) := fun y b hb => by
   unfold Vars.set at hb
   split at hb
@@ -96,7 +96,7 @@ theorem rest_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.A
 
 omit hR in
 theorem value_ok {here : Site} {sites : List Site} {around : List (Frame M.Op M.Ask)} {u : Value M.Op M.Ask} {v : Vars M} {old : List Site} {regions : List Nat}
-    (hu : valueOK G role here u = true) (ht : Takes G (valueReach G role here u) sites around) (h : AroundOK G role blocks all sites around)
+    (hu : valueOK G role here u = true) (ht : Takes G (valueHas G role here u) sites around) (h : AroundOK G role blocks all sites around)
     (hsite : SiteIn here sites around) (hv : VarsOK G R H v) (ho : ∀ σ ∈ here :: sites, σ ∈ old) (hg : ∀ b ∈ here.region :: laterRegions sites around, b ∈ regions) :
     GoesOn G role blocks all R H old regions (.inside (.value u) around v) :=
   ⟨here, sites, ⟨⟨⟨hu, ht⟩, h, hsite⟩, hv, fun _ _ e => by cases e⟩, ho, hg⟩
@@ -342,7 +342,7 @@ theorem terminal_ok (label : Option Label) {here : Site} {sites : List Site} (hH
     rest_ok h hsite hv (fun _ h => h) fun b hb => by
       simp only [List.cons_append, List.mem_cons, List.mem_append] at hb ⊢; exact hb.imp_right .inr
   -- a loop begins
-  have loop {u : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu : valueOK G role here u = true) (ht : Takes G (valueReach G role here u) (here :: sites) (f :: around))
+  have loop {u : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu : valueOK G role here u = true) (ht : Takes G (valueHas G role here u) (here :: sites) (f :: around))
       (hf : FrameOK G role blocks all here (laterRegions sites around) (framesReads around) sites around f) (hg : ∀ b ∈ frameRegions f, b ∈ terminalRegions t) (hns : ∀ s, f ≠ .scope s) :
       GoesOn G role blocks all R H (here :: sites) (here.region :: terminalRegions t ++ laterRegions sites around) (.inside (.value u) (f :: around) v) := by
     refine value_ok (sites := here :: sites) hu ht ⟨⟨_, _, fun _ h => h, fun _ h => h, hf⟩, h, hsite⟩ (hsite.push hns) hv (fun σ hσ => ?_) fun b hb => ?_
@@ -555,7 +555,7 @@ theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites
       | instr i =>
         cases hp
         obtain ⟨_, x, u, _⟩ := i
-        have hi : valueOK G role here u = true ∧ lvalueOK G here (valueReach G role here u) x = true := by
+        have hi : valueOK G role here u = true ∧ lvalueOK G here (valueHas G role here u) x = true := by
           have := hs.1; simpa only [stmtOK, instrOK, Bool.and_eq_true] using this
         refine value_ok (sites := here :: sites) hi.1 hi.2 ⟨⟨later, reads, hl, hr, hs.2⟩, ha, hsite⟩ (hsite.push nofun) hv (fun σ hσ => twice σ hσ) fun b hb => ?_
         simp only [placeRegions, nowRegions, laterRegions, frameRegions, stmtsRegions, stmtRegions, List.nil_append, List.cons_append, List.mem_cons, List.mem_append] at hb ⊢
@@ -606,7 +606,7 @@ theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites
         · exact .inr (.inr hb)
   | value u =>
     obtain ⟨hu, ht⟩ := hn
-    have same {u' : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu' : valueOK G role here u' = true) (ht' : Takes G (valueReach G role here u') (here :: sites) (f :: around))
+    have same {u' : Value M.Op M.Ask} {f : Frame M.Op M.Ask} (hu' : valueOK G role here u' = true) (ht' : Takes G (valueHas G role here u') (here :: sites) (f :: around))
         (hf : FrameOK G role blocks all here (laterRegions sites around) (framesReads around) sites around f) (hg : frameRegions f = []) (hns : ∀ s, f ≠ .scope s) :
         GoesOn G role blocks all R H (here :: sites) (placeRegions here sites (.inside (.value u) around v)) (.inside (.value u') (f :: around) v) := by
       refine value_ok (sites := here :: sites) hu' ht' ⟨⟨_, _, fun _ h => h, fun _ h => h, hf⟩, ha, hsite⟩ (hsite.push hns) hv twice fun b hb => ?_
@@ -621,17 +621,17 @@ theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites
       split at hp
       · next x v' hact =>
         cases hp
-        have hx : (∀ b, x = some b → R (actionReach G role here a) b) ∧ VarsOK G R H v' := by
+        have hx : (∀ b, x = some b → R (actionHas G role here a) b) ∧ VarsOK G R H v' := by
           cases a with
           | load y => cases hact; exact ⟨fun b hb => (hv _ b hb).1, hv⟩
           | store k y z =>
             cases hact
-            have hw := writes_home (H := H) (show writesOK G here (actionReach G role here (.store k y z)) y.decl = true from hu) (hH here List.mem_cons_self)
-            refine ⟨fun b hb => (hv _ b hb).1, hv.set hR (r := G.reach z.decl) (fun b hb => (hv _ b hb).1) ?_ fun _ _ => hw⟩
+            have hw := writes_home (H := H) (show writesOK G here (actionHas G role here (.store k y z)) y.decl = true from hu) (hH here List.mem_cons_self)
+            refine ⟨fun b hb => (hv _ b hb).1, hv.set hR (r := G.has z.decl) (fun b hb => (hv _ b hb).1) ?_ fun _ _ => hw⟩
             simp only [valueOK, actionOK, writesOK, Bool.and_eq_true, within_iff] at hu; exact hu.1
           | declare k y =>
             cases hact
-            have hw := writes_home (H := H) (show writesOK G here (actionReach G role here (.declare k y)) y.decl = true from hu) (hH here List.mem_cons_self)
+            have hw := writes_home (H := H) (show writesOK G here (actionHas G role here (.declare k y)) y.decl = true from hu) (hH here List.mem_cons_self)
             exact ⟨fun b hb => by cases hb; exact hR.undefined _, hv.set hR (r := []) (fun b hb => by cases hb; exact hR.undefined _) (fun b hb => by cases hb) fun _ _ => hw⟩
           | op => simp only [Action.act] at hact; split at hact <;> cases hact
         exact ⟨here, sites, ⟨⟨fun e => (by cases e), ha, hsite⟩, hx.2, fun _ b e => by cases e; exact ⟨_, ht, hx.1 b rfl⟩⟩, fun _ h => h, fun _ h => h⟩
@@ -675,21 +675,21 @@ theorem begin_ok {here : Site} {sites : List Site} {s : Scope M.Ask} {body rest 
 /-- The same when its instruction has ended, with a value that the guide allows for it. -/
 theorem after_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites, H σ.region) {op : M.Op} {args targets : List Place} {k : Kind} {around : List (Frame M.Op M.Ask)} {v : Vars M}
     (h : PlaceOK G role blocks all R H here sites (.inside (.value (.action (.op op args k targets))) around v)) {e : End M.Value}
-    (he : match e with | .value x => R (actionReach G role here (.op op args k targets)) x | .thrown x => R all x) :
+    (he : match e with | .value x => R (actionHas G role here (.op op args k targets)) x | .thrown x => R all x) :
     GoesOn G role blocks all R H (here :: sites) (placeRegions here sites (.inside (.value (.action (.op op args k targets))) around v))
       (after (.inside (.value (.action (.op op args k targets))) around v) e) := by
   obtain ⟨⟨⟨hu, ht⟩, ha, hsite⟩, hv, _⟩ := h
   cases e with
   | value x =>
-    have hfin : R (actionReach G role here (.op op args k targets)) (v.finish x (targets.map Place.decl)).1 ∧ VarsOK G R H (v.finish x (targets.map Place.decl)).2 := by
+    have hfin : R (actionHas G role here (.op op args k targets)) (v.finish x (targets.map Place.decl)).1 ∧ VarsOK G R H (v.finish x (targets.map Place.decl)).2 := by
       cases targets with
       | nil => exact ⟨he, hv⟩
       | cons y ys =>
-        have hw : ∀ z ∈ (y :: ys).map Place.decl, writesOK G here (actionReach G role here (.op op args k (y :: ys))) z = true := fun z hz => by
+        have hw : ∀ z ∈ (y :: ys).map Place.decl, writesOK G here (actionHas G role here (.op op args k (y :: ys))) z = true := fun z hz => by
           simp only [valueOK, actionOK, Bool.and_eq_true, List.all_eq_true] at hu
           obtain ⟨t, ht, rfl⟩ := List.mem_map.1 hz
           exact hu.1.1.1 t ht
-        have hparts : ∀ u ∈ M.parts x, R (actionReach G role here (.op op args k (y :: ys))) u := fun u hu => hR.parts he hu
+        have hparts : ∀ u ∈ M.parts x, R (actionHas G role here (.op op args k (y :: ys))) u := fun u hu => hR.parts he hu
         refine ⟨?_, hv.setAll hR (hH here List.mem_cons_self) _ _ (fun u hu => hparts u (List.mem_of_mem_tail hu)) hw⟩
         show R _ ((M.parts x).headD x)
         cases hpx : M.parts x with

@@ -72,7 +72,7 @@ theorem read_head {v : Vars M} {xs : List Nat} {vs : List M.Value} (h : v.read x
 /-- The mark of what an instruction has made. -/
 def newMark (ρ : Nat) : Role → Option Nat
   | .reads | .computes => some 1
-  | .makes | .stores | .calls => some ρ
+  | .makes | .finds | .stores | .calls => some ρ
   | _ => none
 
 /-- React gets what it reaches. -/
@@ -111,7 +111,7 @@ end
 structure Fits (G : Guide) (r : Role) (ρ : Nat) (rs rs₁ : List Nat) : Prop where
   closed : ∀ b ∈ rs, ∀ c ∈ G.holds b, c ∈ rs
   closes : r = .closes → rs = []
-  makes : r = .makes ∨ r = .stores ∨ r = .calls → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
+  makes : r = .makes ∨ r = .finds ∨ r = .stores ∨ r = .calls → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
   stores : r = .stores → ∀ b ∈ rs₁, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
   calls : r = .calls → ∀ b ∈ rs, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
   lends : r = .lends → ∀ b ∈ rs, b ∈ G.lent
@@ -131,14 +131,16 @@ theorem own_mem {here : Site} {b : Nat} (h : b ∈ here.own) : b = here.region �
 /-- What the check has found out of the instruction. -/
 theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {op : M.Op} {args targets : List Place} {k : Kind}
     (h : actionOK G role here (.op op args k targets) = true) :
-    Fits G (role (.op op args k targets)) here.region (reaches G args) (reaches G (args.take 1)) := by
+    Fits G (role (.op op args k targets)) here.region (reaches G args) (hasAll G (args.take 1)) := by
   simp only [actionOK, Bool.and_eq_true] at h
   obtain ⟨⟨⟨_, hclosed⟩, _⟩, hrole⟩ := h
   simp only [List.all_eq_true, within_iff] at hclosed
   generalize role (.op op args k targets) = r at hrole ⊢
   refine ⟨hclosed, ?_, ?_, ?_, ?_, ?_⟩
   · rintro rfl; exact List.isEmpty_iff.1 hrole
-  · rintro (rfl | rfl | rfl)
+  · rintro (rfl | rfl | rfl | rfl)
+    · simp only [within_iff] at hrole
+      exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
     · simp only [within_iff] at hrole
       exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
     · simp only [Bool.and_eq_true, within_iff] at hrole

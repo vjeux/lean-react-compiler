@@ -18,9 +18,9 @@ variable {Op Ask : Type}
 
 /-- One thing that a guide has to say. -/
 inductive Wants (Op : Type) where
-  /-- From the variable one reaches what one reaches from the value of one of these. -/
-  | reach (site : Site) (x : Nat) (from_ : List (Action Op))
-  /-- From the variable of a `catch` one can reach everything. -/
+  /-- The variable can have the objects in the value of one of these. -/
+  | has (site : Site) (x : Nat) (from_ : List (Action Op))
+  /-- The variable of a `catch` can have any. -/
   | all (x : Nat)
   /-- This instruction runs here. -/
   | runs (site : Site) (a : Action Op)
@@ -39,8 +39,8 @@ end
 
 def actionWants (site : Site) (a : Action Op) : List (Wants Op) := .runs site a :: match a with
   | .load _ => []
-  | .store _ x _ | .declare _ x => [.reach site x.decl [a]]
-  | .op _ _ _ targets => targets.map fun x => .reach site x.decl [a]
+  | .store _ x _ | .declare _ x => [.has site x.decl [a]]
+  | .op _ _ _ targets => targets.map fun x => .has site x.decl [a]
 
 mutual
 def valueWants (site : Site) : Value Op Ask → List (Wants Op)
@@ -50,7 +50,7 @@ def valueWants (site : Site) : Value Op Ask → List (Wants Op)
   | .sequence is v => instrsWants site is ++ valueWants site v
   | .optional _ _ o r => instrWants site o ++ valueWants site r
 def instrWants (site : Site) : Instr Op Ask → List (Wants Op)
-  | ⟨_, x, v, _⟩ => valueWants site v ++ match x with | some x => [.reach site x.decl (valueEnds v)] | none => []
+  | ⟨_, x, v, _⟩ => valueWants site v ++ match x with | some x => [.has site x.decl (valueEnds v)] | none => []
 def instrsWants (site : Site) : List (Instr Op Ask) → List (Wants Op)
   | [] => []
   | i :: is => instrWants site i ++ instrsWants site is
@@ -74,7 +74,7 @@ def terminalWants (site : Site) : Terminal Op Ask → List (Wants Op)
   | .forIn _ i b => valueWants site i ++ stmtsWants site b
   | .if _ _ y n => stmtsWants site y ++ match n with | some n => stmtsWants site n | none => []
   | .label b => stmtsWants site b
-  | .try b x h => stmtsWants site b ++ ((match x with | some x => [.all x.decl, .reach site x.decl []] | none => []) ++ stmtsWants site h)
+  | .try b x h => stmtsWants site b ++ ((match x with | some x => [.all x.decl, .has site x.decl []] | none => []) ++ stmtsWants site h)
 def casesWants (site : Site) : List (Case Op Ask) → List (Wants Op)
   | [] => []
   | ⟨_, b⟩ :: cs => stmtsWants site b ++ casesWants site cs
@@ -83,24 +83,24 @@ end
 /-! ## The smallest guide -/
 
 structure Tables where
-  reach : Std.HashMap Nat (List Nat) := {}
+  has : Std.HashMap Nat (List Nat) := {}
   holds : Std.HashMap Nat (List Nat) := {}
   lent : List Nat := []
   /-- Something was added. -/
   more : Bool := false
 
 def Tables.guide (t : Tables) : Guide where
-  reach x := t.reach.getD x []
+  has x := t.has.getD x []
   holds b := t.holds.getD b []
   home _ := none
   lent := t.lent
 
 def addTo (old new : List Nat) : List Nat := new.foldl (fun bs b => if bs.contains b then bs else b :: bs) old
 
-def Tables.addReach (t : Tables) (x : Nat) (bs : List Nat) : Tables :=
-  let old := t.reach.getD x []
+def Tables.addHas (t : Tables) (x : Nat) (bs : List Nat) : Tables :=
+  let old := t.has.getD x []
   let new := addTo old bs
-  if new.length == old.length then t else { t with reach := t.reach.insert x new, more := true }
+  if new.length == old.length then t else { t with has := t.has.insert x new, more := true }
 
 def Tables.addHolds (t : Tables) (b : Nat) (bs : List Nat) : Tables :=
   let old := t.holds.getD b []
@@ -113,15 +113,15 @@ def Tables.addLent (t : Tables) (bs : List Nat) : Tables :=
 
 /-- One of these things is said. -/
 def Tables.say (role : Action Op → Role) (all : List Nat) (t : Tables) : Wants Op → Tables
-  | .reach site x from_ => t.addReach x (from_.flatMap (actionReach t.guide (capturing role t.guide) site ·))
-  | .all x => t.addReach x all
+  | .has site x from_ => t.addHas x (from_.flatMap (actionHas t.guide (capturing role t.guide) site ·))
+  | .all x => t.addHas x all
   | .runs site a => match a with
     | .op _ args _ _ =>
-      -- what one reaches from something that one reaches
-      let t := args.foldl (fun t x => t.addReach x.decl ((t.guide.reach x.decl).flatMap t.guide.holds)) t
+      -- what one gets to from something that one gets to
+      let t := (hasAll t.guide args).foldl (fun t b => t.addHolds b ((t.guide.holds b).flatMap t.guide.holds)) t
       let r := reaches t.guide args
       match capturing role t.guide a with
-      | .makes | .stores => t.addHolds site.region (site.region :: r)
+      | .makes | .finds | .stores => t.addHolds site.region (site.region :: r)
       | .calls => t.addHolds site.region [site.region]
       | .lends => t.addLent r
       | _ => t
@@ -136,7 +136,7 @@ def Tables.sayAll (role : Action Op → Role) (all : List Nat) (wants : List (Wa
 /-- The block that alone writes a variable. -/
 def homes (params : List Nat) (wants : List (Wants Op)) : Std.HashMap Nat (Option Nat) :=
   wants.foldl (fun t w => match w with
-    | .reach site x _ =>
+    | .has site x _ =>
       let b := if site.block && !params.contains x then some site.region else none
       match t[x]? with
       | none => t.insert x b
