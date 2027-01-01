@@ -154,6 +154,7 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   back : ∀ {s V u w g h e}, F.waiting s g h → F.Fits s V u w → Apart s (mem.Has u) → mem.Whole u → Only mem.onWaiting (mem.Has u) g → Only mem.onValue (mem.Has u) e.val →
     F.going s V (M.back g e u) (M.back h (e.map (mem.onValue s)) w)
   waiting_later : ∀ {s s' g h} {S : mem.Ref → Prop}, F.waiting s g h → Only mem.onWaiting S g → (∀ r, S r → s' r = s r) → F.waiting s' g h
+  going_self : ∀ V g, F.going id V g g
 
 /-- What two worlds being alike has to do with their objects. The first one can have garbage that the second one doesn't have. -/
 structure Likeness.Sweeps (L : Likeness M) (mem : Memory M) : Prop where
@@ -232,6 +233,19 @@ theorem back_whole {g : M.Going} {e : End M.Value} {w : M.World} (hg : Only mem.
   unfold Footing.whole
   rw [hF.world_back]
   exact ⟨hF.back_holds hg hw.closed he, hw⟩
+
+/-- Whoever changes an object sees it. -/
+theorem changed_seen {V : mem.Ref → Prop} {g : M.Going} (hs : F.sees V g) (hw : F.whole g) {w : M.World} (h : (M.step g).world? mem = some w) {r : mem.Ref}
+    (hr : mem.Has (mem.world g) r) (hne : mem.cell w r ≠ mem.cell (mem.world g) r) : V r := Classical.byContradiction fun hv => by
+  have hst := hF.step (hF.going_self V g) hs hw fun _ _ _ _ h => h
+  have still : ∀ t, V t → id t ≠ r := fun t ht e => hv (e ▸ ht)
+  have key : ∀ {p q}, F.Steps id V g g p q → q = p → p.world? mem = some w → False := fun hst hq h => by
+    cases hst with
+    | next he => cases hq; cases h; exact hne (he.still r hr still)
+    | needs | stops => cases h
+    | calls he => injection hq with _ _ hq; cases h; exact hne (hq ▸ he.still r hr still)
+    | ends he => injection hq with _ hq; cases h; exact hne (hq ▸ he.still r hr still)
+  exact key hst rfl h
 
 theorem undefined_only (S : mem.Ref → Prop) : Only mem.onValue S M.undefined := fun s t _ => (hF.undefined s).trans (hF.undefined t).symm
 

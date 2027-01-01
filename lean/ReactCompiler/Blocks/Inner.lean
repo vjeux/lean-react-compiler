@@ -1,4 +1,5 @@
 import ReactCompiler.Blocks.Layers
+import ReactCompiler.Blocks.Lift
 
 /-!
 # What is above a render
@@ -186,9 +187,39 @@ theorem after_made {c : Conf (Tree.form M)} {o : Past mem} {h : M.Fn} {r : mem.R
 
 /-! ## An instruction goes on -/
 
+/-- "Side effects must run outside of render": a render changes only what it has made itself. Whoever changes an object looks at it, so this follows from the rule about that. -/
+theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt role) F render g) (hF : F.Lawful) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+    {n : Note mem (Tree.form M)} {p : At M} {vs : List M.Value} {y : State (F := Tree.form M) mem} (h : Works mem P (roleAt role) render g x ns n p vs y) (hw : WholeConf F x.1)
+    (hsince : After P n.since x) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) (t : mem.Ref) (ht : mem.Has (x.1.world mem) t)
+    (hne : mem.cell (c.world mem) t ≠ mem.cell (x.1.world mem) t) : n.own t ∨ mem.New (y.1.world mem) (x.1.world mem) t := by
+  have hfixed := fun hf : Fixed P n.since t => hne (hf x hsince c hs)
+  obtain ⟨⟨now, b⟩, o⟩ := x
+  cases now with
+  | function f q w =>
+    exfalso
+    cases writes_moves hs with
+    | goes => exact hne rfl
+    | @runs _ _ op vs _ _ _ =>
+      refine hne ?_
+      show mem.cell (mem.world (M.start op vs w)) t = _
+      rw [hF.world_start]; rfl
+    | returns _ hb => rw [goesBack_world hF hb] at hne; exact hne rfl
+  | instr g' =>
+    have hsees := K.looks h rfl
+    have hwhole : F.whole g' := by cases hw with | instr _ hu _ => exact hu
+    have seen {w : M.World} (hg : (M.step g').world? mem = some w) (hc : c.world mem = w) : n.own t ∨ mem.New (y.1.world mem) (mem.world g') t := by
+      rcases hF.changed_seen hsees hwhole hg ht (hc ▸ hne) with hv | hv
+      · exact absurd hv.2.2 hfixed
+      · exact hv
+    cases writes_moves hs with
+    | next hg => exact seen (by rw [hg]; rfl) rfl
+    | gets hg => exact absurd hg (K.asks h rfl)
+    | calls hg => exact seen (by rw [hg]; rfl) rfl
+    | ends hg hb => exact seen (by rw [hg]; rfl) (goesBack_world hF hb)
+
 /-- What an instruction of a render has done after one more step. -/
 theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
-    (hT : Told P (roleAt role) g x ns) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
+    (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
     {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
     (hi : Inner role render n f p w₀ ns x.1.now above x.2) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) :
     Went P render role κ n f p vs w₀ y (x.2.after P x.1) (c.world mem) := by
@@ -211,7 +242,7 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
   · by_cases hbefore : mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t = mem.cell w₀ t
     · have hne' : mem.cell (c.world mem) t ≠ mem.cell ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t := by rw [hbefore]; exact hne
       have hnew {q : Prop} (h' : mem.New (y.1.world mem) ((⟨now, above ++ .function f p :: b⟩ : Conf (Tree.form M)).world mem) t) : q := absurd ht (hyw ▸ h'.1)
-      refine ⟨(K.changes (hworks hh) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
+      refine ⟨(K.changes hF (hworks hh) hw (After.trans h.top.since h.after) hs t (h.has t ht) hne').elim id hnew, fun hcalls => ?_⟩
       have := K.quiet (hworks hh) (by rw [hfn]; exact hcalls) hs t (h.has t ht) hne'
       rw [hfn] at this
       exact this.elim hnew id
@@ -231,14 +262,14 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
 
 /-- After a step while an instruction of a render runs, it is still running, or it has ended and the render goes on. -/
 theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
-    (hT : Told P (roleAt role) g x ns) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
-    {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
-    (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
+    (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op}
+    {vs : List M.Value} {w₀ : M.World} {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f)
+    (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x) (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
     (hk : x.2.Leaves x.1 c) :
     (∃ above', WorkAt P G role render F κ here sites n f p op vs w₀ y above' b (c, x.2.after P x.1) ∧
       Inner role render n f p w₀ (notes P (roleAt role) x (c, x.2.after P x.1) ns) c.now above' (x.2.after P x.1)) ∨
     above = [] ∧ ∃ g' e w', x.1.now = .instr g' ∧ M.step g' = .ends e w' ∧ c = ⟨.function f (after p e) w', b⟩ ∧ Ended P render role κ n f p vs w₀ y (x.2.after P x.1) e w' := by
-  have E := work_went hF K hT hrender h hi hs
+  have E := work_went hF K hT hw hrender h hi hs
   obtain ⟨⟨now, below⟩, o⟩ := x
   have hconf := h.conf
   simp only at hconf

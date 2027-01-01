@@ -130,11 +130,43 @@ These can't be written in the right order yet, and the function is left alone: a
 
 Some of these change what a program can observe, and need a fact or stay off: `optimizePropsMethodCalls` calls a method without its receiver, `nameAnonymousFunctions` changes the `name` of a function, `outlineFunctions` makes one function of many, and `dropManualMemoization` drops a guarantee that somebody asked for.
 
+## What the check of the blocks wants
+
+For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets the tree of a function with its blocks (`scope` for one that is remembered, `prunedScope` for one that was given up) and what each instruction is for React (`ReactCompiler.Rules.Role`).
+
+`ReactCompiler.Blocks.complete role f` does the rest: it writes down what each block depends on and what it gives, and makes the smallest guide that agrees with each instruction. So a pass only has to say which instructions go together in a block.
+
+**What an instruction is.** The role has to be right, since the rules are about it. An instruction that could run unknown code, such as a property with a getter, is a `reads` only where the rules say so.
+
+- `reads`: it only looks: literals, `a.b`, `a + b`, globals. Its value was there before.
+- `makes`: it makes an object that has its operands in it: `[a]`, `{a}`.
+- `closes`: it makes a function.
+- `shows`: it makes an element: JSX.
+- `stores`: it changes its first operand, and puts the others into it: `a.b = c`.
+- `calls`: it calls something that is no hook, and that can change all that it reaches from its operands.
+- `hook`: it calls a hook. `lends`: the hook lets anybody change what it gets, as `useRef` does.
+
+**Regions.** Each instruction belongs to a region: the number of the scope that it is in, given up or not, and 0 when it's in none. Within a block that is remembered, one that was given up has no number of its own. Scopes have numbers from 2 on, and no two blocks that are remembered have the same one. Scopes that were given up can share a number, and are one region then.
+
+**What it refuses.**
+
+- An instruction that `stores` or `calls` and reaches an object of this render that another region made, or that was made in region 0. So whoever makes an object and whoever changes it have to be in the same scope, remembered or given up.
+- In a block: an instruction that reaches an object of a region that isn't over when the block begins.
+- In a block: a hook.
+- A block in a loop, or in another block that is remembered.
+- A function that captures an object of this render (`closes` with such an operand), in any place. This is too strict, and will change.
+- A block that depends on a path such as `props.a`. The path needs a variable that is loaded before the block.
+- A block that writes a variable which is written elsewhere, too, when it also reads it or gives it. This is too strict where the block writes it in any case before it reads it.
+- An object that a hook `lends`, when a block made it or looks at it.
+
+What it doesn't see: the order of the instructions in a region, and that an object isn't changed any more after some place within one.
+
+
 ## Verification plan
 
 | Req | Verification | Level |
 |---|---|---|
 | FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, `theorem ReactCompiler.RewriteInstructionKindsBasedOnReassignment.correct`, `theorem ReactCompiler.PruneUnusedLValues.correct`, `theorem ReactCompiler.ExtractScopeDeclarationsFromDestructuring.correct`, `theorem ReactCompiler.StabilizeBlockIds.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
-| FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful`; `theorem ReactCompiler.Code.Setting.footing_lawful` says that those of JavaScript do. TODO one program that is refused for each part of `Fine`, and for each rule one that breaks it | proof |
+| FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on). TODO one program that is refused for each part of `Fine`, and for each rule one that breaks it | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |

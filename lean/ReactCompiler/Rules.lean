@@ -82,6 +82,11 @@ structure Note {M : Meaning} (mem : Memory M) (F : Form M) where
   /-- Its instruction that is running: the place, the operands, and when it began. -/
   now : Option (F.Place × List M.Value × State (F := F) mem)
 
+theorem After.trans {P : Program F} {x y z : State (F := F) mem} (h : After P x y) (h' : After P y z) : After P x z := by
+  induction h' with
+  | here => exact h
+  | more _ hs ih => exact ih.more hs
+
 variable (role : M.Fn → F.Place → Role)
 
 /-- Its instruction has ended, and `x` is where the call goes on. -/
@@ -134,12 +139,11 @@ structure Works (role : M.Fn → F.Place → Role) (render : M.Fn → Prop) (g :
 /-- `P` keeps the rules when `g` uses it. -/
 structure Kept (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Prop where
   /-- "Components must be idempotent", "Props and state are immutable": a render looks only at what nobody changes, from its beginning on, or from when it came from a hook, and at what it
-  has made itself. So it reads no variable of the module that is changed some day, and no ref. -/
+  has made itself. So it reads no variable of the module that is changed some day, and no ref. Whoever changes something looks at it, so a render changes only what it has made itself
+  (`Kept.changes`). -/
   looks : ∀ {x ns n p vs y g'}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' →
     A.sees (fun r => (mem.Has (n.since.1.world mem) r ∧ ¬n.own r ∧ Fixed P n.since r) ∨ n.own r ∨ mem.New (y.1.world mem) (x.1.world mem) r) g'
-  /-- "Side effects must run outside of render": a render changes only what it has made itself. -/
-  changes : ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
-    mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → n.own r ∨ mem.New (y.1.world mem) (x.1.world mem) r
+
   /-- What makes something, or only looks, changes nothing that was there, and `a.b = c` only `a`: a getter, `valueOf` and the like have no effects. -/
   quiet : ∀ {x ns n p vs y c}, Works mem P role render g x ns n p vs y → role n.fn p ≠ .calls → Writes P x.1 c → ∀ r, mem.Has (x.1.world mem) r →
     mem.cell (c.world mem) r ≠ mem.cell (x.1.world mem) r → mem.New (y.1.world mem) (x.1.world mem) r ∨
@@ -160,7 +164,7 @@ structure Kept (A : Footing mem) (render : M.Fn → Prop) (g : M.Going) : Prop w
   alone : ∀ {x ns n p vs y g' f us w}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' = .calls f us w → ¬render f
   /-- A render asks the outside for nothing. -/
   asks : ∀ {x ns n p vs y g' k}, Works mem P role render g x ns n p vs y → x.1.now = .instr g' → M.step g' ≠ .needs k
-  /-- After an instruction that calls no hook the same one is running as before. -/
+  /-- "Side effects must run outside of render": after an instruction that calls no hook everything beside the objects is as it was, and the same one is running. -/
   rest : ∀ {x ns n p vs y g' e w}, Works mem P role render g x (n :: ns) n p vs y → x.1.now = .instr g' → M.step g' = .ends e w → mem.rest w = mem.rest (y.1.world mem)
   /-- To its instructions it makes no difference who called a component. -/
   meets : ∀ {f p p' w w' b b' o o'}, After (mem := mem) P (⟨.instr g, []⟩, .none mem) (⟨.function f p w, b⟩, o) → After P (⟨.function f p w, b⟩, o) (⟨.function f p' w', b'⟩, o') →

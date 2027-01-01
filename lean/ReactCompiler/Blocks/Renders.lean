@@ -238,7 +238,7 @@ theorem work_settled {κ : Marks mem} {here : Site} {sites : List Site} {n : Not
   (marked_settled hF h.top h.runs h.went (check_holds hcheck hf).2.2.2.1 hi (ho.place h.runs) hl).1
 
 /-- What a region has made that is over is not changed by the next step. -/
-theorem stands_same {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) {κ : Marks mem} {here : Site} {sites : List Site}
+theorem stands_same {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site}
     {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {k : Nat} (hf : render f) (h : Stands P G role render F κ here sites n f p k x ns) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)
     {t : mem.Ref} {i : Nat} (hi : κ t = some i) (ho : RegionOver here sites p i) (hl : i ∉ (G f).lent) : mem.cell (c.world mem) t = mem.cell (x.1.world mem) t := by
   cases h with
@@ -250,7 +250,7 @@ theorem stands_same {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tre
       rw [hF.world_start]; rfl
     | @returns _ _ e _ _ _ hp hb' => exact K.ended hT hf hp t (h.own hi) _ .here c hs
   | works h hin hb =>
-    exact ((marked_settled hF h.top h.runs (work_went hF K hT hf h hin hs) (check_holds hcheck hf).2.2.2.1 hi (ho.place h.runs) hl).1).trans (work_settled hF K hcheck hf h hi ho hl).symm
+    exact ((marked_settled hF h.top h.runs (work_went hF K hT hw hf h hin hs) (check_holds hcheck hf).2.2.2.1 hi (ho.place h.runs) hl).1).trans (work_settled hF K hcheck hf h hi ho hl).symm
 
 /-- After a step of the run a render that was running still is, and what its regions have made that are over is as it was, or it has ended and nobody changes what it has made. -/
 theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (hT : Told P (roleAt role) g x ns) (hlay : Layered (isFunction x.1.now) x.1.below)
@@ -297,7 +297,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
         exact ⟨hcell, Fixed.later hfix hstep⟩
   | @works op vs w₀ y above b _ _ h hi hb =>
     have hsettled := fun {t : mem.Ref} {i : Nat} (hi : κ t = some i) (ho : RegionOver here sites p i) (hl : i ∉ (G f).lent) => work_settled hF K hcheck hf h hi ho hl
-    rcases work_goes hF K hT hf h hi hlay hs hk with ⟨above', h', hi'⟩ | ⟨rfl, g', e, w', hnow, hg', rfl, hE⟩
+    rcases work_goes hF K hT hw hf h hi hlay hs hk with ⟨above', h', hi'⟩ | ⟨rfl, g', e, w', hnow, hg', rfl, hE⟩
     · refine .inl ⟨κ, here, sites, n, p, .works h' hi' hb, ⟨.same (m := n.now) (by simp only [Note.last, h.now]), fun _ _ _ h => h⟩, fun t i hi ho hl => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       exact (work_settled hF K hcheck hf h' hi ho hl).trans (hsettled hi ho hl).symm
     · -- the instruction has ended

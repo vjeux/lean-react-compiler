@@ -17,10 +17,6 @@ theorem Fixed.later {x y : State (F := Tree.form M) mem} {t : mem.Ref} (h : Fixe
   | here => exact hl
   | more _ hs ih => exact ih.more hs)
 
-theorem _root_.ReactCompiler.Rules.After.trans {x y z : State (F := Tree.form M) mem} (h : After P x y) (h' : After P y z) : After P x z := by
-  induction h' with
-  | here => exact h
-  | more _ hs ih => exact ih.more hs
 
 /-- What is known at the place of an instruction of a render. -/
 theorem operands {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {op : M.Op} {args targets : List Place} {k : Kind}
