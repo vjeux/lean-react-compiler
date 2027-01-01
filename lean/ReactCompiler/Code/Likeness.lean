@@ -119,6 +119,12 @@ theorem props_on (ms : List Member) (key : Bool) (vs : List (Value M)) : props m
   cases key <;>
     simp only [props, List.map_append, members_on, List.map_cons, List.map_nil, Arg.on, List.map_drop, List.length_map, List.map_dropLast]
 
+theorem jsx_on (f type : Value M) (ms : Option (List Member)) (key : Bool) (vs : List (Value M)) :
+    jsxPlan (F.val f) (F.val type) ms key (vs.map F.val) = (jsxPlan f type ms key vs).on F := by
+  cases ms with
+  | some ms => simp only [jsxPlan, Plan.on, List.map_cons, Arg.on, props_on]
+  | none => cases key <;> rcases vs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> rfl
+
 theorem shape_on (fn : Fn) (s : FunctionShape) (isMethod : Bool) (vs : List (Value M)) : s.plan fn isMethod (vs.map F.val) = (s.plan fn isMethod vs).on F := by
   simp only [FunctionShape.plan, Plan.on, List.map_cons, List.map_nil, Arg.on, Called.code, Filling.val, Filling.vals, F.vals_eq]
   cases isMethod <;> rfl
@@ -152,9 +158,12 @@ theorem plan_on (op : Op) (vs : List (Value M)) : op.plan (vs.map F.val) = (op.p
     cases tag with
     | builtin name => cases vs with
       | nil => rfl
-      | cons f vs => simp only [List.map_cons, Op.plan, Plan.on, Arg.on, props_on]; rfl
-    | value => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | simp only [List.map_cons, Op.plan, Plan.on, Arg.on, props_on]
-  | jsxFragment ms key => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | simp only [List.map_cons, Op.plan, Plan.on, Arg.on, props_on]
+      | cons f vs => exact jsx_on f (Code.text (.ofString name)) ms key vs
+    | value => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | exact jsx_on f tag ms key vs
+  | jsxFragment ms key => rcases vs with _ | ⟨f, _ | ⟨tag, vs⟩⟩ <;> first | rfl | exact jsx_on f tag (some ms) key vs
+  | extend ms => cases vs with
+    | nil => rfl
+    | cons o vs => simp only [List.map_cons, Op.plan, Plan.on, List.cons_append, List.map_append, members_on, List.map_nil, Arg.on]
   | object ms => simp only [Op.plan, Plan.on, List.map_append, members_on, List.map_cons, List.map_nil, Arg.on]
   | array is => simp only [Op.plan, Plan.on, List.map_cons, List.map_nil, Arg.on, items]
   | propertyLoad p | propertyDelete p => rcases vs with _ | ⟨a, _ | _⟩ <;> first | rfl | simp only [List.map_cons, List.map_nil, Op.plan, Plan.on, Arg.on, (key_on p).1]

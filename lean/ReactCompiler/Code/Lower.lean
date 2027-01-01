@@ -1,0 +1,1043 @@
+import Facts.Syntax.Print
+import ReactCompiler.Code.Scopes
+import ReactCompiler.Code.Instruction
+
+/-!
+# From the source to the graph
+
+`lower` is React Compiler's `BuildHIR.ts`, for the typed syntax tree of lean-web-facts. It makes the same blocks in the same order, so that the passes after it see what they see there.
+
+Where the instructions of React Compiler come in another order than the source runs them, these here keep the order of the source: the object of `a.b = c` is evaluated before `c`, the
+properties of `{ ...a, b: f() }` are copied before `f` is called, and a nested pattern is taken apart before the next one is read. What can't be written as a graph, or isn't known, stops
+with its name.
+
+Nothing here has to be trusted: the graph is checked against the source (spec 002 FR3).
+-/
+
+namespace ReactCompiler.Code
+
+open Facts (Source)
+open Facts.Syntax
+open Graph
+open Ecma (Utf16)
+open Ecma.Notation (NumberLit)
+open Std (HashMap HashSet)
+
+/-- What came out for one function of the source, and the functions within it. -/
+structure Lowered where
+  main : Fn
+  functions : List (Fn × Function Op Ask)
+  /-- The names of the variables of the source, by their numbers. All others are temporary. -/
+  names : List (Nat × String)
+  variables : Variables
+
+namespace Lower
+
+/-- Where `break` and `continue` go. -/
+structure Target where
+  label : Option String
+  breaks : Nat
+  /-- Only a loop has one. -/
+  continues : Option Nat := none
+  /-- Whether a `break` without a label goes here. -/
+  isPlain : Bool := true
+
+structure State where
+  nextBlock : Nat := 0
+  nextId : Nat := 1
+  nextFn : Nat := 0
+  functions : List (Fn × Function Op Ask) := []
+  variables : Variables
+  ids : HashMap String Nat := {}
+  /-- The variables that are made with `declareContext`. -/
+  shared : HashSet String := {}
+  /-- Of these, the ones that are made before their declaration. -/
+  hoisted : HashSet String := {}
+  /-- The functions that are made before their declaration. -/
+  made : HashSet String := {}
+  /-- What is declared further down in the same block. -/
+  later : HashSet String := {}
+  /-- How many functions there are around this place. -/
+  depth : Nat := 0
+  strict : Bool
+  /-- The block that is being made. -/
+  id : Nat := 0
+  kind : BlockKind := .block
+  instrs : Array (Instr Op) := #[]
+  done : List (Block Op Ask) := []
+  targets : List Target := []
+  handlers : List Graph.Handler := []
+
+/-- What a name stands for that is declared outside of the function. -/
+abbrev Outside := String → Global
+
+abbrev M := ReaderT Outside (StateT State (Except String))
+
+def unsupported {α : Type} (what : String) : M α := throw what
+
+/-! ## Blocks -/
+
+structure Pending where
+  id : Nat
+  kind : BlockKind
+
+def reserve (kind : BlockKind) : M Pending := modifyGet fun s => (⟨s.nextBlock, kind⟩, { s with nextBlock := s.nextBlock + 1 })
+
+/-- Ends the block that is being made, and goes on with another one. -/
+def continueWith (last : Terminal Ask) (next : Pending) : M Unit := modify fun s =>
+  { s with done := { id := s.id, kind := s.kind, instrs := s.instrs.toList, last } :: s.done, id := next.id, kind := next.kind, instrs := #[] }
+
+/-- Makes a block that was reserved, and comes back to the one that was being made. -/
+def enterReserved (p : Pending) (m : M (Terminal Ask)) : M Unit := do
+  let before ← get
+  modify fun s => { s with id := p.id, kind := p.kind, instrs := #[] }
+  let last ← m
+  continueWith last ⟨before.id, before.kind⟩
+  modify fun s => { s with instrs := before.instrs }
+
+def enter (kind : BlockKind) (m : M (Terminal Ask)) : M Nat := do
+  let p ← reserve kind
+  enterReserved p m
+  return p.id
+
+/-- Ends the block. What comes after it in the source is never reached from there. -/
+def finish (last : Terminal Ask) : M Unit := do continueWith last (← reserve .block)
+
+def currentKind : M BlockKind := return (← get).kind
+
+def within {α : Type} (t : Target) (m : M α) : M α := do
+  modify fun s => { s with targets := t :: s.targets }
+  let a ← m
+  modify fun s => { s with targets := s.targets.tail }
+  return a
+
+def breakTarget (label : Option String) : M Nat := do
+  match (← get).targets.find? fun t => if label.isNone then t.isPlain else t.label == label with
+  | some t => return t.breaks
+  | none => unsupported "break without a target"
+
+def continueTarget (label : Option String) : M Nat := do
+  match (← get).targets.findSome? fun t => if label.isNone || t.label == label then t.continues else none with
+  | some b => return b
+  | none => unsupported "continue without a target"
+
+/-! ## Variables and instructions -/
+
+def temporary : M Place := modifyGet fun s => ({ id := s.nextId }, { s with nextId := s.nextId + 1 })
+
+/-- The place of a variable of the source. -/
+def placeOf (x : String) : M Place := do
+  let s ← get
+  match s.ids[x]? with
+  | some id => return { id }
+  | none => set { s with nextId := s.nextId + 1, ids := s.ids.insert x s.nextId }; return { id := s.nextId }
+
+def push (lvalue : Place) (action : Action Op) : M Unit := do
+  modify fun s => { s with instrs := s.instrs.push { lvalue, action } }
+  if let h :: _ := (← get).handlers then
+    let next ← reserve (← currentKind)
+    continueWith (.maybeThrow next.id (some h)) next
+
+/-- The value of an instruction in a variable of its own. -/
+def give (action : Action Op) : M Place := do
+  let t ← temporary
+  push t action
+  return t
+
+def run (op : Op) (args : List Place := []) : M Place := give (.op op args)
+
+def constant (p : Primitive) : M Place := run (.primitive p)
+
+def isLocal (x : String) : M Bool := return (← get).variables.contains x
+def isShared (x : String) : M Bool := return (← get).shared.contains x
+
+def original (x : String) : M String := return ((← get).variables[x]?.map (·.original)).getD x
+
+def units (us : Units) : Utf16 := .ofUnits us
+
+/-- Units as a name, if they are one: no half of a surrogate pair. -/
+def nameOfUnits (us : Units) : Option String :=
+  let s := Source.toText us
+  if Source.ofString s == us then some s else none
+
+/-- The value of a number that is written out. -/
+def number (x : Float) : NumberLit :=
+  let bits := x.toBits.toNat
+  let negative := bits / 2 ^ 63 == 1
+  let exponent : Nat := bits / 2 ^ 52 % 2048
+  let rest : Nat := bits % 2 ^ 52
+  let sign (n : Nat) : Int := if negative then -(n : Int) else n
+  if exponent == 2047 then if rest == 0 then .infinity negative else .nan
+  else
+    let (m, e) : Nat × Int := if exponent == 0 then (rest, -1074) else (rest + 2 ^ 52, (exponent : Int) - 1075)
+    if m == 0 then if negative then .negativeZero else .rational 0 1
+    else if 0 ≤ e then .rational (sign (m * 2 ^ e.toNat)) 1
+    else
+      let d := 2 ^ (-e).toNat
+      let g := m.gcd d
+      .rational (sign (m / g)) (d / g)
+
+/-- `/pattern/flags` -/
+def regExp (text : Units) : Op :=
+  let slash := (text.length - 1) - (text.reverse.idxOf 0x2F)
+  .regExp (units ((text.take slash).drop 1)) (units (text.drop (slash + 1)))
+
+/-! ## What a part of the source uses -/
+
+/-- The names that are used or written, and whether that is within a function in there. -/
+partial def usesVisit (inside : Bool) : Visit (StateM (Array (String × Bool))) where
+  expr e := match e with
+    | .name x => do modify (·.push (x, inside)); return e
+    | .func f => .func <$> (usesVisit true).func f
+    | e => (usesVisit inside).inExpr e
+  stmt s := match s with
+    | .func f => .func <$> (usesVisit true).func f
+    | s => (usesVisit inside).inStmt s
+  stmts ss := ss.mapM (usesVisit inside).stmt
+  target e := match e with
+    | .name x => do modify (·.push (x, inside)); return e
+    | e => (usesVisit inside).inExpr e
+
+def usesOfStmt (s : Stmt) : List (String × Bool) := (((usesVisit false).stmt s).run #[]).2.toList
+def usesOfFunc (f : Func) : List String := ((((usesVisit true).func f).run #[]).2.toList.map (·.1)).eraseDups
+
+/-- The variables that a function captures: those of functions around it. -/
+def capturedBy (f : Func) : M (List String) := do
+  let s ← get
+  (usesOfFunc f).filterM fun x => match s.variables[x]? with
+    | some v => if v.declared == .own && s.depth < v.depth then unsupported s!"a function expression that uses its own name ({x})" else return decide (v.depth ≤ s.depth)
+    | none => return false
+
+/-- Whether nobody can tell when an expression is evaluated: it changes nothing, and it gives the same at any other time. -/
+partial def isQuiet : Expr → M Bool
+  | .name x => do
+    if ← isLocal x then return !(← isShared x) else return x == "undefined"
+  | .null | .bool _ | .num _ | .str _ | .regex _ | .func _ | .template _ [] => return true
+  | .unary .minus (.num _) | .unary .plus (.num _) => return true
+  | .unary .void e | .unary .not e | .unary .typeof e => isQuiet e
+  | .binary .and a b | .binary .or a b | .binary .coalesce a b | .binary .same a b | .binary .notSame a b => return (← isQuiet a) && (← isQuiet b)
+  | .cond a b c => return (← isQuiet a) && (← isQuiet b) && (← isQuiet c)
+  | .array is => is.allM fun | .hole => return true | .expr e => isQuiet e | .spread _ => return false
+  | .object ps => ps.allM fun
+    | .value (.computed (.str _)) e | .value (.name _) e => isQuiet e
+    | .method (.name _) .method _ => return true
+    | _ => return false
+  | _ => return false
+
+def binaryOperator : BinaryOp → Option BinaryOperator
+  | .exp => some .power | .mul => some .multiply | .div => some .divide | .rem => some .remainder | .add => some .add | .sub => some .subtract
+  | .shl => some .leftShift | .sar => some .rightShift | .shr => some .rightShiftZero | .lt => some .less | .gt => some .greater | .le => some .lessEqual | .ge => some .greaterEqual
+  | .instanceOf => some .instanceof | .isIn => some .in | .eq => some .equal | .ne => some .notEqual | .same => some .same | .notSame => some .notSame
+  | .bitAnd => some .and | .bitXor => some .xor | .bitOr => some .or | .and | .or | .coalesce => none
+
+/-- Whether a part of a chain has a `?.` in it, which can end the chain. -/
+def isOptional : Expr → Bool
+  | .member e opt _ => opt || isOptional e
+  | .call f opt _ => opt || isOptional f
+  | _ => false
+
+/-- Whether an expression is a function or a class without a name, which takes the name of what it is assigned to. -/
+def isAnonymous : Expr → Bool
+  | .func f => f.name.isNone
+  | .class_ c => c.name.isNone
+  | _ => false
+
+/-- The key of a member. -/
+inductive MemberKey where
+  | known (p : ReactCompiler.Property)
+  | computed (key : Place)
+
+/-- An object literal on its way: the members that are evaluated and not yet there, and the object as far as it is made. -/
+structure Partial where
+  members : List Member := []
+  values : List Place := []
+  object : Option Place := none
+  /-- Whether a spread is among the members: what comes after it has to wait until it's copied. -/
+  copies : Bool := false
+
+/-- What is in the object so far. -/
+def Partial.flush (p : Partial) : M Partial := do
+  match p.object, p.members with
+  | some _, [] => return p
+  | some o, ms => return { object := some (← run (.extend ms) (o :: p.values)) }
+  | none, ms => return { object := some (← run (.object ms) p.values) }
+
+def Partial.add (p : Partial) (m : Member) (vs : List Place) : Partial := { p with members := p.members ++ [m], values := p.values ++ vs, copies := p.copies || m == .spread }
+
+mutual
+
+/-- The value of an expression. `name` is for a function without a name, where it gets one. -/
+partial def expr (e : Expr) (name : String := "") : M Place := do
+  match e with
+  | .name x =>
+    if ← isLocal x then
+      if (← isShared x) then run .loadContext [← placeOf x] else give (.load (← placeOf x))
+    else run (.loadGlobal ((← read) x))
+  | .null => constant .null
+  | .bool b => constant (.boolean b)
+  | .num x => constant (.number (number x))
+  | .str s => constant (.string (units s))
+  | .regex text => run (regExp text)
+  | .template texts es =>
+    let mut vs := []
+    for h : i in [0:es.length] do
+      let v ← expr es[i]
+      -- The value becomes text before the next one is evaluated.
+      let isLast ← (es.drop (i + 1)).allM isQuiet
+      let v ← if isLast then pure v else run .toText [v]
+      vs := vs ++ [v]
+    run (.template (texts.map fun t => ⟨units t, some (units t)⟩)) vs
+  | .array is => do
+    let (items, vs) ← items is
+    run (.array items) vs
+  | .object ps =>
+    let p ← members {} ps
+    match p.object with
+    | none => run (.object p.members) p.values
+    | some o => if p.members.isEmpty then return o else run (.extend p.members) (o :: p.values)
+  | .func f => function f (.ofString (f.name.getD name)) (if f.arrow then .arrow else .expression)
+  | .unary .delete (.member e false k) =>
+    let o ← expr e
+    match ← key k with
+    | .known p => run (.propertyDelete p) [o]
+    | .computed k => run .computedDelete [o, k]
+  | .unary .typeof (.name x) =>
+    let v ← if ← isLocal x then expr (.name x) else run (.loadGlobal ((← read) x) true)
+    run (.unary .typeof) [v]
+  | .unary op e =>
+    let v ← expr e
+    match op with
+    | .delete => unsupported "delete of something that is no property"
+    | .void => run (.unary .void) [v]
+    | .typeof => run (.unary .typeof) [v]
+    | .plus => run (.unary .plus) [v]
+    | .minus => run (.unary .minus) [v]
+    | .bitNot => run (.unary .complement) [v]
+    | .not => run (.unary .not) [v]
+  | .update prefixed up e => update prefixed up e
+  | .binary op a b => match binaryOperator op with
+    | some o =>
+      let v ← expr a
+      let w ← expr b
+      run (.binary o) [v, w]
+    | none => match op with
+      | .and => logical .falsehood (expr a) (expr b)
+      | .or => logical .truth (expr a) (expr b)
+      | _ => logical .present (expr a) (expr b)
+  | .assign op t e => assignment op t e
+  | .cond c a b =>
+    conditional .truth (expr c) (expr a) (expr b)
+  | .seq [e] => expr e
+  | .seq es => do
+    let next ← reserve (← currentKind)
+    let result ← temporary
+    let block ← enter .sequence do
+      let mut last := result
+      for e in es do last ← expr e
+      discard <| give (.store .const result last)
+      return .goto .break next.id
+    continueWith (.sequence block next.id) next
+    return result
+  | .member e false k =>
+    let o ← expr e
+    load o (← key k)
+  | .call f false args => call f args
+  | .new f args =>
+    let c ← expr f
+    let (items, vs) ← items args
+    run (.new items) (c :: vs)
+  | .chain e => chained e none
+  | .tagged .. => unsupported "a tagged template"
+  | .this => unsupported "this"
+  | .big _ => unsupported "a BigInt literal"
+  | .class_ _ => unsupported "a class"
+  | .hasPrivate .. => unsupported "a private name"
+  | .yield _ | .yieldAll _ => unsupported "yield"
+  | .await _ => unsupported "await"
+  | .newTarget => unsupported "new.target"
+  | .importMeta => unsupported "import.meta"
+  | .super => unsupported "super"
+  | .import => unsupported "import()"
+  | .member _ true _ | .call _ true _ => unsupported "a chain that is none"
+
+/-- The key of `a.k` or `a[k]`. -/
+partial def key (k : Key) : M MemberKey := do
+  match k with
+  | .name x => return .known (.name x)
+  | .computed (.num x) => match number x with
+    | .rational (.ofNat n) 1 => if n < 2 ^ 32 - 1 then return .known (.index n) else return .computed (← expr (.num x))
+    | _ => return .computed (← expr (.num x))
+  | .computed e => return .computed (← expr e)
+  | .hidden _ => unsupported "a private name"
+
+partial def load (o : Place) : MemberKey → M Place
+  | .known p => run (.propertyLoad p) [o]
+  | .computed k => run .computedLoad [o, k]
+
+partial def store (o : Place) (k : MemberKey) (v : Place) : M Place := match k with
+  | .known p => run (.propertyStore p) [o, v]
+  | .computed k => run .computedStore [o, k, v]
+
+/-- The elements of an array, or arguments. -/
+partial def items (is : List Facts.Syntax.Item) : M (List Code.Item × List Place) := do
+  let mut kinds := []
+  let mut vs := []
+  let mut copies := false
+  for i in is do
+    match i with
+    | .hole => kinds := kinds ++ [.hole]
+    | .expr e =>
+      if copies && !(← isQuiet e) then unsupported "something after a spread that is evaluated later"
+      kinds := kinds ++ [.one]
+      vs := vs ++ [← expr e]
+    | .spread e =>
+      if copies && !(← isQuiet e) then unsupported "something after a spread that is evaluated later"
+      kinds := kinds ++ [.spread]
+      vs := vs ++ [← expr e]
+      copies := true
+  return (kinds, vs)
+
+/-- The members of an object literal. -/
+partial def members (p : Partial) (ps : List Facts.Syntax.Property) : M Partial := do
+  let mut p := p
+  for q in ps do
+    let quiet ← match q with
+      | .value k e => pure ((← isQuietKey k) && (← isQuiet e))
+      | .method k _ _ => isQuietKey k
+      | .spread e => isQuiet e
+    if p.copies && !quiet then p ← p.flush
+    match q with
+    | .spread e => p := p.add .spread [← expr e]
+    | .value k e => match ← memberKey k with
+      | .inl (x, isNamed) => p := p.add (if isNamed then .named (.name x) else .plain (.name x)) [← expr e x]
+      | .inr k =>
+        if isAnonymous e then unsupported "a function with a computed name"
+        p := p.add .computed [k, ← expr e]
+    | .method k .method f => match ← memberKey k with
+      | .inl (x, _) => p := p.add (.method (.name x)) [← function f (.ofString "") .method]
+      | .inr k => p := p.add .computedMethod [k, ← function f (.ofString "") .method]
+    | .method _ _ _ => unsupported "a getter or a setter"
+  return p
+where
+  isQuietKey : Key → M Bool
+    | .computed e => isQuiet e
+    | _ => return true
+  /-- The name, and whether it is written as one; or the key. -/
+  memberKey : Key → M ((String × Bool) ⊕ Place)
+    | .name x => return .inl (x, true)
+    | .computed (.str s) => match nameOfUnits s with
+      | some x => return .inl (x, false)
+      | none => return .inr (← expr (.str s))
+    | .computed (.num x) => return .inr (← expr (.num x))
+    | .computed e => return .inr (← run .toKey [← expr e])
+    | .hidden _ => unsupported "a private name"
+
+/-- `a && b`, `a || b` and `a ?? b`: the value of `a` when the answer for it is yes. -/
+partial def logical (ask : Ask) (a b : M Place) : M Place := do
+  let next ← reserve (← currentKind)
+  let test ← reserve .value
+  let result ← temporary
+  let left ← temporary
+  let yes ← enter .value do
+    discard <| give (.store .const result left)
+    return .goto .break next.id
+  let no ← enter .value do
+    let right ← b
+    discard <| give (.store .const result right)
+    return .goto .break next.id
+  continueWith (.logical test.id next.id) test
+  let v ← a
+  push left (.load v)
+  continueWith (.branch ask left yes no next.id) next
+  return result
+
+partial def conditional (ask : Ask) (c a b : M Place) : M Place := do
+  let next ← reserve (← currentKind)
+  let test ← reserve .value
+  let result ← temporary
+  let value (m : M Place) := enter .value do
+    discard <| give (.store .const result (← m))
+    return .goto .break next.id
+  let yes ← value a
+  let no ← value b
+  continueWith (.ternary test.id next.id) test
+  let v ← c
+  continueWith (.branch ask v yes no next.id) next
+  return result
+
+/-- The function and the object that it is called on, if there is one. -/
+partial def callee (f : Expr) : M (Option Place × Place) := do
+  match f with
+  | .member e false k =>
+    let o ← expr e
+    return (some o, ← load o (← key k))
+  | f => return (none, ← expr f)
+
+partial def called (c : Option Place × Place) (args : List Facts.Syntax.Item) : M Place := do
+  let (items, vs) ← items args
+  match c with
+  | (some o, f) => run (.methodCall items) (o :: f :: vs)
+  | (none, f) => run (.call items) (f :: vs)
+
+partial def call (f : Expr) (args : List Facts.Syntax.Item) : M Place := do
+  let runtime := ["react/jsx-runtime", "react/jsx-dev-runtime"]
+  let outside ← read
+  let imported (x : String) (names : List String) : M Bool := do
+    if ← isLocal x then return false
+    match outside x with
+    | .importSpecifier _ m i => return runtime.contains m && names.contains i
+    | _ => return false
+  match f, args with
+  | .name x, .expr tag :: .expr (.object ps) :: more =>
+    if (← imported x ["jsx", "jsxs"]) && more.length < 2 then
+      let f ← expr f
+      let (kind, vs) ← match tag with
+        | .str s => match nameOfUnits s with
+          | some name => pure (Tag.builtin name, [])
+          | none => pure (Tag.value, [← expr tag])
+        | _ => pure (Tag.value, [← expr tag])
+      let p ← members {} ps
+      let key ← more.mapM fun | .expr e => return e | _ => unsupported "jsx with a spread argument"
+      let p ← if p.object.isSome || (p.copies && !(← key.allM isQuiet)) then p.flush else pure p
+      let key ← key.mapM (expr ·)
+      match p.object with
+      | some o => run (.jsx kind none !key.isEmpty) (f :: vs ++ [o] ++ key)
+      | none =>
+        let isFragment ← match tag with | .name y => imported y ["Fragment"] | _ => pure false
+        run (if isFragment then .jsxFragment p.members !key.isEmpty else .jsx kind (some p.members) !key.isEmpty) (f :: vs ++ p.values ++ key)
+    else called (← callee f) args
+  | _, _ => called (← callee f) args
+
+/-- A part of `a?.b.c`. `no` is the block where the chain ends when there is nothing. -/
+partial def chained (e : Expr) (no : Option Nat) : M Place := do
+  match e with
+  | .member o opt k =>
+    if !isOptional e then return ← expr e
+    let (_, v) ← optional opt no (optionalObject o) fun (_, v) => do load v (← key k)
+    return v
+  | .call f opt args =>
+    if !isOptional e then return ← expr e
+    let (_, v) ← optional opt no (optionalCallee f) fun c => called c args
+    return v
+  | e => expr e
+where
+  optionalObject (o : Expr) (no : Nat) : M (Option Place × Place) := return (none, ← chained o (some no))
+  /-- For `a?.b()` the object is needed, too. -/
+  optionalCallee (f : Expr) (no : Nat) : M (Option Place × Place) := do
+    if isOptional f then
+      if let .member o opt k := f then
+        let ((_, o), v) ← optional opt (some no) (optionalObject o) fun (_, v) => do load v (← key k)
+        return (some o, v)
+      return (none, ← chained f (some no))
+    callee f
+
+/-- What is before the question mark, and what is done with it. Gives both values. -/
+partial def optional (opt : Bool) (no : Option Nat) (before : Nat → M (Option Place × Place)) (rest : Option Place × Place → M Place) : M ((Option Place × Place) × Place) := do
+  let result ← temporary
+  let next ← reserve (← currentKind)
+  let yes ← reserve .value
+  let no ← match no with
+    | some no => pure no
+    | none => enter .value do
+      discard <| give (.store .const result (← constant .undefined))
+      return .goto .break next.id
+  let p ← reserve .value
+  let before' ← get
+  modify fun s => { s with id := p.id, kind := p.kind, instrs := #[] }
+  let c ← before no
+  -- Without a question mark it goes on in any case. The chain ends only where there is one.
+  continueWith (.branch (if opt then .present else .always) c.2 yes.id no next.id) ⟨before'.id, before'.kind⟩
+  modify fun s => { s with instrs := before'.instrs }
+  enterReserved yes do
+    discard <| give (.store .const result (← rest c))
+    return .goto .break next.id
+  continueWith (.optional opt p.id next.id) next
+  return (c, result)
+
+/-- `++e`, `e++`, `--e` and `e--`. -/
+partial def update (prefixed up : Bool) (e : Expr) : M Place := do
+  match e with
+  | .name x =>
+    if !(← isLocal x) then unsupported s!"{if up then "++" else "--"} of a variable that is declared outside"
+    if ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+    let p ← placeOf x
+    if ← isShared x then run (.updateContext prefixed up) [p] else give (.op (.update prefixed up) [p] .reassign [p])
+  | .member e false k =>
+    let o ← expr e
+    let (k, v) ← loadForUpdate o (← key k)
+    let new ← temporary
+    let old ← give (.op (.update prefixed up) [v] .const [new])
+    discard <| store o k new
+    return old
+  | _ => unsupported "++ or -- of something else"
+
+/-- The value of a property that is written after it. The key becomes one only once. -/
+partial def loadForUpdate (o : Place) (k : MemberKey) : M (MemberKey × Place) := do
+  match k with
+  | .known p => return (k, ← load o (.known p))
+  | .computed k =>
+    let k ← run .toKey [k]
+    return (.computed k, ← load o (.computed k))
+
+partial def assignment (op : Option BinaryOp) (t : Facts.Syntax.Pattern) (e : Expr) : M Place := do
+  let value (old : M Place) (name : String) (write : Place → M Unit) : M Place := do
+    match op with
+    | none => let v ← expr e name; write v; return v
+    | some o => match binaryOperator o with
+      | some o =>
+        let old ← old
+        let new ← run (.binary o) [old, ← expr e]
+        write new
+        return new
+      | none =>
+        let ask : Ask := match o with | .and => .falsehood | .or => .truth | _ => .present
+        logical ask old do let v ← expr e name; write v; return v
+  match t with
+  | .target (.name x) => value (expr (.name x)) (← original x) fun v => assignName .reassign x v
+  | .target (.member o false k) =>
+    let o ← expr o
+    let k ← key k
+    if op.isNone then value (load o k) "" fun v => discard <| store o k v
+    else
+      -- The old value is read once, whatever is done with it.
+      let (k, old) ← loadForUpdate o k
+      value (pure old) "" fun v => discard <| store o k v
+  | .target _ => unsupported "an assignment to something else"
+  | p =>
+    let v ← expr e
+    assign .reassign p v
+    return v
+
+/-- Writes a variable. With another kind than `reassign` this is its declaration. -/
+partial def assignName (kind : Kind) (x : String) (v : Place) : M Unit := do
+  if !(← isLocal x) then
+    if kind == .reassign then discard <| run (.storeGlobal x) [v] else unsupported s!"{x} isn't declared"
+  else
+    if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+    let p ← placeOf x
+    if ← isShared x then
+      unless kind == .reassign || (← get).hoisted.contains x do push p (.op (.declareContext true) [] (← hoistedKind x))
+      discard <| give (.op (.storeContext (kind != .reassign)) [p, v] kind)
+    else discard <| give (.store kind p v)
+
+partial def hoistedKind (x : String) : M Kind := do
+  let some v := (← get).variables[x]? | return .hoistedLet
+  match v.declared with
+  | .function => return .hoistedFunction
+  | .const => return .hoistedConst
+  | _ => return .hoistedLet
+
+/-- Takes a value apart, or writes it. -/
+partial def assign (kind : Kind) (p : Facts.Syntax.Pattern) (v : Place) : M Unit := do
+  match p with
+  | .target (.name x) => assignName kind x v
+  | .target (.member o false k) =>
+    let o ← expr o
+    discard <| store o (← key k) v
+  | .target _ => unsupported "a pattern that writes something else"
+  | .array ps rest =>
+    let mut items : List Code.Item := []
+    let mut targets := []
+    let mut after := []
+    for p in ps do
+      match p with
+      | .hole => items := items ++ [.hole]
+      | .slot p init =>
+        items := items ++ [.one]
+        let (t, more) ← part kind p init
+        targets := targets ++ [t]
+        after := after ++ more.toList
+    if let some p := rest then
+      items := items ++ [.spread]
+      let (t, more) ← part kind p none
+      targets := targets ++ [t]
+      after := after ++ more.toList
+    discard <| give (.op (.destructure (.array items)) [v] kind targets)
+    after.forM id
+  | .object ps rest =>
+    let mut names := []
+    let mut targets := []
+    let mut after := []
+    let mut read := []
+    -- What has to be done before the next property is read ends a group.
+    for q in ps, i in [0:ps.length] do
+      let .mk k p init := q
+      match k with
+      | .computed (.str _) | .name _ =>
+        let x ← match k with
+          | .computed (.str s) => match nameOfUnits s with | some x => pure x | none => unsupported "a pattern with an odd name"
+          | .name x => pure x
+          | _ => unsupported "a pattern with a computed name"
+        let (t, more) ← part kind p init
+        names := names ++ [ReactCompiler.Property.name x]
+        targets := targets ++ [t]
+        after := after ++ more.toList
+        let canWait ← match p, init with
+          | .target (.name _), none => pure true
+          | .target (.name _), some e => isQuiet e
+          | _, _ => pure false
+        if !canWait && i + 1 < ps.length then
+          if rest.isSome then unsupported "a pattern within another one with a rest"
+          discard <| give (.op (.destructure (.object names false)) [v] kind targets)
+          after.forM id
+          read := read ++ names
+          names := []; targets := []; after := []
+      | _ => unsupported "a pattern with a computed name"
+    if let some p := rest then
+      let (t, more) ← part kind p none
+      targets := targets ++ [t]
+      after := after ++ more.toList
+    if !names.isEmpty || rest.isSome || read.isEmpty then
+      discard <| give (.op (.destructure (.object names rest.isSome)) [v] kind targets)
+    after.forM id
+
+/-- The variable for a part of a pattern, and what is left to do with it. -/
+partial def part (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) : M (Place × Option (M Unit)) := do
+  match p, init with
+  | .target (.name x), none =>
+    if (← isLocal x) && !(← isShared x) then
+      if kind == .reassign && ((← get).variables[x]?.map (·.declared)) == some .const then unsupported s!"{x} is a constant"
+      return (← placeOf x, none)
+    else let t ← temporary; return (t, some (assignName kind x t))
+  | p, init =>
+    let t ← temporary
+    return (t, some (assignWithDefault kind p init t))
+
+/-- With the value of `init` when there is none. -/
+partial def assignWithDefault (kind : Kind) (p : Facts.Syntax.Pattern) (init : Option Expr) (v : Place) : M Unit := do
+  match init with
+  | none => assign kind p v
+  | some e =>
+    let name ← match p with | .target (.name x) => original x | _ => pure ""
+    let w ← conditional .truth (do run (.binary .same) [v, ← constant .undefined]) (expr e name) (pure v)
+    assign kind p w
+
+-- Functions
+
+/-- The instruction that makes a function. -/
+partial def function (f : Func) (name : Utf16) (form : FunctionForm) : M Place := do
+  if f.async then unsupported "an async function"
+  if f.generator then unsupported "a generator"
+  let captured ← capturedBy f
+  let strict := (← get).strict || hasUseStrict f.body
+  let args ← captured.mapM placeOf
+  let fn ← body f captured strict
+  let isPlain : Slot → Bool | .slot _ none | .hole => true | _ => false
+  let shape : FunctionShape := { form, name, length := (f.params.takeWhile isPlain).length, params := f.params.length, rest := f.rest.isSome, strict }
+  run (if form == .method then .objectMethod fn shape else .function fn shape) args
+
+partial def hasUseStrict (ss : List Stmt) : Bool := ss.any fun
+  | .directive t => t == Source.ofString "'use strict'" || t == Source.ofString "\"use strict\"" || t == Source.ofString "use strict"
+  | _ => false
+
+/-- The graph of a function, with its number. -/
+partial def body (f : Func) (captured : List String) (strict : Bool) : M Fn := do
+  let before ← get
+  let fn := before.nextFn
+  let entry := before.nextBlock
+  set { before with nextFn := fn + 1, nextBlock := entry + 1, depth := before.depth + 1, strict, id := entry, kind := .block, instrs := #[], done := [], targets := [], handlers := [], later := {} }
+  let context ← captured.mapM placeOf
+  -- A parameter that isn't a plain variable gets one of its own, and is taken apart in the order of the source.
+  let mut params := []
+  let mut after := []
+  for p in f.params do
+    match p with
+    | .hole => unsupported "a parameter that is none"
+    | .slot p init =>
+      let (t, more) ← part .let p init
+      params := params ++ [{ place := t }]
+      after := after ++ more.toList
+  if let some p := f.rest then
+    let (t, more) ← part .let p none
+    params := params ++ [{ place := t, rest := true }]
+    after := after ++ more.toList
+  after.forM id
+  for x in (f.body.flatMap Scopes.varNames).eraseDups do
+    unless (← get).variables[x]?.any (·.declared == .param) do declareVar x
+  let directives := f.body.filterMap fun | .directive t => some (Source.toText t) | _ => none
+  block f.body
+  let undefined ← constant .undefined
+  finish (.return .void undefined)
+  let returns ← temporary
+  let s ← get
+  let isKnown := (← get).variables
+  let name := f.name.map fun x => (isKnown[x]?.map (·.original)).getD x
+  let g : Function Op Ask := { name, context, params, returns, entry, blocks := s.done, async := f.async, generator := f.generator, directives }
+  set { s with
+    functions := (fn, g) :: s.functions, depth := before.depth, strict := before.strict, id := before.id, kind := before.kind, instrs := before.instrs, done := before.done,
+    targets := before.targets, handlers := before.handlers, later := before.later }
+  return fn
+
+/-- `var x`, which is there from the start and *undefined*. -/
+partial def declareVar (x : String) : M Unit := do
+  let p ← placeOf x
+  if ← isShared x then push p (.op (.declareContext false) [] .hoistedLet) else discard <| give (.declare .let p)
+
+-- Statements
+
+/-- Some statements with what they declare. -/
+partial def block (ss : List Stmt) : M Unit := do
+  let before := (← get).later
+  let declared := (Scopes.lexical ss).map (·.1)
+  modify fun s => { s with later := declared.foldl .insert s.later }
+  let functions := ss.filterMap fun | .func f => f.name.map (·, f) | _ => none
+  for s in ss do
+    prepare functions (usesOfStmt s)
+    stmt s
+    modify fun t => { t with later := ((Scopes.lexical [s]).map (·.1)).foldl .erase t.later }
+  modify fun s => { s with later := before }
+
+/-- Makes what these uses need before its declaration: functions, which are there from the start of a block, and a place for each variable that a function captures. -/
+partial def prepare (functions : List (String × Func)) (uses : List (String × Bool)) : M Unit := do
+  for (x, inside) in uses do
+    if (← get).later.contains x then
+      match functions.lookup x with
+      | some f => makeFunction functions x f
+      | none => if inside then makePlace x
+
+partial def makePlace (x : String) : M Unit := do
+  unless (← get).hoisted.contains x do
+    modify fun s => { s with shared := s.shared.insert x, hoisted := s.hoisted.insert x }
+    push (← placeOf x) (.op (.declareContext true) [] (← hoistedKind x))
+
+/-- A function declaration, with those that it needs first. -/
+partial def makeFunction (functions : List (String × Func)) (x : String) (f : Func) : M Unit := do
+  if (← get).made.contains x then
+    -- It's being made, and another one needs it: then it needs a place.
+    if (← get).later.contains x then makePlace x
+  else
+    modify fun s => { s with made := s.made.insert x }
+    prepare functions ((usesOfFunc f).map (·, true))
+    let v ← function f (.ofString (← original x)) .declaration
+    assignName .function x v
+    modify fun s => { s with later := s.later.erase x }
+
+partial def stmt (s : Stmt) (label : Option String := none) : M Unit := do
+  match s with
+  | .expr e => discard <| expr e
+  | .directive _ | .empty => pure ()
+  | .decl kind ds => for d in ds do match d with
+    | .hole => pure ()
+    | .slot p init =>
+      let as : Kind := match kind with | .var => .reassign | .let_ => .let | .const => .const
+      match p, init with
+      | .target (.name x), none =>
+        if kind != .var then
+          if ← isShared x then
+            if (← get).hoisted.contains x then assignName as x (← constant .undefined) else push (← placeOf x) (.op (.declareContext false) [] .hoistedLet)
+          else discard <| give (.declare as (← placeOf x))
+      | p, none => assign as p (← constant .undefined)
+      | p, some e =>
+        let name ← match p with | .target (.name x) => original x | _ => pure ""
+        assign as p (← expr e name)
+  | .func f => match f.name with
+    | some x => unless (← get).made.contains x do makeFunction [(x, f)] x f
+    | none => unsupported "a function declaration without a name"
+  | .block ss => block ss
+  | .if_ c a b =>
+    let next ← reserve .block
+    let yes ← enter .block do stmt a; return .goto .break next.id
+    let no ← match b with
+      | some b => enter .block do stmt b; return .goto .break next.id
+      | none => pure next.id
+    let v ← expr c
+    continueWith (.if .truth v yes no next.id) next
+  | .for_ start test step body => loopFor label start test step body
+  | .while_ c body =>
+    let test ← reserve .loop
+    let next ← reserve .block
+    let loop ← enter .block do
+      within { label, breaks := next.id, continues := some test.id } (stmt body)
+      return .goto .continue test.id
+    continueWith (.while test.id loop next.id) test
+    let v ← expr c
+    continueWith (.branch .truth v loop next.id test.id) next
+  | .doWhile body c =>
+    let test ← reserve .loop
+    let next ← reserve .block
+    let loop ← enter .block do
+      within { label, breaks := next.id, continues := some test.id } (stmt body)
+      return .goto .continue test.id
+    continueWith (.doWhile loop test.id next.id) test
+    let v ← expr c
+    continueWith (.branch .truth v loop next.id test.id) next
+  | .forOf isAwait start e body =>
+    if isAwait then unsupported "for await"
+    let next ← reserve .block
+    let init ← reserve .loop
+    let test ← reserve .loop
+    let loop ← enter .block do
+      within { label, breaks := next.id, continues := some test.id } (stmt body)
+      return .goto .continue test.id
+    let v ← expr e
+    continueWith (.forOf init.id test.id loop next.id) init
+    let iterator ← run .getIterator [v]
+    continueWith (.goto .break test.id) test
+    let x ← temporary
+    let isOne ← give (.op .iteratorNext [iterator] .const [x])
+    loopVariable start x isOne loop next
+  | .forIn start e body =>
+    let next ← reserve .block
+    let init ← reserve .loop
+    let loop ← enter .block do
+      within { label, breaks := next.id, continues := some init.id } (stmt body)
+      return .goto .continue init.id
+    let v ← run .getProperties [← expr e]
+    continueWith (.forIn init.id loop next.id) init
+    let x ← temporary
+    let isOne ← give (.op .nextPropertyOf [v] .const [x])
+    loopVariable start x isOne loop next
+  | .return_ e =>
+    let v ← match e with | some e => expr e | none => constant .undefined
+    finish (.return .explicit v)
+  | .break_ l => finish (.goto .break (← breakTarget l))
+  | .continue_ l => finish (.goto .continue (← continueTarget l))
+  | .throw e =>
+    let v ← expr e
+    unless (← get).handlers.isEmpty do unsupported "throw within try"
+    finish (.throw v)
+  | .try_ body (some h) none =>
+    let next ← reserve .block
+    let binding ← h.param.mapM fun _ => temporary
+    let handler ← enter .catch do
+      if let (some p, some t) := (h.param, binding) then assign .catch p t
+      block h.body
+      return .goto .break next.id
+    let block ← enter .block do
+      modify fun s => { s with handlers := { block := handler, binding } :: s.handlers }
+      block body
+      modify fun s => { s with handlers := s.handlers.tail }
+      return .goto .try next.id
+    continueWith (.try block binding handler next.id) next
+  | .try_ .. => unsupported "finally"
+  | .switch e cases =>
+    let v ← expr e
+    let next ← reserve .block
+    let before := (← get).later
+    let all := cases.flatMap (·.body)
+    if all.any fun | .func _ => true | _ => false then unsupported "a function declaration within a switch"
+    modify fun s => { s with later := ((Scopes.lexical all).map (·.1)).foldl .insert s.later }
+    let mut target := next.id
+    let mut made := []
+    for c in cases.reverse do
+      let to := target
+      let block ← enter .block do
+        within { label, breaks := next.id } do
+          for s in c.body do
+            prepare [] (usesOfStmt s)
+            stmt s
+        return .goto .break to
+      let test ← c.test.mapM fun e => do
+        unless ← isQuiet e do unsupported "a case that isn't a plain value"
+        expr e
+      made := { test, block } :: made
+      target := block
+    modify fun s => { s with later := before }
+    let cases := if made.any (·.test.isNone) then made else made ++ [{ test := none, block := next.id }]
+    continueWith (.switch .same v cases next.id) next
+  | .labelled l s => match s with
+    | .for_ .. | .forIn .. | .forOf .. | .while_ .. | .doWhile .. => stmt s (some l)
+    | s =>
+      let next ← reserve .block
+      let block ← enter .block do
+        within { label := some l, breaks := next.id, isPlain := false } (stmt s)
+        return .goto .break next.id
+      continueWith (.label block next.id) next
+  | .debugger => discard <| run .debugger
+  | .class_ _ => unsupported "a class"
+  | .with_ .. => unsupported "with"
+  | .importFrom .. | .exportAll .. | .exportNames .. | .exportDecl _ | .exportDefault _ => unsupported "import or export within a function"
+
+partial def loopFor (label : Option String) (start : Option Stmt) (test step : Option Expr) (body : Stmt) : M Unit := do
+  -- There is a new variable for each time around, and functions that capture it see theirs.
+  for x in (match start with | some (.decl .let_ ds) => Scopes.boundInAll ds | _ => []) do
+    if (← get).variables[x]?.any Variable.isShared then unsupported s!"a function that captures the variable {x} of a loop"
+  let test' ← reserve .loop
+  let next ← reserve .block
+  let init ← enter .loop do
+    match start with
+    | some s => stmt s
+    | none => discard <| constant .undefined
+    return .goto .break test'.id
+  let update ← step.mapM fun e => enter .loop do
+    discard <| expr e
+    return .goto .break test'.id
+  let again := update.getD test'.id
+  let loop ← enter .block do
+    within { label, breaks := next.id, continues := some again } (stmt body)
+    return .goto .continue again
+  continueWith (.for init test'.id update loop next.id) test'
+  let v ← match test with | some e => expr e | none => constant (.boolean true)
+  continueWith (.branch .truth v loop next.id next.id) next
+
+/-- What a loop over something does with each value. -/
+partial def loopVariable (start : ForStart) (x isOne : Place) (loop : Nat) (next : Pending) : M Unit := do
+  -- The variable is written in the body, after the question whether there is a value.
+  let s ← get
+  let some b := s.done.find? (·.id == loop) | unsupported "a loop without a body"
+  let rest := s.done.filter (·.id != loop)
+  set { s with done := rest }
+  let after ← reserve .block
+  enterReserved ⟨loop, .block⟩ do
+    match start with
+    | .decl _ _ (some _) => unsupported "for (var x = 1 in y)"
+    | .decl kind p none => assign (match kind with | .var => .reassign | .let_ => .let | .const => .const) p x
+    | .assign p => assign .reassign p x
+    return .goto .break after.id
+  modify fun t => { t with done := { b with id := after.id } :: t.done }
+  continueWith (.branch .truth isOne loop next.id next.id) next
+
+end
+
+/-! ## The order of the blocks -/
+
+structure Visited where
+  visited : HashSet Nat := {}
+  used : HashSet Nat := {}
+  /-- Blocks that come after a statement that is reached. -/
+  fallthroughs : HashSet Nat := {}
+  order : List Nat := []
+
+partial def visit (blocks : HashMap Nat (Block Op Ask)) (id : Nat) (isUsed : Bool) (v : Visited) : Visited := Id.run do
+  let wasUsed := v.used.contains id
+  let wasVisited := v.visited.contains id
+  let mut v := { v with visited := v.visited.insert id, used := if isUsed then v.used.insert id else v.used }
+  if wasVisited && (wasUsed || !isUsed) then return v
+  let some b := blocks[id]? | return v
+  if let some f := b.last.fallthrough then
+    if isUsed then v := { v with fallthroughs := v.fallthroughs.insert f }
+    v := visit blocks f false v
+  for s in b.last.successors.reverse do v := visit blocks s isUsed v
+  if !wasVisited then v := { v with order := id :: v.order }
+  return v
+
+/-- spec 002 FR4: the blocks that a run can come to, each before those that it goes to, but for loops. A block after a statement stays as the end of it also when no run comes there. -/
+def ordered (f : Function Op Ask) : Function Op Ask :=
+  let all : HashMap Nat (Block Op Ask) := .ofList (f.blocks.map fun b => (b.id, b))
+  let v := visit all f.entry true {}
+  let blocks := v.order.filterMap fun id => (all[id]?).bind fun b =>
+    if v.used.contains id then some b else if v.fallthroughs.contains id then some { b with instrs := [], last := .unreachable } else none
+  let has (id : Nat) := blocks.any (·.id == id)
+  let blocks := blocks.map fun b => { b with last := match b.last with
+    | .for init test (some u) loop next => .for init test (if has u then some u else none) loop next
+    | .doWhile loop test next => if has test then b.last else .goto .break loop
+    | .try block x handler next => if has handler then .try block x handler next else .goto .break block
+    | t => t }
+  -- The numbers of the instructions.
+  let blocks := (blocks.foldl (init := (1, [])) fun (n, done) b =>
+    let instrs := b.instrs.zipIdx.map fun (i, k) => { i with id := n + k }
+    (n + instrs.length + 1, { b with instrs, lastId := n + instrs.length } :: done)).2.reverse
+  { f with blocks }
+
+end Lower
+
+/-- The graph of a function of the source and of those within it. `first` is the first number that isn't used yet. -/
+def lower (f : Func) (isExpr : Bool) (outside : String → Global) (strict : Bool := true) (first : Fn := 0) : Except String Lowered := do
+  let (f, variables) := resolve f isExpr
+  let shared : HashSet String := variables.fold (init := {}) fun s x v => if v.isShared then s.insert x else s
+  if f.async then throw "an async function"
+  if f.generator then throw "a generator"
+  let (main, s) ← ((Lower.body f [] (strict || Lower.hasUseStrict f.body)).run outside).run { variables, shared, strict, nextFn := first }
+  return { main, functions := s.functions.reverse.map fun (n, g) => (n, Lower.ordered g), names := s.ids.toList.map fun (x, i) => (i, x), variables }
+
+end ReactCompiler.Code

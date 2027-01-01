@@ -157,12 +157,14 @@ inductive Op where
   /-- The constructor, and then the arguments. -/
   | new (args : List Item)
   /-- `jsx(tag, { … }, key)`, which is what Babel's automatic runtime makes of a JSX expression: the function of `react/jsx-runtime`, the tag if it is a value, the values of the
-  properties as in `object`, and the key if there is one. -/
-  | jsx (tag : Tag) (props : List Member) (key : Bool)
+  properties as in `object`, and the key if there is one. Without `props` the object is made before, and is an argument. -/
+  | jsx (tag : Tag) (props : Option (List Member)) (key : Bool)
   /-- `jsx(Fragment, { … }, key)`: the function, the value of `Fragment`, the values of the properties, and the key if there is one. -/
   | jsxFragment (props : List Member) (key : Bool)
   /-- The values, one for each member, and before it the key if that is computed. -/
   | object (members : List Member)
+  /-- The object of a literal that isn't complete, and the values of some more members. In `{ ...a, b: f() }` the properties of `a` are copied before `f` is called. Ends with the object. -/
+  | extend (members : List Member)
   /-- The elements, but for the holes. -/
   | array (items : List Item)
   /-- No arguments. -/

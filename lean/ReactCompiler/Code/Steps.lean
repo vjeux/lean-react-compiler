@@ -1,3 +1,4 @@
+import Ecma.Lower.Table
 import Ecma.Notation.Program
 import ReactCompiler.Code.Instruction
 
@@ -151,6 +152,10 @@ def newSpread : Alg := algorithm n%"React.NewSpread" [n%"constructor", n%"values
 /-- An object literal. `kinds` and `names` have an element for each member, and `values` has the keys that are computed, too. -/
 def object : Alg := algorithm n%"React.Object" [n%"kinds", n%"names", n%"values"] [
   lets n%"object" (call n%"OrdinaryObjectCreate" [.lit (.intrinsic n%"Object.prototype")]),
+  returns (try_ n%"React.Extend" [.var n%"object", .var n%"kinds", .var n%"names", .var n%"values"])]
+
+/-- The members of an object literal. -/
+def extend : Alg := algorithm n%"React.Extend" [n%"object", n%"kinds", n%"names", n%"values"] [
   lets n%"index" (int 0),
   lets n%"operand" (int 0),
   loop (isIndex n%"index" n%"kinds") [
@@ -205,6 +210,10 @@ def array : Alg := algorithm n%"React.Array" [n%"kinds", n%"values"] [
 /-- A call of the function that makes a JSX element. `key` has one element, or none. -/
 def jsx : Alg := algorithm n%"React.Jsx" [n%"func", n%"type", n%"kinds", n%"names", n%"values", n%"key"] [
   lets n%"props" (try_ n%"React.Object" [.var n%"kinds", .var n%"names", .var n%"values"]),
+  returns (try_ n%"React.JsxCall" [.var n%"func", .var n%"type", .var n%"props", .var n%"key"])]
+
+/-- The same when the object with the properties is there. -/
+def jsxCall : Alg := algorithm n%"React.JsxCall" [n%"func", n%"type", n%"props", n%"key"] [
   returns (try_ n%"React.Call" [.var n%"func", undefined, .prim .listConcat [.list [.var n%"type", .var n%"props"], .var n%"key"]])]
 
 /-- A template. `texts` has one element more than `values`. -/
@@ -454,10 +463,14 @@ def evaluateBody : Alg := algorithm n%"React.EvaluateBody" [n%"F", n%"argumentsL
 /-- The function itself. Its steps are those of `ReactCompiler.Program`, so nothing is here. -/
 def body : Alg := { algorithm n%"React.Body" [n%"F", n%"values"] [] with body := .untranscribed }
 
-/-! ## All of them -/
+/-! ## All of them
 
-def all : List Alg := [outside, load, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, array, jsx, template, toText, toKey, regExp, apply,
+They are linked with ECMA-262 (`Notation.Program.link`) to one program. -/
+
+def all : List Alg := [outside, load, store, delete, loadGlobal, storeGlobal, spread, callFunction, callSpread, construct, newSpread, object, extend, array, jsx, jsxCall, template, toText, toKey, regExp, apply,
   less, notLess, equal, same, isIn, instanceOf, plus, numeric, minus, complement, negate, typeof, update, declareContext, loadContext, storeContext, updateContext, arrayPattern, objectPattern,
   getIterator, iteratorNext, iteratorClose, getProperties, function, evaluateBody, body]
+
+def program : Notation.Program := { algs := .ofEntries (all.map fun a => (a.id, a)) }
 
 end ReactCompiler.Code.Steps

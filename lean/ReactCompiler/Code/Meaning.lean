@@ -179,6 +179,13 @@ def props (ms : List Member) (key : Bool) (vs : List (Value M)) : List (Arg M) :
   | true => members ms ++ [.list vs.dropLast, .list (vs.drop (vs.length - 1))]
   | false => members ms ++ [.list vs, .list []]
 
+/-- The type, the properties or the object that has them, and the key. -/
+def jsxPlan (f type : Value M) : Option (List Member) → Bool → List (Value M) → Plan M
+  | some ms, key, vs => .runs n%"React.Jsx" (.one f :: .one type :: props ms key vs)
+  | none, false, [o] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list []]
+  | none, true, [o, k] => .runs n%"React.JsxCall" [.one f, .one type, .one o, .list [k]]
+  | none, _, _ => .stops
+
 def Op.plan : Op → List (Value M) → Plan M
   | .primitive p, [] => .gives p.value
   | .jsxText t, [] => .gives (Code.text t)
@@ -194,10 +201,11 @@ def Op.plan : Op → List (Value M) → Plan M
   | .new items, f :: vs => match isPlain items with
     | true => .runs n%"React.New" [.one f, .list vs]
     | false => .runs n%"React.NewSpread" [.one f, .list vs, .list (items.map Item.kind)]
-  | .jsx (.builtin name) ms key, f :: vs => .runs n%"React.Jsx" (.one f :: .one (Code.text (.ofString name)) :: props ms key vs)
-  | .jsx .value ms key, f :: tag :: vs => .runs n%"React.Jsx" (.one f :: .one tag :: props ms key vs)
-  | .jsxFragment ms key, f :: tag :: vs => .runs n%"React.Jsx" (.one f :: .one tag :: props ms key vs)
+  | .jsx (.builtin name) ms key, f :: vs => jsxPlan f (Code.text (.ofString name)) ms key vs
+  | .jsx .value ms key, f :: tag :: vs => jsxPlan f tag ms key vs
+  | .jsxFragment ms key, f :: tag :: vs => jsxPlan f tag (some ms) key vs
   | .object ms, vs => .runs n%"React.Object" (members ms ++ [.list vs])
+  | .extend ms, o :: vs => .runs n%"React.Extend" (.one o :: members ms ++ [.list vs])
   | .array items, vs => .runs n%"React.Array" [.list (items.map Item.kind), .list vs]
   | .regExp pattern flags, [] => .runs n%"React.RegExp" [.one (Code.text pattern), .one (Code.text flags)]
   | .propertyLoad p, [o] => .runs n%"React.Load" [.one o, .one p.value]
@@ -235,7 +243,7 @@ def Op.plan : Op → List (Value M) → Plan M
   | .primitive _, _ | .jsxText _, _ | .binary _, _ | .unary _, _ | .typeCast, _ | .call _, _ | .methodCall _, _ | .new _, _ | .jsx _ _ _, _ | .jsxFragment _ _, _ | .regExp _ _, _
   | .propertyLoad _, _ | .computedLoad, _ | .propertyStore _, _ | .computedStore, _ | .propertyDelete _, _ | .computedDelete, _ | .loadGlobal _ _, _ | .storeGlobal _, _ | .toText, _
   | .toKey, _ | .getIterator, _ | .iteratorNext, _ | .iteratorClose, _ | .getProperties, _ | .nextPropertyOf, _ | .update _ _, _ | .declareContext _, _ | .loadContext, _
-  | .storeContext _, _ | .updateContext _ _, _ | .destructure _, _ | .finishMemoize _, _ => .stops
+  | .storeContext _, _ | .updateContext _ _, _ | .destructure _, _ | .finishMemoize _, _ | .extend _, _ => .stops
 
 /-! ## How it begins -/
 
