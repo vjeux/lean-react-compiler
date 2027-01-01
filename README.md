@@ -138,6 +138,8 @@ These take 3 to 13 seconds each. The block that the second one gives up is the o
 | an app with context, `memo`, a reducer, refs and effects ([hooks.jsx](tests/page/hooks.jsx)) | 14 of 14 | 1 | 12 minutes | 13 GB |
 | the app that breaks the rules | 4 of 6 | 7 | 22 minutes | 9 GB |
 
+Minified, the page of `hooks.jsx` has 228 KB in place of 712. It keeps 13 of 13 blocks, in 6 minutes and with 6 GB.
+
 The last one has to give up one block more here: when the element `<List items={items} />` is the same one as before, this React doesn't call `List` again.
 
 **What the page is.** The theorem is about [lean-web](https://github.com/vjeux/lean-web)'s model of the three engines, and about a page with one button, or with `--dom` about lean-web's own DOM. React DOM asks a browser for more than a button, so in these three pages 77 lines of JavaScript play the browser ([browser.js](tests/page/browser.js)). What a real browser does beyond that is not said.
