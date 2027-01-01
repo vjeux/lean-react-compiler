@@ -21,6 +21,7 @@ Each pass is one of three kinds:
 - **FR3 — Both ends.** `theorem ReactCompiler.lower_correct` MUST tie the meaning of a graph to the machine: a graph that `lower` makes does what its text does, for every function, or by a check that runs for each function that is compiled and has a theorem. The other end MUST need no theorem of its own: the text that comes out is read and made a graph again, and the check of FR1 compares that with the graph that it was written from. A function that a check refuses is left alone.
 - **FR5 — The rules are about the source.** The blocks are in the tree that the passes have made, and the Rules of React are about what people write. `theorem ReactCompiler.Rules.Kept.pass` MUST say that a program which keeps the rules still keeps them after a pass that goes along with it, when each instruction stays what it is for React (`ReactCompiler.Rules.pairing`). The source MUST NOT stop (`ReactCompiler.Rules.NeverStops`): where nothing is known of it, a rule says nothing of what comes after. What stops a run of JavaScript is listed under "What the check of the blocks wants".
 - **FR4 — Order.** The compiler runs the passes in React Compiler's order, with the same options. Where a pass is left out or done in another way, this spec says why.
+- **FR6 — Mistakes.** A function in which React Compiler finds a mistake MUST be left alone, and the compiler MUST say what is wrong and where, with the text that React Compiler has for it.
 
 ## The list
 
@@ -28,7 +29,7 @@ Each pass is one of three kinds:
 
 - changes: `pruneMaybeThrows`, `mergeConsecutiveBlocks`, `enterSSA`, `eliminateRedundantPhi`, `constantPropagation`, `deadCodeElimination`, `pruneUnusedLabelsHIR`, `buildReactiveScopeTerminalsHIR`, `buildReactiveFunction`, `pruneUnusedLabels`, `propagateEarlyReturns`, and before the way back to text `rewriteInstructionKindsBasedOnReassignment`, `pruneUnusedLValues`, `extractScopeDeclarationsFromDestructuring`, `stabilizeBlockIds`
 - decides: `alignMethodCallScopes`, `alignObjectMethodScopes`, `alignReactiveScopesToBlockScopesHIR`, `mergeOverlappingReactiveScopesHIR`, `flattenReactiveLoopsHIR`, `flattenScopesWithHooksOrUseHIR`
-- refuses: `assertConsistentIdentifiers`, `assertTerminalSuccessorsExist`, `assertTerminalPredsExist`, `assertValidBlockNesting`, `assertWellFormedBreakTargets`, `assertScopeInstructionsWithinScopes`, `validateHooksUsage`; as advice `validateNoCapitalizedCalls`, `validateNoJSXInTryStatement`, `validateStaticComponents`
+- refuses: `assertConsistentIdentifiers`, `assertTerminalSuccessorsExist`, `assertTerminalPredsExist`, `assertValidBlockNesting`, `assertWellFormedBreakTargets`, `assertScopeInstructionsWithinScopes`
 
 Each one that changes a function is the original's algorithm, and what it gives goes through the check. At the top of each file is what is done in another way.
 
@@ -106,14 +107,13 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
 
 The check accepts all of ours, but for `buildReactiveFunction` on the 20 graphs that lost a handler in the pass before: a tree can't lose it.
 
-The passes that decide or refuse say the same as the original for every one of its inputs: 1,975 that come as far as the scopes, and 1,994 for the four that look at hooks, calls and JSX, with the same places in the source. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
+The passes that refuse say the same as the original for each of the 1,975 inputs that come as far as the scopes. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
 
 On the graphs that come from our own `lower`, `lake exe react-compiler-check flow <directory>` runs the ten passes that need no blocks one after the other, and counts what the check refuses: nothing, for 2,978 functions of the same inputs.
 
 ### Blocks: what changes, and what depends on what
 
 - decides: `inferTypes`, `analyseFunctions`, `inferMutationAliasingEffects`, `inferMutationAliasingRanges`, `inferReactivePlaces`, `inferReactiveScopeVariables`, `memoizeFbtAndMacroOperandsInSameScope`, `propagateScopeDependenciesHIR`, `pruneNonEscapingScopes`, `pruneNonReactiveDependencies`, `pruneUnusedScopes`, `mergeReactiveScopesThatInvalidateTogether`, `pruneAlwaysInvalidatingScopes`
-- refuses: `assertValidMutableRanges`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`; as advice `validateExhaustiveDependencies`, `validateNoDerivedComputationsInEffects`, `validateNoSetStateInEffects`
 
 The passes that decide are in `ReactCompiler.Choose`, and do the same as the original. Nobody has to trust them, and no theorem speaks of them. They look at an instruction as `InstructionValue` does (`ReactCompiler.Choose.Look`), so that they can be run on the graphs of the original.
 
@@ -141,13 +141,41 @@ lake exe react-compiler-check original <output>
 
 One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
 
-**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 194 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on any path, as in the original, 101 of them will be left. Today it depends on `props.a` when it loads that before it does anything else (`loadBefore`): then the load comes before the block. Of the 434 blocks that have a path in the original that's so in 242. What it refuses in the other 108, whatever the blocks are:
+**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,676 in all. The check lets 1,363 functions remember some of them, 2,273 blocks. (The 172 functions with a mistake are among these, though the compiler leaves them alone.) 193 blocks run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on any path, as in the original, 100 of them will be left. Today it depends on `props.a` when it loads that before it does anything else (`loadBefore`): then the load comes before the block. Of the 434 blocks that have a path in the original that's so in 242. What it refuses in the other 108, whatever the blocks are:
 
 - a call of an unknown function with an object of another scope (57). Many of these objects were given to a hook or to JSX before, and nobody may change them then.
 - a change of an object of another scope (25).
 - a call of `a.map(f)` and the like with an object of another scope, where nothing is known of `f` (8).
 
 Of the blocks that it refuses, 128 are within another one that is remembered, which is no loss, 15 write a variable that is written elsewhere, too, and 16 make something that only `useRef` gets.
+
+### Validate: mistakes in the source
+
+- refuses: `validateHooksUsage`, `validateLocalsNotReassignedAfterRender`, `validateNoRefAccessInRender`, `validateNoSetStateInRender`, `validateNoFreezingKnownMutableFunctions`, and what `inferMutationAliasingRanges` finds on its way; only when somebody asks for it `validateNoCapitalizedCalls`, TODO `assertValidMutableRanges`, `validateExhaustiveDependencies`
+- as advice: `validateNoJSXInTryStatement`, `validateStaticComponents`, TODO `validateNoSetStateInEffects`, `validateNoDerivedComputationsInEffects`
+
+For a function with a mistake `def ReactCompiler.Code.compile` gives no trees, but a list of complaints (`structure ReactCompiler.Complaint`): what is wrong, and what is to say about which places. The texts are the original's, and `def ReactCompiler.Refusal.printed` writes them as people know them, with the lines of the source around each place. These passes are in `ReactCompiler.Validate`. No theorem speaks of them. A mistake that they miss is a rule that the program breaks, and the theorems are about programs that keep the rules.
+
+On its own test inputs they say what the original says, the same complaints with the same places, in the same order:
+
+| What is wrong | Functions | The same |
+|---|---|---|
+| something is changed that nobody may change, such as props, a state, a value of the module, or what went into JSX (`inferMutationAliasingRanges`) | 71 | 70, and 1 with Reanimated |
+| a hook is called in a condition, in another function, or not at all (`validateHooksUsage`) | 58 | 58 |
+| a ref is read or written during a render (`validateNoRefAccessInRender`) | 38 | 38 |
+| a function that is called after the render writes a variable of the component (`validateLocalsNotReassignedAfterRender`) | 14 | 14 |
+| a function that changes a local value is given to a hook or to a component (`validateNoFreezingKnownMutableFunctions`) | 14 | 14 |
+| each render sets a state (`validateNoSetStateInRender`) | 13 | 13 |
+| a component is called, and not written as JSX (`validateNoCapitalizedCalls`) | 3 | 3 |
+| a component is made in a render (`validateStaticComponents`) | 9 | 9 |
+| JSX within `try` (`validateNoJSXInTryStatement`) | 2 | 2 |
+
+Beside 283 of these inputs there is the text that people see. Printed from the same complaints, ours is the same for 279, but for the number of marks below the lines in the middle of a longer place, which Babel 7 takes from another line. In the other 4 Babel itself says something else in the version that the numbers here come from.
+
+From the graphs of our own `lower`, 172 of the 1,850 functions have a mistake. Two things are missing there:
+
+- TODO the places. The syntax tree of lean-web-facts has none, so each complaint comes without the lines of the source.
+- TODO what is within `useMemo`. As long as `dropManualMemoization` and `inlineImmediatelyInvokedFunctionExpressions` aren't there, the function in it is a function that a hook gets.
 
 ### Code: single instructions, and both ends
 
@@ -187,7 +215,7 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 
 1. `passes` runs the passes in React Compiler's order, and keeps every version of each function on its way.
 2. `remember` runs the last ones, with as many blocks as the check accepts.
-3. `accept` looks at what came out. Each version has to do the same as the one before it (`def ReactCompiler.finish`), with instructions that are the same for the rules of React, and the check has to accept the blocks of the last one.
+3. `accept` refuses a function with a mistake (FR6), and looks at what came out. Each version has to do the same as the one before it (`def ReactCompiler.finish`), with instructions that are the same for the rules of React, and the check has to accept the blocks of the last one.
 
 Nobody trusts the first two. When something doesn't pass, the function keeps its source, with all that is within it. So a mistake in a pass can cost a function its blocks, and nothing else.
 
@@ -253,3 +281,4 @@ What it doesn't see: the order of the instructions in a region, and that an obje
 | FR3 | `def ReactCompiler.Code.lower` makes the graph, and `def ReactCompiler.Code.codegen` the syntax tree; `lake exe react-compiler-check runs tests/runs/*.js` compares the runs of whole scripts as they are, as graphs, as the text that comes out of these, and compiled; `lake exe react-compiler-check random <first> <count>` does the same with functions that are made by chance, and what it found is in `tests/runs/found.js`; `theorem ReactCompiler.Graph.agreesApart_agrees`: a text that is read again and passes the check says the same as the graph that it was written from; TODO `theorem ReactCompiler.lower_correct` | proof, conformance |
 | FR5 | `theorem ReactCompiler.Rules.Kept.pass`, for passes whose two worlds are equal, and `theorem ReactCompiler.Rules.NeverStops.pass`: the new program doesn't stop either; `theorem ReactCompiler.Small.Examples.roles_stay` refuses somebody who takes a call for something that computes, and `theorem ReactCompiler.Small.Examples.never_stops` has a program that keeps all rules and stops, and one that goes along with it and breaks one; `theorem ReactCompiler.Agrees.keeps`: what the check accepts keeps to `ReactCompiler.Rules.pairing`, with wrong versions in `ReactCompiler.Flow.Wrong`; `theorem ReactCompiler.Code.Compiled.safe`: the rules come through all passes | proof |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |
+| FR6 | `lake exe react-compiler-check original <directory>` compares what both compilers say of each of the original's test inputs, and the text that people see with the one beside the input | conformance |

@@ -80,7 +80,7 @@ def plain (E : Env Op Ask) (n : Nat) (a : Action Op) (to : Option Place) : List 
   | .getProperties x => (to .conditional, [x])
   | .close _ => (to .never, [])
   | .loadForUpdate x _ y => ((y, .conditional) :: to .conditional, [x])
-  | .nextPropertyOf _ | .startMemoize .. | .finishMemoize .. | .debugger | .deleteElement .. | .deleteProperty .. | .loadGlobal _ | .metaProperty | .template _ | .primitive _ | .jsxText | .binary .. | .unary _ =>
+  | .nextPropertyOf _ | .startMemoize .. | .finishMemoize .. | .debugger | .deleteElement .. | .deleteProperty .. | .loadGlobal _ | .metaProperty | .template _ | .primitive .. | .jsxText | .binary .. | .unary .. =>
     if E.config.preserveManualMemoization then (to .conditional, all) else (to .never, [])
   | .await x | .typeCast x | .getIterator x | .load x | .loadContext x | .loadProperty x _ | .loadElement x _ => (to .conditional, [x])
   | .iteratorNext it x => (to .conditional, [it, x])

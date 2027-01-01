@@ -103,10 +103,11 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
   | .declare k x => .declare k x
   | .op o xs kind targets => match o, xs, targets with
     | .primitive (.string t), _, _ => .primitive (some (Facts.Source.toText (Ecma.Utf16.units t)))
-    | .primitive _, _, _ => .primitive
+    | .primitive p, _, _ => .primitive none (p matches .undefined | .null)
     | .jsxText _, _, _ => .jsxText
     | .binary o, [x, y], _ => .binary o.text x y
-    | .unary _, [x], _ | .toText, [x], _ | .toKey, [x], _ => .unary x
+    | .unary o, [x], _ => .unary (match o with | .plus | .numeric => "+" | .minus => "-" | .not => "!" | .complement => "~" | .typeof => "typeof" | .void => "void") x
+    | .toText, [x], _ | .toKey, [x], _ => .unary "" x
     | .typeCast, [x], _ => .typeCast x
     | .call is, f :: xs, _ => match s.runtime[f.decl]?, Item.args is xs with
       | some _, .one tag :: .one props :: more => s.element tag props more
@@ -186,7 +187,7 @@ def _root_.ReactCompiler.Choose.Look.role (types : Types) : Look → Rules.Role
   | .new f args => (known types f args).getD .calls
   | .taggedTemplate _ | .await _ | .storeGlobal .. | .unsupported => .calls
   -- whatever the operands are, the value is a primitive one
-  | .primitive _ | .jsxText | .binary .. | .unary _ | .template _ | .update .. => .computes
+  | .primitive .. | .jsxText | .binary .. | .unary .. | .template _ | .update .. => .computes
   | _ => .reads
 
 end ReactCompiler.Code

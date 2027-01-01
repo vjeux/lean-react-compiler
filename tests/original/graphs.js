@@ -189,24 +189,38 @@ function stage(name, kind, f) {
   return {name, ...made, vars: known, scopes: [...owners].map(([r, id]) => [id, r.start, r.end])};
 }
 const files = d => fs.readdirSync(d, {withFileTypes: true}).flatMap(e => e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)]);
+// A complaint: what it is about, the reason, the description, and what is said of which place. A hint has no place.
+const complaint = d => [d.category, d.reason, d.description ?? null, d.details ? d.details.map(e => [e.kind === 'hint' ? null : span(e.loc), e.message ?? '']) : [[span(d.loc), d.reason]]];
 let written = 0;
 const all = files(inputs).filter(f => /\.(js|jsx|ts|tsx)$/.test(f)).sort();
 for (const file of all) {
   const source = fs.readFileSync(file, 'utf8'), first = source.split('\n')[0];
-  const functions = [];
-  const logger = {logEvent() {}, debugLogIRs(v) {
-    if (v.name === 'EnvironmentConfig') { owners = new Map(); functions.push([]); }
-    else if (v.kind === 'hir' || v.kind === 'reactive') { if (!v.name.startsWith('AnalyseFunction ')) functions.at(-1).push(stage(v.name, v.kind, v.value)); }
-  }};
   const options = parseConfigPragmaForTests ? parseConfigPragmaForTests(first, {compilationMode: 'all'}) : {compilationMode: 'all'};
+  const compile = (environment, panicThreshold, logger) => {
+    try {
+      babel.transformSync(source, {babelrc: false, configFile: false, filename: file, sourceType: /@script/.test(first) ? 'script' : 'module', code: false, ast: false,
+        parserOpts: {plugins: ['jsx', /@flow/.test(first) ? 'flow' : 'typescript'], allowReturnOutsideFunction: true},
+        plugins: [[plugin, {...options, panicThreshold, logger, enableReanimatedCheck: false, target: '19', environment}]]});
+    } catch {}
+  };
   // What stops the compiler before the end is left out as far as possible.
   const environment = {...options.environment, validateHooksUsage: false, validateNoCapitalizedCalls: null, validateNoSetStateInRender: false, validateRefAccessDuringRender: false, validatePreserveExistingMemoizationGuarantees: false};
-  try {
-    babel.transformSync(source, {babelrc: false, configFile: false, filename: file, sourceType: /@script/.test(first) ? 'script' : 'module', code: false, ast: false,
-      parserOpts: {plugins: ['jsx', /@flow/.test(first) ? 'flow' : 'typescript'], allowReturnOutsideFunction: true},
-      plugins: [[plugin, {...options, panicThreshold: 'all_errors', logger, enableReanimatedCheck: false, target: '19', environment}]]});
-  } catch {}
-  const config = Object.fromEntries([...Object.entries(environment).filter(([, v]) => typeof v === 'boolean'), ...(environment.customMacros ?? []).map(m => ['customMacros ' + m, true])]);
-  if (functions.some(f => f.length)) { written++; fs.writeFileSync(path.join(output, path.relative(inputs, file).replace(/[\/\\]/g, '__') + '.json'), JSON.stringify({config, functions})); }
+  const functions = [];
+  compile(environment, 'all_errors', {logEvent() {}, debugLogIRs(v) {
+    if (v.name === 'EnvironmentConfig') { owners = new Map(); functions.push([]); }
+    else if (v.kind === 'hir' || v.kind === 'reactive') { if (!v.name.startsWith('AnalyseFunction ')) functions.at(-1).push(stage(v.name, v.kind, v.value)); }
+  }});
+  // Once more with all of that, for what it says about each function.
+  const says = [];
+  compile(options.environment, 'none', {debugLogIRs(v) { if (v.name === 'EnvironmentConfig') says.push([]); }, logEvent(_, e) { if (e.kind === 'CompileError' && says.length) says.at(-1).push(complaint(e.detail)); }});
+  const on = options.environment ?? {};
+  const config = Object.fromEntries([...Object.entries(environment).filter(([, v]) => typeof v === 'boolean'), ...(environment.customMacros ?? []).map(m => ['customMacros ' + m, true]),
+    ...['validateHooksUsage', 'validateRefAccessDuringRender', 'validateNoSetStateInRender', 'enableUseKeyedState'].map(k => [k, on[k] ?? k !== 'enableUseKeyedState']),
+    ['lint', options.outputMode === 'lint'],
+    ...(on.validateNoCapitalizedCalls ? ['validateNoCapitalizedCalls', ...on.validateNoCapitalizedCalls.map(n => 'validateNoCapitalizedCalls ' + n)] : []).map(k => [k, true])]);
+  // What people see: the text in the file beside the input.
+  const stem = file.replace(/\.[^.]*$/, ''), expected = fs.existsSync(stem + '.expect.md') ? fs.readFileSync(stem + '.expect.md', 'utf8').split('## Error\n\n```\n')[1]?.split('\n```\n')[0] : undefined;
+  const printed = expected === undefined ? {} : {source, file: path.basename(stem) + '.ts', expected};
+  if (functions.some(f => f.length)) { written++; fs.writeFileSync(path.join(output, path.relative(inputs, file).replace(/[\/\\]/g, '__') + '.json'), JSON.stringify({config, functions, says, ...printed})); }
 }
 console.log(`${all.length} files, ${written} with functions`);

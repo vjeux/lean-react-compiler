@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import ReactCompiler.Flow.Trees
 import ReactCompiler.Choose.Look
+import ReactCompiler.Complaint
 
 /-!
 # What React Compiler makes of its own test inputs
@@ -267,12 +268,38 @@ def stage (j : Json) : Except String Stage := do
       modify fun s => { s with tree := some tree }
   return (← read.run start).2
 
-/-- The functions of a file, each with its stages, and the options that are on. -/
-def file (text : String) : Except String (List (List Stage) × List String) := do
+def categoryOf : String → Category
+  | "Hooks" => .hooks | "CapitalizedCalls" => .capitalizedCalls | "StaticComponents" => .staticComponents | "UseMemo" => .useMemo | "VoidUseMemo" => .voidUseMemo
+  | "PreserveManualMemo" => .preserveManualMemo | "MemoDependencies" => .memoDependencies | "IncompatibleLibrary" => .incompatibleLibrary | "Immutability" => .immutability | "Globals" => .globals
+  | "Refs" => .refs | "EffectDependencies" => .effectDependencies | "EffectExhaustiveDependencies" => .effectExhaustiveDependencies | "EffectSetState" => .effectSetState
+  | "EffectDerivationsOfState" => .effectDerivationsOfState | "ErrorBoundaries" => .errorBoundaries | "Purity" => .purity | "RenderSetState" => .renderSetState | "Invariant" => .invariant
+  | "Syntax" => .syntax | "UnsupportedSyntax" => .unsupportedSyntax | "Config" => .config | "Gating" => .gating | "Suppression" => .suppression | "FBT" => .fbt | _ => .todo
+
+def complaint (j : Json) : Except String Complaint := do
+  let reason ← (← at' j 1).getStr?
+  let notes ← (← (← at' j 3).getArr?).toList.mapM fun n => do
+    let loc ← match ← at' n 0 with
+      | .null => pure none
+      | l => do pure (some ⟨← (← at' l 0).getNat?, ← (← at' l 1).getNat?⟩)
+    return (loc, ← (← at' n 1).getStr?)
+  return { category := categoryOf (← (← at' j 0).getStr?), reason, description := (← at' j 2).getStr?.toOption, notes }
+
+structure File where
+  /-- The functions, each with its stages, and what the original says of it. -/
+  functions : List (List Stage × List Complaint)
+  /-- The options that are on. -/
+  options : List String
+  /-- The source, its name, and the text that people see when there is a mistake in it. -/
+  printed : Option (String × String × String)
+
+def file (text : String) : Except String File := do
   let j ← Json.parse text
-  let config := match j.getObjVal? "config" with
+  let options := match j.getObjVal? "config" with
     | .ok (.obj o) => o.toList.filterMap fun (k, v) => if v == .bool true then some k else none
     | _ => []
-  return (← (← arr j "functions").mapM fun f => do (← f.getArr?).toList.mapM stage, config)
+  let says ← (← arr j "says").mapM fun s => do (← s.getArr?).toList.mapM complaint
+  let functions ← (← arr j "functions").mapM fun f => do (← f.getArr?).toList.mapM stage
+  let printed := do return (← (str j "source").toOption, ← (str j "file").toOption, ← (str j "expected").toOption)
+  return { functions := functions.zip says, options, printed }
 
 end Tests.Original

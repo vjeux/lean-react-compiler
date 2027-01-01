@@ -63,11 +63,12 @@ inductive Look where
   | updateContext (target : Place)
   /-- `x++` -/
   | update (target x : Place)
-  /-- A literal, with its text when it is one. -/
-  | primitive (text : Option String := none)
+  /-- A literal: its text when it is one, and whether it is `null` or `undefined`. -/
+  | primitive (text : Option String := none) (isNothing : Bool := false)
   | jsxText
   | template (parts : List Place)
-  | unary (x : Place)
+  /-- `operator` as it is written. -/
+  | unary (operator : String) (x : Place)
   /-- `operator` as it is written. -/
   | binary (operator : String) (x y : Place)
   /-- The same value, as far as TypeScript is concerned. -/
@@ -139,9 +140,20 @@ structure Config where
   refsByName : Bool := true
   /-- One with a name such as `setCount` is the setter of a state. -/
   settersByName : Bool := false
-  refuseImpure : Bool := false
   /-- Functions that want their arguments written out. -/
   macros : List String := []
+  /-- There is `useKeyedState`, for a message. -/
+  keyedState : Bool := false
+  /- The mistakes that it looks for. -/
+  validateHooksUsage : Bool := true
+  validateRefAccessDuringRender : Bool := true
+  validateNoSetStateInRender : Bool := true
+  validateNoImpureFunctionsInRender : Bool := false
+  /-- With the names that are allowed. -/
+  validateNoCapitalizedCalls : Option (List String) := none
+  /- And what it only gives advice about. -/
+  validateNoJSXInTryStatements : Bool := false
+  validateStaticComponents : Bool := false
 deriving Repr, Inhabited
 
 /-- `useName` -/

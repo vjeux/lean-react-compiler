@@ -62,10 +62,10 @@ def look (i : Graph.Instr Op) : Look := match i.action with
     | "PrefixUpdateContext", [x] | "PostfixUpdateContext", [x] => .updateContext x
     | "PrefixUpdateLocal", [x] | "PostfixUpdateLocal", [x] => .update (targets.headD default) x
     | "Destructure", [x] => .pattern kind (o.shape.head? == some "array") (parts (o.shape.head? == some "array") 0 o.shape.tail targets) x
-    | "Primitive", _ => .primitive (match o.shape with | ["string", s] => some s | _ => none)
+    | "Primitive", _ => .primitive (match o.shape with | ["string", s] => some s | _ => none) (o.shape.head?.any ["undefined", "null"].contains)
     | "JSXText", _ => .jsxText
     | "BinaryExpression", [x, y] => .binary (o.shape.headD "") x y
-    | "UnaryExpression", [x] => .unary x
+    | "UnaryExpression", [x] => .unary (o.shape.headD "") x
     | "NewExpression", f :: xs => .new f (arguments o.shape xs)
     | "CallExpression", f :: xs => .call f (arguments o.shape xs)
     | "MethodCall", x :: m :: xs => .callMethod x m (arguments o.shape xs)
@@ -128,8 +128,15 @@ def configOf (on : List String) : Config where
   freezeFunctions := on.contains "enableTransitivelyFreezeFunctionExpressions"
   refsByName := on.contains "enableTreatRefLikeIdentifiersAsRefs"
   settersByName := on.contains "enableTreatSetIdentifiersAsStateSetters"
-  refuseImpure := on.contains "validateNoImpureFunctionsInRender"
   macros := on.filterMap fun s => if s.startsWith "customMacros " then some (afterPrefix s 13) else none
+  keyedState := on.contains "enableUseKeyedState"
+  validateHooksUsage := on.contains "validateHooksUsage"
+  validateRefAccessDuringRender := on.contains "validateRefAccessDuringRender"
+  validateNoSetStateInRender := on.contains "validateNoSetStateInRender"
+  validateNoImpureFunctionsInRender := on.contains "validateNoImpureFunctionsInRender"
+  validateNoCapitalizedCalls := if on.contains "validateNoCapitalizedCalls" then some (on.filterMap fun s => if s.startsWith "validateNoCapitalizedCalls " then some (afterPrefix s 27) else none) else none
+  validateNoJSXInTryStatements := on.contains "validateNoJSXInTryStatements"
+  validateStaticComponents := on.contains "validateStaticComponents"
 
 /-- A number that no variable of the function or of those within it has. -/
 def Stage.next (s : Stage) : Nat := s.functions.foldl (fun n _ f => (f.returns :: f.places).foldl (fun n x => max n (max x.id x.decl + 1)) n) 0

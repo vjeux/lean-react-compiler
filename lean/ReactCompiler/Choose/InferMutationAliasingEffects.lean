@@ -15,11 +15,19 @@ namespace ReactCompiler.Choose
 
 open Std (TreeMap TreeSet)
 
+/-- What the instructions of a function do with its values, each by the variable that gets its value. -/
+structure Doings where
+  of : TreeMap Nat (List Fx) := {}
+  /-- What a handler gets from a call that throws. -/
+  thrown : TreeMap Nat Fx := {}
+deriving Inhabited
+
 /-- What is known of a function that is written within another one, after it was looked at. -/
 structure Inner (Op Ask : Type) where
   graph : Graph.Function Op Ask
   /-- What it captures. The effect says whether a call can change it, or put it somewhere (`capture`). -/
   context : List Place
+  doings : Doings := {}
   /-- What a call of it does. -/
   effects : List Fx := []
   ranges : TreeMap Nat Range := {}
@@ -37,13 +45,6 @@ def reads {Op Ask : Type} (C : Context Op Ask) (inners : Inners Op Ask) (i : Gra
 def writes {Op Ask : Type} (C : Context Op Ask) (i : Graph.Instr Op) : List Place := i.writes ++ match C.look i with
   | .declareContext _ x | .storeContext _ x _ | .updateContext x => if x.id = i.lvalue.id then [] else [x]
   | _ => []
-
-/-- What the instructions of a function do with its values, each by the variable that gets its value. -/
-structure Doings where
-  of : TreeMap Nat (List Fx) := {}
-  /-- What a handler gets from a call that throws. -/
-  thrown : TreeMap Nat Fx := {}
-deriving Inhabited
 
 def Doings.get (d : Doings) {Op : Type} (i : Graph.Instr Op) : List Fx := d.of.getD i.lvalue.id []
 
@@ -64,8 +65,8 @@ def Fx.key : Fx → String
   | .apply r f m args x _ _ => s!"apply:{r.id}:{f.id}:{m}:{args.map fun | .one x => toString x.id | .spread x => s!"...{x.id}" | .hole => "_"}:{x.id}"
   | .freeze x r again => s!"freeze:{x.id}:{repr r}:{again}"
   | .mutate how c x _ => s!"mutate:{repr how}:{c}:{x.id}"
-  | .mutateFrozen x w => s!"mutateFrozen:{x.id}:{w.loc.start}:{w.loc.stop}"
-  | .mutateGlobal x w => s!"mutateGlobal:{x.id}:{w.loc.start}:{w.loc.stop}"
+  | .mutateFrozen x w => s!"mutateFrozen:{x.id}:{w.loc.start}:{w.loc.stop}:{w.reason}"
+  | .mutateGlobal x w => s!"mutateGlobal:{x.id}:{w.loc.start}:{w.loc.stop}:{w.reason}"
   | .impure x _ => s!"impure:{x.id}"
   | .render x => s!"render:{x.id}"
 
@@ -145,7 +146,7 @@ structure Step where
   written : TreeSet Nat := {}
   out : Array Fx := #[]
 
-abbrev M (Op Ask : Type) := ReaderT (Env Op Ask) (StateT (State Op Ask) (Except String))
+abbrev M (Op Ask : Type) := ReaderT (Env Op Ask) (StateT (State Op Ask) (Except Refusal))
 abbrev S (Op Ask : Type) := StateT Step (M Op Ask)
 
 variable {Op Ask : Type}
@@ -163,7 +164,7 @@ def functionSite (f : Nat) (isExpression : Bool) : M Op Ask Site := do
 def inner (f : Nat) : M Op Ask (Inner Op Ask) := do
   match (← get).inners[f]? with
   | some i => return i
-  | none => throw s!"the function {f} isn't there"
+  | none => throw (Refusal.broken s!"the function {f} isn't there")
 
 /-! ### Values of variables -/
 
@@ -214,14 +215,30 @@ def whyFrozen (a : Abstract) : String :=
   else if has .hookReturn then "Modifying a value returned from a hook is not allowed. Consider moving the modification into the hook where the value is constructed"
   else "This modifies a variable that React considers immutable"
 
-def cannotChange (x : Place) (a : Abstract) : Complaint := { reason := "This value cannot be modified", description := some (whyFrozen a), loc := x.loc }
+/-- The name of a variable in the source, or something else for one that has none there. -/
+def called {Op Ask : Type} (C : Context Op Ask) (x : Place) (other : String) : String := ((C.name x.decl).map fun n => s!"`{n}`").getD other
+
+/-- `assignsCurrent` is for `x.current = y`. -/
+def cannotChange {Op Ask : Type} (C : Context Op Ask) (x : Place) (a : Abstract) (assignsCurrent : Bool) : Complaint where
+  category := .immutability
+  reason := "This value cannot be modified"
+  description := some (whyFrozen a)
+  notes := (some x.loc, s!"{called C x "value"} cannot be modified") ::
+    if assignsCurrent then [(none, "Hint: If this value is a Ref (value returned by `useRef()`), rename the variable to end in \"Ref\".")] else []
+
+/-- `first` is the place where it's used already. -/
+def tooEarly {Op Ask : Type} (C : Context Op Ask) (x : Place) (first : Option Place) : Complaint :=
+  let name := called C x "variable"
+  { category := .immutability, reason := "Cannot access variable before it is declared"
+    description := some s!"{called C x "This variable"} is accessed before it is declared, which prevents the earlier access from updating when this value changes over time"
+    notes := ((first.filter (·.loc ≠ x.loc)).toList.map fun y => (some y.loc, s!"{name} accessed before it is declared")) ++ [(some x.loc, s!"{name} is declared here")] }
 
 /-! ## Calls -/
 
 /-- Going over something can change it, as with an iterator. Going over an array doesn't. -/
 def goesOver (x : Place) : M Op Ask (List Fx) := do return if (← read).types.isCollection x then [] else [.mutate .transitive true x]
 
-def spreadsIntoHook : String := "Support spread syntax for hook arguments"
+def spreadsIntoHook (x : Place) : Refusal := [.at .todo "Support spread syntax for hook arguments" x.loc]
 
 def fresh (loc : Loc) : M Op Ask Place := modifyGet fun s => ({ id := s.next, loc }, { s with next := s.next + 1 })
 
@@ -265,7 +282,7 @@ def substitute (a : Aliasing) (into receiver : Place) (args : List Arg) (context
     | .render x => out := out ++ (get x).map .render
     | .mutate how c x _ => out := out ++ (get x).map (.mutate how c ·)
     | .freeze x r _ =>
-      if (get x).any fun y => changed.contains y.id then throw spreadsIntoHook
+      if let some y := (get x).find? (changed.contains ·.id) then throw (spreadsIntoHook y)
       out := out ++ (get x).map (.freeze · r)
     | .create x v r => out := out ++ (get x).map (.create · v r)
     | .apply r f m args x s _ =>
@@ -276,7 +293,7 @@ def substitute (a : Aliasing) (into receiver : Place) (args : List Arg) (context
         | .hole => some .hole
       if args.any Option.isNone then return none
       out := out ++ [.apply r f m (args.filterMap id) x s loc]
-    | .createFunction .. => throw "a function that is made by a signature"
+    | .createFunction .. => throw (Refusal.broken "a function that is made by a signature")
   return some out
 
 def canChange : Effect → Bool
@@ -296,15 +313,28 @@ def argumentsAreFixed (args : List Arg) : S Op Ask Bool := do
         if i.graph.params.any fun p => (i.ranges[p.place.id]?).any fun (r : Range) => r.first + 1 < r.stop then return false
   return true
 
-def unstable : String :=
-  "Calling an impure function can produce unstable results that update unpredictably when the component happens to re-render. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#components-and-hooks-must-be-idempotent)"
+/-- A call of a function such as `Math.random`. -/
+def unstable (name : Option String) (loc : Loc) : Complaint where
+  category := .purity
+  reason := "Cannot call impure function during render"
+  description := some (((name.map fun n => s!"`{n}` is an impure function. ").getD "") ++
+    "Calling an impure function can produce unstable results that update unpredictably when the component happens to re-render. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#components-and-hooks-must-be-idempotent)")
+  notes := [(some loc, "Cannot call impure function")]
+
+/-- A function of a library that can't be used in a component that remembers. -/
+def incompatible (why : String) (loc : Loc) : Complaint where
+  category := .incompatibleLibrary
+  reason := "Use of incompatible library"
+  description := some ("This API returns functions which cannot be memoized without leading to stale UI. To prevent this, by default React Compiler will skip memoizing this component/hook. " ++
+    "However, you may see issues if values from this API are passed to other components/hooks that are memoized")
+  notes := [(some loc, why)]
 
 /-- What a call does by the effects of its arguments. -/
 def byEffects (c : Call) (into receiver : Place) (args : List Arg) (loc : Loc) : S Op Ask (List Fx) := do
   let mut out : List Fx := [.create into c.value c.reason]
-  if c.impure && (← read).config.refuseImpure && (!c.impureIfNoArgs || args.isEmpty) then
-    out := out ++ [.impure receiver { reason := "Cannot call impure function during render", description := some (((c.name.map fun n => s!"`{n}` is an impure function. ").getD "") ++ unstable), loc }]
-  if let some why := c.incompatible then throw s!"Use of incompatible library: {why}"
+  if c.impure && (← read).config.validateNoImpureFunctionsInRender && (!c.impureIfNoArgs || args.isEmpty) then
+    out := out ++ [.impure receiver (unstable c.name loc)]
+  if let some why := c.incompatible then throw [incompatible why receiver.loc]
   if c.changesOnlyForArgs then if ← argumentsAreFixed args then
     return out ++ .alias receiver into :: (args.filterMap Arg.place?).map (.immutableCapture · into)
   if c.callee != .capture then out := out ++ [.alias receiver into]
@@ -317,7 +347,7 @@ def byEffects (c : Call) (into receiver : Place) (args : List Arg) (loc : Loc) :
     | .one x => return some (x, e)
     | .spread x =>
       if e matches .mutate | .mutateMaybe then return some (x, e)
-      if e = .freeze then throw spreadsIntoHook
+      if e = .freeze then throw (spreadsIntoHook x)
       return some (x, .mutateIteratorMaybe)
   let uses := (receiver, c.callee) :: uses
   for (x, e) in uses do
@@ -336,7 +366,7 @@ def byEffects (c : Call) (into receiver : Place) (args : List Arg) (loc : Loc) :
 /-! ## What happens, given the values -/
 
 def begin (x : Place) : S Op Ask Unit := do
-  if (← get).written.contains x.id then throw s!"{x.id} gets a value twice in one instruction"
+  if (← get).written.contains x.id then throw (Refusal.broken s!"{x.id} gets a value twice in one instruction")
   modify fun t => { t with written := t.written.insert x.id }
 
 /-- A new value of its own. -/
@@ -379,7 +409,7 @@ partial def apply (e : Fx) : S Op Ask Unit := do
     define x [s]
     for c in captures do apply (.capture c x)
   | .maybeAlias x y | .alias x y | .capture x y =>
-    if e matches .alias .. then if !(← get).written.contains y.id then throw s!"{y.id} has no value yet"
+    if e matches .alias .. then if !(← get).written.contains y.id then throw (Refusal.broken s!"{y.id} has no value yet")
     let target ← kindOf y
     match ← kindOf x with
     | .maybeFrozen | .frozen => apply (.immutableCapture x y)
@@ -450,14 +480,9 @@ partial def apply (e : Fx) : S Op Ask Unit := do
     let a ← (← get).values.kind x
     if a.kind matches .mutable | .context then push e
     else if !conditionally && a.kind matches .frozen | .global | .maybeFrozen then
-      let name := ((env.context.name x.decl).map fun n => s!"`{n}`").getD "This variable"
-      let early := s!"{name} is accessed before it is declared, which prevents the earlier access from updating when this value changes over time"
       match a.kind, env.hoisted[x.decl]? with
-      | .frozen, some first | .maybeFrozen, some first =>
-        push (.mutateFrozen x { reason := "Cannot access variable before it is declared", description := some early, loc := (first.map Place.loc).getD x.loc })
-      | k, _ => push ((if k = .frozen then Fx.mutateFrozen else Fx.mutateGlobal) x (cannotChange x a))
-    let _ := how
-    let _ := assignsCurrent
+      | .frozen, some first | .maybeFrozen, some first => push (.mutateFrozen x (tooEarly env.context x first))
+      | k, _ => push ((if k = .frozen then Fx.mutateFrozen else Fx.mutateGlobal) x (cannotChange env.context x a (how = .plain && assignsCurrent)))
   | .impure .. | .render _ | .mutateFrozen .. | .mutateGlobal .. => push e
 
 /-! ## What the kind of an instruction says -/
@@ -467,8 +492,12 @@ def new (x : Place) (v : ValueKind := .mutable) : Fx := .create x v .other
 /-- It changes the object itself, or an error. -/
 def changes (x : Place) : Fx := .mutate .plain false x
 
-def outside (name : String) : String :=
-  s!"Variable `{name}` is declared outside of the component/hook. Reassigning this value during render is a form of side effect, which can cause unpredictable behavior depending on when the component happens to re-render. If this variable is used in rendering, use useState instead. Otherwise, consider updating it in an effect. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#side-effects-must-run-outside-of-render)"
+/-- A variable is written that is declared outside of the component. -/
+def outside (name : String) (loc : Loc) : Complaint where
+  category := .globals
+  reason := "Cannot reassign variables declared outside of the component/hook"
+  description := some s!"Variable `{name}` is declared outside of the component/hook. Reassigning this value during render is a form of side effect, which can cause unpredictable behavior depending on when the component happens to re-render. If this variable is used in rendering, use useState instead. Otherwise, consider updating it in an effect. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#side-effects-must-run-outside-of-render)"
+  notes := [(some loc, s!"`{name}` cannot be reassigned")]
 
 def isJsxType : Ty → Bool
   | .object (some s) => s == "BuiltInJsx"
@@ -506,15 +535,15 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
       | none => new y .primitive, new to .primitive]
   | .close it => return [.mutate .plain true it, new to .primitive]
   | .loadForUpdate x _ y => return [new y .primitive, if types.isPrimitive to then new to .primitive else .createFrom x to]
-  | .jsx tag _ attributes children _ =>
+  | .jsx tag _ attributes children parts =>
     let all := tag.toList ++ attributes.map Prod.snd ++ children
     let shows (x : Place) : Bool := match types.get x with
       | .function _ r _ => isJsxType r || match r with
         | .phi ts => ts.any isJsxType
         | _ => false
       | _ => false
-    return .create to .frozen .jsxCaptured :: all.flatMap (fun x => [.freeze x .jsxCaptured, .capture x to]) ++ (tag.toList ++ children).map .render ++
-      (attributes.filter fun (n, x) => n.isSome && shows x).map fun (_, x) => .render x
+    return .create to .frozen .jsxCaptured :: all.flatMap (fun x => [.freeze x .jsxCaptured, .capture x to]) ++
+      (tag.toList ++ children.filter fun x => !parts.any (·.id = x.id)).map .render ++ (attributes.filter fun (n, x) => n.isSome && shows x).map fun (_, x) => .render x
   | .jsxFragment children _ => return .create to .frozen .jsxCaptured :: children.flatMap fun x => [.freeze x .jsxCaptured, .capture x to]
   | .declare _ x => return [new x .primitive, new to .primitive]
   | .pattern _ _ parts x =>
@@ -530,20 +559,20 @@ def signature (i : Graph.Instr Op) : M Op Ask (List Fx) := do
   | .update x _ => return [new to .primitive, new x .primitive]
   | .updateContext x => return [new to .primitive, changes x]
   | .storeGlobal n x =>
-    return [.mutateGlobal x { reason := "Cannot reassign variables declared outside of the component/hook", description := some (outside n), loc := i.loc }, .assign x to]
+    return [.mutateGlobal x (outside n i.loc), .assign x to]
   | .loadGlobal _ => return [.create to .global .global]
   | .startMemoize .. | .finishMemoize .. => return (if env.config.preserveManualMemoization then i.action.reads.map (.freeze · .hookCaptured) else []) ++ primitive
-  | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive _ | .regExp | .template _ | .unary _ | .unsupported => return primitive
+  | .nextPropertyOf _ | .taggedTemplate _ | .binary .. | .debugger | .jsxText | .metaProperty | .primitive .. | .regExp | .template _ | .unary .. | .unsupported => return primitive
 
 /-! ## Before it begins -/
 
-/-- The variables that are read before they are declared, with the first place where that happens. -/
+/-- The variables that are read before they are declared, with the first place where that happens. One can have its place before its declaration, and nobody reads it there. -/
 def hoisted (C : Context Op Ask) (f : Graph.Function Op Ask) : TreeMap Nat (Option Place) :=
   let use (m : TreeMap Nat (Option Place)) (x : Place) := if m[x.decl]? = some none then m.insert x.decl (some x) else m
   f.blocks.foldl (init := {}) fun m b =>
     let m := b.instrs.foldl (init := m) fun m i => match C.look i with
       | .declareContext kind x => if kind matches .hoistedConst | .hoistedLet | .hoistedFunction then m.insert x.decl none else m
-      | .storeContext _ _ y => use m y
+      | .storeContext kind x y => use (if kind ≠ .reassign && m[x.decl]? = some none then m.erase x.decl else use m x) y
       | _ => i.action.reads.foldl use m
     b.last.variables.foldl use m
 
@@ -586,14 +615,14 @@ def block (b : Graph.Block Op Ask) (start : Values) : M Op Ask Values := do
         discard (functionSite f (env.context.look i matches .function _))
         let inside ← inner f
         inside.effects.filterMapM fun
-          | .mutate _ false x _ => do
+          | .mutate how false x assignsCurrent => do
             if !inside.context.any (·.id = x.id) then return none
             let a ← v.kind x
-            return if a.kind = .frozen then some (Fx.mutateFrozen x (cannotChange x a)) else none
+            return if a.kind = .frozen then some (Fx.mutateFrozen x (cannotChange env.context x a (how = .plain && assignsCurrent))) else none
           | _ => return none
       | _ => pure []
     let ((), s) ← (sig.forM apply).run { values := v, out := early.toArray }
-    if s.values.vars[i.lvalue.id]? |>.isNone then throw s!"the instruction {i.id} gives {i.lvalue.id} no value"
+    if s.values.vars[i.lvalue.id]? |>.isNone then throw (Refusal.broken s!"the instruction {i.id} gives {i.lvalue.id} no value")
     v := s.values
     modify fun t => { t with done := { t.done with of := t.done.of.insert i.lvalue.id s.out.toList } }
   match b.last with
@@ -628,7 +657,7 @@ def go (f : Graph.Function Op Ask) : M Op Ask Unit := do
   let mut rounds := 0
   while !waiting.isEmpty do
     rounds := rounds + 1
-    if 100 < rounds then throw "it doesn't come to an end"
+    if 100 < rounds then throw (Refusal.broken "it doesn't come to an end")
     for b in f.blocks do
       let some now := waiting[b.id]? | continue
       waiting := waiting.erase b.id
@@ -646,7 +675,7 @@ end Effects
 open Effects in
 /-- What the instructions of `f` do, and what is known of the functions within it then. `isInner` says that `f` is within another function. -/
 def inferMutationAliasingEffects {Op Ask : Type} (config : Config) (C : Context Op Ask) (types : Types) (isInner : Bool) (next : Nat) (inners : Inners Op Ask) (f : Graph.Function Op Ask) :
-    Except String (Doings × Inners Op Ask × Nat) := do
+    Except Refusal (Doings × Inners Op Ask × Nat) := do
   let env : Env Op Ask := { config, types, context := C, isInner, hoisted := hoisted C f, frozenRests := frozenRests C types f }
   let ((), s) ← ((go f).run env).run { inners, next }
   return (s.done, s.inners, s.next)

@@ -37,7 +37,7 @@ def memoizeFbtAndMacroOperandsInSameScope {Op Ask : Type} (config : Config) (C :
       | some k => m.insert i.lvalue.id k
       | none => m
     match C.look i with
-    | .primitive (some text) => note (Macro.named? config text)
+    | .primitive (some text) _ => note (Macro.named? config text)
     | .loadGlobal b => note (Macro.named? config b.name)
     | .loadProperty x (.name n) => note (m[x.id]?.map (·.property n))
     | _ => m

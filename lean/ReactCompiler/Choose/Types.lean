@@ -1,4 +1,5 @@
 import ReactCompiler.Choose.Look
+import ReactCompiler.Complaint
 
 /-!
 # Types, and what a call does
@@ -50,13 +51,6 @@ inductive Change where
   | plain
   /-- And all that is in it. -/
   | transitive
-deriving DecidableEq, Repr, Inhabited
-
-/-- What the compiler has to say about a function, and where. -/
-structure Complaint where
-  reason : String
-  description : Option String := none
-  loc : Loc := {}
 deriving DecidableEq, Repr, Inhabited
 
 mutual
