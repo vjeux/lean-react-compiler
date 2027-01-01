@@ -398,7 +398,7 @@ def withArray (g : Gen String) (says : Bool := false) : Gen String := do
   let f ← block g
   let used := (namesIn f).filter fun (x, _) => vars.any (·.name == x)
   let isSure := used.all fun (x, _) => vars.any fun v => v.name == x && (!v.ty.isObject || ["items", "o", "things"].contains x)
-  let f ← if says && isSure && (← chance 50) then return ("() => { see(\"memo " ++ toString (← below 9) ++ "\");" ++ .ofList (f.toList.drop 7)) else pure f
+  let f ← if says && isSure && (← chance 50) then pure ("() => { see(\"memo " ++ toString (← below 9) ++ "\");" ++ .ofList (f.toList.drop 7)) else pure f
   let ds ← (used.map (·.1)).eraseDups.mapM fun x => do
     let paths := (used.filter (·.1 == x)).map (·.2)
     -- One property is enough when nothing else is used of it.
