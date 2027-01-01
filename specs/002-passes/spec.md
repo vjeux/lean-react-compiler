@@ -139,13 +139,13 @@ lake exe react-compiler-check original <output>
 
 One thing is different: what `pruneNonEscapingScopes` gives up stays in the tree as a `prunedScope`, since the check wants to know which instructions belong together also when nobody remembers them.
 
-**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,345 functions remember some of them, 2,225 blocks. 200 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on `props.a`, 98 of them will be left. What it refuses in the other 128, whatever the blocks are:
+**How many blocks are remembered.** `def ReactCompiler.Code.passes` runs all passes, from the graphs of `lower` to trees with blocks. `lake exe react-compiler-check blocks <directory>` does that for each function of some modules, asks the checks, and says why a block is refused. With the beginning of a file's name it prints the trees, too. Of 1,850 functions in the inputs of React Compiler's tests 1,473 get blocks, 2,672 in all. The check lets 1,365 functions remember some of them, 2,276 blocks. 203 of these run in every render, since they depend on all of `props` or on another object that is new each time. When a block can depend on `props.a`, 101 of them will be left. What it refuses in the other 108, whatever the blocks are:
 
-- a call of an unknown function with an object of another scope (50). Many of these objects were given to a hook or to JSX before, and nobody may change them then.
-- a change of an object that has one of another scope in it (46): `a.push(b); a.push(c)`, where `b` comes from a scope of its own.
-- the same with `a.map(f)`, where nothing is known of `f` (8).
+- a call of an unknown function with an object of another scope (57). Many of these objects were given to a hook or to JSX before, and nobody may change them then.
+- a change of an object of another scope (25).
+- a call of `a.map(f)` and the like with an object of another scope, where nothing is known of `f` (8).
 
-Of the blocks that it refuses, 127 are within another one that is remembered, which is no loss, 15 write a variable that is written elsewhere, too, and 16 make something that only `useRef` gets.
+Of the blocks that it refuses, 128 are within another one that is remembered, which is no loss, 15 write a variable that is written elsewhere, too, and 16 make something that only `useRef` gets.
 
 ### Code: single instructions, and both ends
 
@@ -209,7 +209,8 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 
 - `reads`: it only looks: `a.b`, globals. Its value was there before.
 - `computes`: its value is no object: literals, `a + b`, `typeof a`.
-- `makes`: it makes an object that has its operands in it: `[a]`, `{a}`.
+- `makes`: it makes an object that has its operands in it: `[a]`, `{a}`. What it gives is new.
+- `finds`: it gives something that one gets to from its operands, or something new that has them in it: `m.get(k)`, the iterator of `a`.
 - `closes`: it makes a function. When that captures an object of this render, it's taken for an object that has it in it, as with `makes`.
 - `shows`: it makes an element: JSX.
 - `stores`: it changes its first operand, and puts the others into it: `a.b = c`.
@@ -220,7 +221,7 @@ For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets t
 
 **What it refuses.**
 
-- An instruction that `stores` or `calls` and reaches an object of this render that another region made, or that was made in region 0. So whoever makes an object and whoever changes it have to be in the same scope, remembered or given up.
+- An instruction that `calls` and reaches an object of this render that another region made, or that was made in region 0. So whoever makes an object and whoever changes it have to be in the same scope, remembered or given up. The same goes for the first operand of one that `stores`. What that has in it can be of another region: `a.push(b); a.push(c)`.
 - In a block: an instruction that reaches an object of a region that isn't over when the block begins.
 - In a block: a hook. React knows the calls of hooks by their order, so none can be left out.
 - A block in a loop, or in another block that is remembered.

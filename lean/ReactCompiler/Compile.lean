@@ -241,7 +241,7 @@ def owner (cs : List Compiled) (f : Fn) : Option Compiled := cs.find? fun c => (
 /-- With these guides the check accepts all blocks of the program. -/
 def guides (cs : List Compiled) (f : Fn) : Blocks.Guide := match owner cs f with
   | some c => c.guide
-  | none => { reach := fun _ => [], holds := fun _ => [], home := fun _ => none }
+  | none => { has := fun _ => [], holds := fun _ => [], home := fun _ => none }
 
 theorem lookup_all (f : Fn) : ∀ cs : List Compiled, (all cs).lookup f = (owner cs f).bind fun c => c.functions.lookup f
   | [] => rfl

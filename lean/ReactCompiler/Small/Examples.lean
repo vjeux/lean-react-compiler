@@ -53,9 +53,10 @@ def usual : Op → Role
   | .get _ | .who | .ask => .reads
   | .lit _ | .is | .over => .computes
 
-/-- The guide of a small function: which regions one can reach from a variable, of which regions the objects of one can hold some, which variables belong to a block, and all regions. -/
-def knows (reach holds : List (Nat × List Nat)) (home : List (Nat × Nat)) (all : List Nat) : Guide where
-  reach x := (reach.lookup x).getD []
+/-- The guide of a small function: of which regions the objects in a variable can be, of which ones all are that one gets to from the objects of a region, which variables belong to a block,
+and all regions. -/
+def knows (has holds : List (Nat × List Nat)) (home : List (Nat × Nat)) (all : List Nat) : Guide where
+  has x := (has.lookup x).getD []
   holds b := if b = 1 then all else (holds.lookup b).getD []
   home x := home.lookup x
 
@@ -94,7 +95,7 @@ def user : Going := ⟨.run (.call 0) [], .empty⟩
 
 /-! ## What one can compute of them -/
 
-def rules : List Rule := [.looks, .quiet, .reads, .computes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
+def rules : List Rule := [.looks, .quiet, .reads, .computes, .makes, .given, .elements, .ended, .alone, .called, .order, .asks, .rest, .meets]
 
 theorem mem_rules (r : Rule) : r ∈ rules := by cases r <;> simp [rules]
 
@@ -260,6 +261,22 @@ def computes : Example where
 
 theorem computes_needed : Needs computes .computes := needs_of (by decide +kernel)
 
+/-- `f` looks as if it made something, but it gives back its operand. What comes after the block belongs together, and isn't remembered.
+```
+main: print(C(0)); print(C(0))
+C(x): a = cached([x], {0: x}); b = f(a); y = b[0]; b[0] = 1; return y
+f(a): return a
+``` -/
+def makes : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 .print [1]] ++ rendering 3 [0] ++ [set 4 .print [3]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], together 3 [set 2 (.call 2) [1], set 3 (.get 0) [2], set 4 (.lit .one) [], set 5 (.put 0) [2, 4]], ret 3],
+    fn [0] [ret 0]]
+  role | .call 2 => .makes | o => usual o
+  guide _ := knows [(1, [2]), (2, [3]), (3, [2, 3]), (5, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2)] [0, 1, 2, 3]
+  logs _ := [[.num .zero, .num .zero]]
+
+theorem makes_needed : Needs makes .makes := needs_of (by decide +kernel)
+
 /-- It changes an object that it has given to `useState`.
 ```
 main: print(C()); print(C())
@@ -390,6 +407,7 @@ theorem all_needed (r : Rule) : ∃ E, Needs E r := by
   | quiet => exact ⟨_, quiet_needed⟩
   | reads => exact ⟨_, reads_needed⟩
   | computes => exact ⟨_, computes_needed⟩
+  | makes => exact ⟨_, makes_needed⟩
   | given => exact ⟨_, given_needed⟩
   | elements => exact ⟨_, elements_needed⟩
   | ended => exact ⟨_, ended_needed⟩
@@ -591,6 +609,18 @@ def handler : Example where
   guide _ := knows [(1, [2]), (2, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3)] [0, 1, 2, 3]
   logs _ := [[.num .zero, .num .zero]]
 
+/-- An object that has one of another block in it is changed again. `b` is changed, and `a` isn't.
+```
+main: b = C(0); print(b[0][0]); b = C(0); print(b[0][0])
+C(x): a = cached([x], {0: x}); b = cached([a], { b = {}; b[0] = a; b[0] = a }); return b
+``` -/
+def nested : Example where
+  functions := [fn [] ([set 0 (.lit .zero) []] ++ rendering 1 [0] ++ [set 2 (.get 0) [1], set 3 (.get 0) [2], set 4 .print [3]] ++ rendering 5 [0] ++
+      [set 6 (.get 0) [5], set 7 (.get 0) [6], set 8 .print [7]]),
+    fn [0] [block 2 [0] [1] [set 1 .make [0]], block 3 [1] [2] [set 2 .make [1], set 3 (.put 0) [2, 1], set 4 (.put 0) [2, 1]], ret 2]]
+  guide _ := knows [(1, [2]), (2, [3]), (3, [2, 3]), (4, [2, 3])] [(2, [2]), (3, [2, 3])] [(1, 2), (2, 3), (3, 3), (4, 3)] [0, 1, 2, 3]
+  logs _ := [[.num .zero, .num .zero]]
+
 /-- It keeps all rules, and the check accepts it. -/
 theorem right_of {E : Example} (h : (E.keeps rules && E.checked && E.others) = true) :
     Kept E.program E.roleOf foot E.render E.react user ∧ Safe mem likeness user E.program (E.Remembered Eq) := by
@@ -608,6 +638,8 @@ theorem same_safe : Safe mem likeness user same.program (same.Remembered Eq) := 
 
 /-- spec 001 FR3: as it is written, it shows `true` and then `false`. -/
 theorem same_not_exact : ¬Exact likeness user same.program (same.Remembered Eq) := not_exact_of (logs := fun _ => [[.bool true, .bool false]]) (by decide +kernel)
+
+theorem nested_safe : Safe mem likeness user nested.program (nested.Remembered Eq) := (right_of (by decide +kernel)).2
 
 theorem handler_safe : Safe mem likeness user handler.program (handler.Remembered Eq) := (right_of (by decide +kernel)).2
 
