@@ -3,6 +3,7 @@ import ReactCompiler.Blocks.Propose
 import ReactCompiler.Choose.AnalyseFunctions
 import ReactCompiler.Choose.InferReactivePlaces
 import ReactCompiler.Choose.JavaScript
+import ReactCompiler.Choose.LoadBefore
 import ReactCompiler.Choose.MemoizeFbtAndMacroOperandsInSameScope
 import ReactCompiler.Choose.MergeReactiveScopesThatInvalidateTogether
 import ReactCompiler.Choose.PropagateScopeDependenciesHIR
@@ -163,14 +164,16 @@ def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Exc
 
 /-- The last passes, when the function remembers the blocks for which `keep` holds: all versions, the last one, and the guide for the check. What is within a scope that was given up belongs to
 that one when `alsoGiven`, or it's for itself. -/
-def withBlocks (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (keep : Nat → Bool) (alsoGiven : Bool) : List (Version Op Ask) × Tree.Function Op Ask × Blocks.Guide :=
+def withBlocks (named : Nat → Bool) (look : Action Op → Look) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) (keep : Nat → Bool) (alsoGiven : Bool) :
+    List (Version Op Ask) × Tree.Function Op Ask × Blocks.Guide :=
   let chosen := { t with body := dissolve alsoGiven false (giveUp (fun s => !keep s.id) t.body) }
-  let early := chosen.propagateEarlyReturns { ask := .truth, yes := .primitive (.boolean true), no := .primitive (.boolean false) }
+  let before := { chosen with body := loadBefore look chosen.body }
+  let early := before.propagateEarlyReturns { ask := .truth, yes := .primitive (.boolean true), no := .primitive (.boolean false) }
   let pruned := early.pruneUnusedLValues named
   let (taken, _) := pruned.extractScopeDeclarationsFromDestructuring (· matches .destructure _) pruned.nextVariable
   let stable := taken.stabilizeBlockIds
   let (done, guide) := Blocks.complete role stable
-  ([.tree "the blocks" chosen, .tree "propagateEarlyReturns" early, .tree "pruneUnusedLValues" pruned, .tree "extractScopeDeclarationsFromDestructuring" taken, .tree "stabilizeBlockIds" stable,
+  ([.tree "the blocks" chosen, .tree "loads before the blocks" before, .tree "propagateEarlyReturns" early, .tree "pruneUnusedLValues" pruned, .tree "extractScopeDeclarationsFromDestructuring" taken, .tree "stabilizeBlockIds" stable,
     .tree "what the blocks depend on" done], done, guide)
 
 /-- What comes out for a function that remembers some of its blocks. -/
@@ -181,11 +184,11 @@ structure Remembering where
   blocks : List Nat
 
 /-- As many of its blocks as the check accepts, from the first one to the last one. -/
-def remember (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) : Remembering :=
+def remember (named : Nat → Bool) (look : Action Op → Look) (role : Action Op → Rules.Role) (t : Tree.Function Op Ask) : Remembering :=
   let try_ (bs : List Nat) : Option Remembering := [true, false].findSome? fun alsoGiven =>
-    let (versions, tree, guide) := withBlocks named role t bs.contains alsoGiven
+    let (versions, tree, guide) := withBlocks named look role t bs.contains alsoGiven
     if Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
-  let plain : Remembering := let (versions, tree, guide) := withBlocks named role t (fun _ => false) true; { versions, tree, guide, blocks := [] }
+  let plain : Remembering := let (versions, tree, guide) := withBlocks named look role t (fun _ => false) true; { versions, tree, guide, blocks := [] }
   ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) plain
 
 /-! ## The whole compiler, between the graphs and the trees -/
@@ -214,7 +217,7 @@ def compile (config : Config) (names : Nat → Option String) (fs : Graphs) : Ex
   let p ← passes config names fs
   let (main, _) :: _ := fs | throw "there is no function"
   let some t := p.trees.lookup main | throw "there is no function"
-  accept fs p main (remember (fun d => (names d).isSome) p.role t)
+  accept fs p main (remember (fun d => (names d).isSome) p.look p.role t)
 
 /-! ## What comes out is safe -/
 

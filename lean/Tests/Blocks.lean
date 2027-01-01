@@ -101,7 +101,7 @@ def refusalOf (p : Passed) (t : Tree.Function Op Ask) (G : Guide) : Option (List
 
 /-- The same when only the blocks are remembered for which `q` holds. -/
 def refusal (named : Nat → Bool) (p : Passed) (q : Nat → Bool) (t : Tree.Function Op Ask) : Option (List String) :=
-  let why (alsoGiven : Bool) : Option (List String) := let (_, t, G) := withBlocks named p.role t q alsoGiven; refusalOf p t G
+  let why (alsoGiven : Bool) : Option (List String) := let (_, t, G) := withBlocks named p.look p.role t q alsoGiven; refusalOf p t G
   (why true).bind fun w => (why false).map fun _ => w
 
 /-! ## Blocks that run in every render -/
@@ -177,7 +177,7 @@ def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Boo
   | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {e}"] }
   | .ok p =>
     let some t := p.trees.lookup l.main | return
-    let r := remember named p.role t
+    let r := remember named p.look p.role t
     if let .error why := accept fs p l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {why}"] }
     let ids := (stmtsBlocks t.body).map (·.1.id)
     if ids.isEmpty then return
