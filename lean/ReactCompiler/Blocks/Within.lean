@@ -28,7 +28,7 @@ structure Within (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (
   marks : ∀ {t}, mem.Has (x₀.1.world mem) t → κ t = κ₀ t ∨ κ t = none ∧ Settled P G role render F x₀ ns₀ t
   own : ∀ {t}, mem.Has (x₀.1.world mem) t → n.own t → n₀.own t
   since : n.since = n₀.since
-  sites : ∀ τ ∈ here :: sites, τ = σ ∨ τ ∈ old ∨ τ.block = false
+  sites : ∀ τ ∈ here :: sites, τ = σ ∨ τ ∈ old
   new : ∀ {t}, mem.New (x₀.1.world mem) w₁ t → n.own t ∧ (κ t = some σ.region ∨ κ t = some 1 ∨ κ t = none)
   has : ∀ {t}, mem.Has (x₀.1.world mem) t → mem.Has w₁ t
   rest : mem.rest w₁ = mem.rest (x₀.1.world mem)
@@ -57,17 +57,13 @@ theorem block_action {G : Guide} {role : Action M.Op → Role} {here : Site} {bl
 
 /-- Code in a block is at the site of the block. -/
 theorem within_site {s : Scope M.Ask} {rest : List (Stmt M.Op M.Ask)} {around pre : List (Frame M.Op M.Ask)} {here σ : Site} {sites old : List Site} (hr : σ.region = s.id)
-    (h : SiteIn here sites (pre ++ frames s rest around)) (hf : openBlocks pre = []) (hs : ∀ τ ∈ here :: sites, τ = σ ∨ τ ∈ old ∨ τ.block = false)
-    (ho : ∀ τ ∈ old, τ.region ≠ σ.region) : here = σ := by
+    (h : SiteIn here sites (pre ++ frames s rest around)) (hf : openBlocks pre = []) (hs : ∀ τ ∈ here :: sites, τ = σ ∨ τ ∈ old) (ho : ∀ τ ∈ old, τ.region ≠ σ.region) : here = σ := by
   have hb : openBlocks (pre ++ frames s rest around) = s :: openBlocks around := by
     have : openBlocks (pre ++ frames s rest around) = openBlocks pre ++ openBlocks (frames s rest around) := List.filterMap_append
     rw [this, hf]; rfl
   unfold SiteIn at h
   rw [hb] at h
-  rcases hs here List.mem_cons_self with h' | h' | h'
-  · exact h'
-  · exact absurd (h.2.1.trans hr.symm) (ho _ h')
-  · rw [h.1] at h'; cases h'
+  exact (hs here List.mem_cons_self).resolve_right fun h' => ho _ h' (h.2.1.trans hr.symm)
 
 theorem done_now {role : M.Fn → At M → Role} {n : Note mem (Tree.form M)} {x : State (F := Tree.form M) mem} {p : At M} {vs : List M.Value} {y : State (F := Tree.form M) mem}
     (hn : n.now = some (p, vs, y)) (hr : (role n.fn p).isHook = false) : n.done role x = { n with now := none, own := with_ mem n.own (y.1.world mem) (x.1.world mem) } := by
@@ -86,21 +82,18 @@ theorem within_step (hG : ∀ b ∈ regionIds (P f), b ∈ (G f).holds 1) {x₀ 
     {n₀ : Note mem (Tree.form M)} {σ : Site} {old : List Site} (ho : Opens P G role render F f x₀ ns₀ κ₀ σ old) {s : Scope M.Ask} (hσ : σ.region = s.id)
     {rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {κ κ' : Marks mem} {n n' : Note mem (Tree.form M)} {here here' : Site} {sites sites' : List Site}
     {x x' : State (F := Tree.form M) mem} (h : Within P G role render F x₀ ns₀ κ₀ n₀ σ old κ n here sites (n.last x))
-    {now : Tree.Now M} {pre : List (Frame M.Op M.Ask)} {v : Vars M} (hfree : FreeAt (.inside now pre v))
+    {now : Tree.Now M} {pre : List (Frame M.Op M.Ask)} {v : Vars M} (hfree : FreeAt (.inside now pre v)) (hsite : SiteIn here sites (pre ++ frames s rest around))
     (ht : Turned P G role render κ here sites n f (.inside now (pre ++ frames s rest around) v) x x' κ' n')
     (hn : Near (.inside now (pre ++ frames s rest around) v) here sites here' sites') : Within P G role render F x₀ ns₀ κ₀ n₀ σ old κ' n' here' sites' (n'.last x') := by
-  have hsites : ∀ τ ∈ here' :: sites', τ = σ ∨ τ ∈ old ∨ τ.block = false := fun τ hτ => by
-    rcases hn (fun s' body rest' around' v' e => by
+  have hhere : here = σ := within_site hσ hsite hfree.2.1 h.sites ho.old
+  subst hhere
+  have hsites : ∀ τ ∈ here' :: sites', τ = here ∨ τ ∈ old := fun τ hτ => h.sites τ (hn (fun s' body rest' around' v' e => by
       cases e
       have := hfree.1
-      cases this) τ hτ with h' | h'
-    · exact h.sites τ h'
-    · exact .inr (.inr h')
+      cases this) ho.block τ hτ)
   cases ht with
   | same hl => rw [hl]; exact ⟨h.marks, h.own, h.since, hsites, h.new, h.has, h.rest⟩
   | @ended vs op y w₀ w' top hr hnow hy hw hhas hrest =>
-    have hhere : here = σ := within_site hσ top.seen.1.2.2 hfree.2.1 h.sites ho.old
-    subst hhere
     have hlast : n.last x = w₀ := by simp only [Note.last, hnow]; exact hy
     rw [hlast] at h
     obtain ⟨args, k, targets, around', v', hp, hread⟩ := runs_place hr
@@ -216,7 +209,7 @@ theorem running_next {c c' : Conf (Tree.form M)} {x : State (F := Tree.form M) m
   refine ⟨d', _, hd, hr, hp, ?_⟩
   rcases stands_writes hF K hcheck h.right.told h.right.layered h.right.whole hf hst (.inl hd) (right_leaves hF K hcheck h.right (.inl hd)) with ⟨κ', here', sites', n', p', hst', ⟨ht, hn⟩, _⟩ | ⟨hlt, _⟩
   · obtain ⟨now, pre, v, rfl, hfree⟩ := plugged_place h.plugged hst
-    exact ⟨κ', here', sites', n', p', hst', within_step (check_holds hcheck hf).2.2.2.1 ho hσ hw hfree ht hn⟩
+    exact ⟨κ', here', sites', n', p', hst', within_step (check_holds hcheck hf).2.2.2.1 ho hσ hw hfree (stands_site hst) ht hn⟩
   · exact absurd (plugged_below hp) (Nat.not_le.2 hlt)
 
 theorem running_goes {k : Nat} {c e : Conf (Tree.form M)} (hs : Steps P k c e) (ha : Alive e) : ∀ {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))},
@@ -274,8 +267,8 @@ theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {aroun
       · rcases List.mem_cons.1 hτ with rfl | hτ
         · exact .inl rfl
         · rcases List.mem_cons.1 hτ with rfl | hτ
-          · exact .inr (.inl List.mem_cons_self)
-          · exact .inr (.inl hτ)
+          · exact .inr List.mem_cons_self
+          · exact .inr hτ
       · simp only [Note.last, htop.now] at ht; exact absurd ht.2 ht.1
       · simp only [Note.last, htop.now]; exact ht
       · simp only [Note.last, htop.now]; rfl

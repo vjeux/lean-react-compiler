@@ -38,9 +38,9 @@ inductive Turned (κ : Marks mem) (here : Site) (sites : List Site) (n : Note me
 
 end
 
-/-- Unless a block begins at `p`, all sites were there before, or are in no block. -/
+/-- In a block there are no new sites. -/
 def Near (p : At M) (here : Site) (sites : List Site) (here' : Site) (sites' : List Site) : Prop :=
-  (∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v) → ∀ σ ∈ here' :: sites', σ ∈ here :: sites ∨ σ.block = false
+  (∀ s body rest around v, p ≠ .inside (.stmts (.scope s body :: rest)) around v) → here.block = true → ∀ σ ∈ here' :: sites', σ ∈ here :: sites
 
 /-- The regions that aren't over. Code that has come to its end has no region any more. -/
 def leftRegions (here : Site) (sites : List Site) : At M → List Nat
@@ -113,19 +113,14 @@ theorem newSites_region {G : Guide} {role : Action M.Op → Role} {blocks all : 
   | _ => exact fun _ h => by cases h
 
 omit hF K hcheck in
-theorem newSites_block {here : Site} {now : Tree.Now M} : ∀ σ ∈ newSites here now, σ.block = false := by
+theorem newSites_block {here : Site} (hb : here.block = true) (now : Tree.Now M) : newSites here now = [] := by
   cases now with
   | stmts ss => cases ss with
-    | nil => exact fun _ h => by cases h
+    | nil => rfl
     | cons s rest => cases s with
-      | prunedScope s body =>
-        intro σ hσ
-        simp only [newSites] at hσ
-        split at hσ
-        · cases hσ
-        · cases List.mem_singleton.1 hσ; rfl
-      | _ => exact fun _ h => by cases h
-  | _ => exact fun _ h => by cases h
+      | prunedScope => simp only [newSites, hb, if_true]
+      | _ => rfl
+  | _ => rfl
 
 omit K in
 /-- A block of a render begins. Its site has the regions that aren't over then. -/
@@ -221,11 +216,19 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
             | _ => rfl
           rw [this]
           exact turn_ok (reached_allows hF κ w) hH h.seen h.code.2.1 hp hb'
-      refine build (hs.mono (fun _ _ h => h) fun c hc b hb => hc b (hturn.2.1.subset hb)) hturn.1 hr (fun b hb => ?_) fun _ σ hσ => (List.mem_append.1 (hsites σ hσ)).elim (fun h => .inr (newSites_block σ h)) .inl
+      refine build (hs.mono (fun _ _ h => h) fun c hc b hb => hc b (hturn.2.1.subset hb)) hturn.1 hr (fun b hb => ?_) fun _ hb σ hσ => by have := hsites σ hσ; rwa [newSites_block hb] at this
       obtain ⟨h₁, h₂⟩ := h.fresh b (hturn.2.1.subset hb)
       refine ⟨h₁, fun σ hσ => (List.mem_append.1 (hsites σ hσ)).elim (fun hσ e => newSites_region h.seen σ hσ ?_) (h₂ σ)⟩
       rw [e]
       exact List.mem_map.2 ⟨b, hturn.1.1.subset hb, rfl⟩
+
+omit hF K hcheck in
+/-- The site of the code that runs now. -/
+theorem stands_site {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} {k : Nat}
+    {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))} (h : Stands P G role render F κ here sites n f (.inside now around v) k x ns) : SiteIn here sites around := by
+  cases h with
+  | top h => exact h.seen.1.2.2
+  | works h => exact h.top.seen.1.2.2
 
 /-- While an instruction of a render runs, what a region has made that is over stays as it is. -/
 theorem work_settled {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
@@ -281,7 +284,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       rw [hafter] at hstep hnotes ⊢
       rw [hnotes]
       have hwork := work_begins hF h hp (fun hr t ho hreach => K.given (n := n) hT hf hp hr t ho hreach) hstep rfl
-      refine .inl ⟨κ, here, sites, _, p, .works hwork ⟨⟨[], ns, rfl, rfl⟩, ⟨[], o.calls, rfl, rfl, fun _ h => by cases h⟩, fun _ _ h => by cases h⟩ hb, ⟨.same (by simp only [Note.last, h.now]), fun _ _ => .inl⟩, fun t i hi ho _ => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
+      refine .inl ⟨κ, here, sites, _, p, .works hwork ⟨⟨[], ns, rfl, rfl⟩, ⟨[], o.calls, rfl, rfl, fun _ h => by cases h⟩, fun _ _ h => by cases h⟩ hb, ⟨.same (by simp only [Note.last, h.now]), fun _ _ _ h => h⟩, fun t i hi ho _ => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       show mem.cell (mem.world (M.start op vs w)) t = _
       rw [hF.world_start]; rfl
     | @returns _ _ e _ _ _ hp hb' =>
@@ -295,7 +298,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
   | @works op vs w₀ y above b _ _ h hi hb =>
     have hsettled := fun {t : mem.Ref} {i : Nat} (hi : κ t = some i) (ho : RegionOver here sites p i) (hl : i ∉ (G f).lent) => work_settled hF K hcheck hf h hi ho hl
     rcases work_goes hF K hT hf h hi hlay hs hk with ⟨above', h', hi'⟩ | ⟨rfl, g', e, w', hnow, hg', rfl, hE⟩
-    · refine .inl ⟨κ, here, sites, n, p, .works h' hi' hb, ⟨.same (m := n.now) (by simp only [Note.last, h.now]), fun _ _ => .inl⟩, fun t i hi ho hl => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
+    · refine .inl ⟨κ, here, sites, n, p, .works h' hi' hb, ⟨.same (m := n.now) (by simp only [Note.last, h.now]), fun _ _ _ h => h⟩, fun t i hi ho hl => ⟨?_, .inl ⟨hi, ho⟩⟩⟩
       exact (work_settled hF K hcheck hf h' hi ho hl).trans (hsettled hi ho hl).symm
     · -- the instruction has ended
       have hruns := h.runs
@@ -329,7 +332,7 @@ theorem stands_writes {x : State (F := Tree.form M) mem} {ns : List (Note mem (T
       simp only
       rw [hnotes]
       refine .inl ⟨_, here', sites', _, after p e, .top htop hb, ⟨.ended h.top h.runs h.now hyw rfl hE.has fun hh => (K.rest (hworks hh) rfl hg').trans (by rw [hyw]),
-        fun _ σ hσ => .inl (hsites σ hσ)⟩, fun t i hi ho hl => ?_⟩
+        fun _ _ => hsites⟩, fun t i hi ho hl => ?_⟩
       obtain ⟨h₁, h₂⟩ := marked_settled hF h.top h.runs hE.toWent hG hi (ho.place h.runs) hl
       exact ⟨h₁.trans (hsettled hi ho hl).symm, h₂.imp (fun h => ⟨h, ho.less fun c hc => by rw [left_runs hruns]; exact hr c (left_place c hc)⟩) fun h => Fixed.later h hafter⟩
 
