@@ -133,7 +133,7 @@ def Tree.Function.pruneUnusedLValues {Op Ask : Type} (named : Nat → Bool) (f :
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def pruneUnusedLValues (N : Known M) (named : M.Fn → Nat → Bool) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
+def pruneUnusedLValues (N : Knows M.Op M.Ask) (named : M.Fn → Nat → Bool) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) :=
   Tree.checked N P fun f t => t.pruneUnusedLValues (named f)
 
 /-- spec 002 FR1 -/

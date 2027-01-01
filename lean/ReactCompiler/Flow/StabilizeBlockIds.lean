@@ -113,7 +113,7 @@ def Tree.Function.stabilizeBlockIds {Op Ask : Type} (f : Tree.Function Op Ask) :
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def stabilizeBlockIds (N : Known M) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) := Tree.checked N P fun _ f => f.stabilizeBlockIds
+def stabilizeBlockIds (N : Knows M.Op M.Ask) (P : Program ((Graph.form M).either (Tree.form M))) : Program ((Graph.form M).either (Tree.form M)) := Tree.checked N P fun _ f => f.stabilizeBlockIds
 
 /-- spec 002 FR1 -/
 theorem StabilizeBlockIds.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program ((Graph.form M).either (Tree.form M))) :

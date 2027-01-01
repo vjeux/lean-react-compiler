@@ -1,10 +1,5 @@
 import Tests.Fixtures
-import ReactCompiler.Flow.PruneMaybeThrows
-import ReactCompiler.Flow.ConstantPropagation
-import ReactCompiler.Flow.DeadCodeElimination
-import ReactCompiler.Flow.PruneUnusedLabelsHIR
-import ReactCompiler.Flow.BuildReactiveFunction
-import ReactCompiler.Flow.PruneUnusedLabels
+import ReactCompiler.Compile
 import ReactCompiler.Flow.Assert
 
 /-!
@@ -18,43 +13,7 @@ namespace Tests.Passes
 
 open Facts.Syntax
 open ReactCompiler ReactCompiler.Code
-
-/-- The instructions without what they do, since only the algorithms are tried here. -/
-@[reducible] def M : Meaning where
-  Op := Op
-  Value := Unit
-  World := Unit
-  Going := Unit
-  Choice := Unit
-  Fn := Fn
-  Ask := Ask
-  answer _ _ := true
-  undefined := ()
-  parts _ := []
-  start _ _ _ := ()
-  step _ := .stops
-  back _ _ _ := ()
-
-def known : Known M where
-  Const := Primitive
-  value _ := ()
-  undefined := .undefined
-  gives o _ := match o with
-    | .primitive p => some p
-    | _ => none
-  idle o := o matches .primitive _ | .array _ | .object _ | .function .. | .objectMethod ..
-  calm o := o matches .primitive _ | .array _ | .object _ | .function .. | .objectMethod ..
-  answer
-    | .always, _ => some true
-    | .present, .undefined | .present, .null => some false
-    | .present, _ => some true
-    | _, _ => none
-  turns _ _ := none
-  literal p := some (.primitive p)
-
-def nested : Op → Option Fn
-  | .function f _ | .objectMethod f _ => some f
-  | _ => none
+open ReactCompiler.Code.Passes (nested)
 
 abbrev Functions := Family Fn Op Ask
 
@@ -62,13 +21,13 @@ def each (g : Graph.Function Op Ask → Graph.Function Op Ask) (fs : Functions) 
 
 /-- Each with its name, and whether it can leave out instructions. `named` says which variables have a name in the source. -/
 def graphs (named : Nat → Bool) : List (String × Bool × (Functions → Functions)) := [
-  ("pruneMaybeThrows", false, each (·.pruneMaybeThrows known.calm)),
+  ("pruneMaybeThrows", false, each (·.pruneMaybeThrows knows.calm)),
   ("mergeConsecutiveBlocks", false, each (·.mergeConsecutiveBlocks)),
   ("enterSSA", false, Family.enterSSA nested),
   ("eliminateRedundantPhi", false, Family.eliminateRedundantPhi nested),
-  ("constantPropagation", false, Family.constantPropagation known nested),
-  ("deadCodeElimination", true, each (·.deadCodeElimination known.idle named)),
-  ("pruneMaybeThrows again", false, each (·.pruneMaybeThrows known.calm)),
+  ("constantPropagation", false, Family.constantPropagation knows nested),
+  ("deadCodeElimination", true, each (·.deadCodeElimination knows.idle named)),
+  ("pruneMaybeThrows again", false, each (·.pruneMaybeThrows knows.calm)),
   ("pruneUnusedLabelsHIR", false, each (·.pruneUnusedLabelsHIR))]
 
 structure Count where
@@ -96,7 +55,7 @@ def all (name : String) (l : Lowered) : Counts Unit := do
     let mut out := []
     for (f, old) in fs do
       let g := (new.lookup f).getD old
-      let agrees := Graph.agrees known drops old g
+      let agrees := Graph.agrees knows drops old g
       note pass name (if agrees && g.isWellFormed isNamed then some (old != g) else none)
       out := (f, if agrees then g else old) :: out
     fs := out.reverse
@@ -104,9 +63,9 @@ def all (name : String) (l : Lowered) : Counts Unit := do
     match g.buildReactiveFunction named with
     | .error why => note "buildReactiveFunction" s!"{name}: {why}" none
     | .ok t =>
-      let agrees := Tree.agreesWith known g t && t.isWellFormed
+      let agrees := Tree.agreesWith knows g t && t.isWellFormed
       note "buildReactiveFunction" name (if agrees then some true else none)
-      if agrees then note "pruneUnusedLabels" name (if Tree.agrees known t t.pruneUnusedLabels then some (t != t.pruneUnusedLabels) else none)
+      if agrees then note "pruneUnusedLabels" name (if Tree.agrees knows t t.pruneUnusedLabels then some (t != t.pruneUnusedLabels) else none)
 
 def main (dir : String) : IO UInt32 := do
   let mut counts : List Count := []

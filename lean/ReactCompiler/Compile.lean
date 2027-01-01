@@ -50,16 +50,8 @@ structure Passed where
   /-- What each instruction is for the passes that choose the blocks. -/
   look : Action Op → Look
   types : Types
-
-/-- What each instruction of the outermost function is for the rules of React. -/
-def Passed.role (p : Passed) (a : Action Op) : Rules.Role := (p.look a).role p.types
-
-/-- What is known of the instructions, without what they mean. -/
-structure Facts where
-  /-- What they give for constants, and how `o["k"]` becomes `o.k`. -/
-  known : (Graphs → Graphs)
-  idle : Op → Bool
-  calm : Op → Bool
+  /-- What each instruction is for the rules of React, in all versions. -/
+  role : Action Op → Rules.Role
 
 namespace Passes
 
@@ -87,30 +79,35 @@ def nested : Op → Option Fn
 /-- A number that no variable has. -/
 def next (fs : Graphs) : Nat := fs.foldl (fun n (_, f) => (f.returns :: f.places).foldl (fun n x => max n (max x.id x.decl + 1)) n) 0
 
+/-- The types by the variables of the source. The operands of an instruction that runs are variables that are written once, so there is one type for each of them. -/
+def declared (types : Types) (fs : Graphs) : Types := { types with of := fs.foldl (init := {}) fun of (_, f) => f.places.foldl (init := of) fun of x => match types.of[x.id]? with
+  | some t => of.insert x.decl t
+  | none => of }
+
 end Passes
 
 open Passes in
-/-- `named` says which variables have a name in the source. The passes that choose the blocks look at the outermost function only, since the others are made anew with it. -/
-def passes (config : Config) (names : Nat → Option String) (facts : Facts) (fs : Graphs) : Except String Passed := do
+/-- `names` are those of the variables in the source. The passes that choose the blocks look at the outermost function only, since the others are made anew with it. -/
+def passes (config : Config) (names : Nat → Option String) (fs : Graphs) : Except String Passed := do
   let named (d : Nat) : Bool := (names d).isSome
   let (main, _) :: _ := fs | throw "there is no function"
   let start : State := { graphs := fs, versions := fs.map fun (n, _) => (n, []) }
   let run : M Passed := do
-    all "pruneMaybeThrows" (each (·.pruneMaybeThrows facts.calm))
+    all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
     all "mergeConsecutiveBlocks" (each (·.mergeConsecutiveBlocks))
     all "enterSSA" (Family.enterSSA nested)
     all "eliminateRedundantPhi" (Family.eliminateRedundantPhi nested)
-    all "constantPropagation" facts.known
+    all "constantPropagation" (Family.constantPropagation knows nested)
     -- what is known of the values
     let fs := (← get).graphs
     let some f := fs.lookup main | throw "there is no function"
     let sources := Sources.of (fs.map Prod.snd)
-    let C : Context Op Ask := { look := sources.look, function := fun n => fs.lookup n, name := names, idle := facts.idle }
+    let C : Context Op Ask := { look := sources.look, function := fun n => fs.lookup n, name := names, idle := knows.idle }
     let types ← inferTypes config C (next fs) f
     let (inners, n) ← analyseFunctions config C types f {} (next fs)
     let (doings, inners, _) ← inferMutationAliasingEffects config C types false n inners f
-    all "deadCodeElimination" (each (·.deadCodeElimination facts.idle named)) true
-    all "pruneMaybeThrows" (each (·.pruneMaybeThrows facts.calm))
+    all "deadCodeElimination" (each (·.deadCodeElimination knows.idle named)) true
+    all "pruneMaybeThrows" (each (·.pruneMaybeThrows knows.calm))
     let some f := (← get).graphs.lookup main | throw "there is no function"
     let (f, ranges, _) ← inferMutationAliasingRanges C types inners false doings {} f
     let reactive := inferReactivePlaces C types inners ranges f
@@ -153,7 +150,9 @@ def passes (config : Config) (names : Nat → Option String) (facts : Facts) (fs
       let t := mergeReactiveScopesThatInvalidateTogether C types t
       (n, pruneAlwaysInvalidatingScopes C t)
     made "pruneAlwaysInvalidatingScopes" (trees.filter (·.1 = main))
-    return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look := fun a => sources.look { lvalue := default, action := a }, types }
+    let look (a : Action Op) : Look := sources.look { lvalue := default, action := a }
+    let types' := declared types fs
+    return { versions := (← get).versions.map fun (n, vs) => (n, vs.reverse), trees, look, types, role := fun a => (look (a.mapReads fun x => { x with id := x.decl })).role types' }
   return (← run.run start).1
 
 /-! ## The blocks that are remembered -/
@@ -184,6 +183,34 @@ def remember (named : Nat → Bool) (role : Action Op → Rules.Role) (t : Tree.
     if Blocks.check role guide tree then some { versions, tree, guide, blocks := bs } else none
   let plain : Remembering := let (versions, tree, guide) := withBlocks named role t (fun _ => false) true; { versions, tree, guide, blocks := [] }
   ((Blocks.stmtsBlocks t.body).map (·.1.id)).foldl (fun r b => (try_ (b :: r.blocks)).getD r) plain
+
+/-! ## The whole compiler, between the graphs and the trees -/
+
+/-- A function that was compiled, with those within it: for each of them the graph that it was and the tree that it is now. When the outermost one has blocks, the check accepts them with
+this guide. The others have none. -/
+structure Compiled where
+  main : Fn
+  functions : List (Fn × Done knows)
+  guide : Blocks.Guide
+  accepted : ∀ p ∈ functions, Blocks.stmtsBlocks p.2.tree.body = [] ∨ p.1 = main ∧ Blocks.check p.2.role guide p.2.tree = true
+
+/-- What the passes made of `fs`, a function and those within it, and the blocks that it can remember, when all of that passes the checks. -/
+def accept (fs : Graphs) (p : Passed) (main : Fn) (r : Remembering) : Except String Compiled := do
+  let functions ← fs.mapM fun (f, g) => do
+    let some vs := p.versions.lookup f | throw "there is no function"
+    let vs := if f = main then vs ++ r.versions else vs
+    let some d := finish knows p.role g vs | throw s!"{((Version.graph "" false g).refused knows p.role vs).getD ""} has changed what the function does"
+    return (f, d)
+  if h : ∀ p ∈ functions, Blocks.stmtsBlocks p.2.tree.body = [] ∨ p.1 = main ∧ Blocks.check p.2.role r.guide p.2.tree = true then
+    return { main, functions, guide := r.guide, accepted := h }
+  else throw "its blocks don't pass the check"
+
+/-- The outermost function is the first one of `fs`. When a function within it can't be compiled, it stays as it is in the source, too: the two are one text. -/
+def compile (config : Config) (names : Nat → Option String) (fs : Graphs) : Except String Compiled := do
+  let p ← passes config names fs
+  let (main, _) :: _ := fs | throw "there is no function"
+  let some t := p.trees.lookup main | throw "there is no function"
+  accept fs p main (remember (fun d => (names d).isSome) p.role t)
 
 end Code
 

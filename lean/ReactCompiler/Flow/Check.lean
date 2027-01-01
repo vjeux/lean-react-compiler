@@ -1,5 +1,6 @@
 import Std.Data.TreeMap
 import ReactCompiler.Flow.Draw
+import ReactCompiler.Flow.Rules
 
 /-!
 # A check that two functions do the same
@@ -10,9 +11,14 @@ is compared with what it got, here, and `Plan.simulates` says that two functions
 The check goes through both charts at once and notes what it knows of their variables: which one of the first function has the same value as which one of the second, and which ones are
 constants. Where ways come together it arrives at an *entry*: two points with what is known there, on whatever way a run got there. The entries and the order of the steps come from a search
 that nobody has to trust (`ReactCompiler.Flow.Search`).
+
+It can also be told what each instruction is for the rules of React. Then it sees that two instructions that go together are the same thing for React, that no hook is left out, and that an
+instruction that only the second function has computes a value and nothing more.
 -/
 
 namespace ReactCompiler
+
+open Rules (Role)
 
 variable {M : Meaning}
 
@@ -25,27 +31,33 @@ inductive Fits {C V : Type} (value : C → V) : List (Option C) → List V → P
 /-- Those with these numbers. -/
 def picks {α : Type} (keep : List Nat) (xs : List α) : List α := keep.filterMap (xs[·]?)
 
-/-- What the passes may know of single instructions. `Code` says it for those of JavaScript, and `Known.nothing` knows nothing. -/
-structure Known (M : Meaning) where
+/-- What the passes may know of single instructions. `Code` says it for those of JavaScript, and `Known.nothing` knows nothing. There are no values in it, so that the passes and the check
+can run without a meaning. -/
+structure Knows (Op Ask : Type) where
   /-- Values that a program can write down. -/
   Const : Type
   [eq : DecidableEq Const]
-  value : Const → M.Value
   undefined : Const
   /-- What an instruction gives when some of its operands are constants. -/
-  gives : M.Op → List (Option Const) → Option Const
+  gives : Op → List (Option Const) → Option Const
   /-- An instruction that can be left out. -/
-  idle : M.Op → Bool
+  idle : Op → Bool
   /-- An instruction that never throws. -/
-  calm : M.Op → Bool
+  calm : Op → Bool
   /-- The answer for a constant. -/
-  answer : M.Ask → Const → Option Bool
+  answer : Ask → Const → Option Bool
   /-- Another instruction that does the same when some of the operands are constants, and the numbers of the operands that it has. -/
-  turns : M.Op → List (Option Const) → Option (M.Op × List Nat)
+  turns : Op → List (Option Const) → Option (Op × List Nat)
   /-- The instruction that gives a constant. What it gives is looked up in `gives`. -/
-  literal : Const → Option M.Op := fun _ => none
+  literal : Const → Option Op := fun _ => none
 
-attribute [instance] Known.eq
+attribute [instance] Knows.eq
+
+/-- The same with the value of each constant. -/
+structure Known (M : Meaning) extends Knows M.Op M.Ask where
+  value : Const → M.Value
+
+instance : Coe (Known M) (Knows M.Op M.Ask) := ⟨Known.toKnows⟩
 
 /-- Nothing is known but that *undefined* is a value. -/
 def Known.nothing (M : Meaning) : Known M where
@@ -291,10 +303,10 @@ theorem Holds.related (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Na
     exact h.alike hN hx hy hv
   · cases hr
 
-def Facts.relatedSource (F : Facts N.Const) (s t : Chart.Source) : Bool := match source N.undefined F.left s, t with
+def Facts.relatedSource {C : Type} [DecidableEq C] (un : C) (F : Facts C) (s t : Chart.Source) : Bool := match source un F.left s, t with
   | some .nothing, _ => true
   | some k, .var y => F.right[y]? = some k
-  | some k, .undefined => k = .const N.undefined
+  | some k, .undefined => k = .const un
   | _, _ => false
 
 theorem Holds.source (hN : N.Lawful K) (h : Holds L N m F vars vars') {s : Chart.Source} {v : M.Value} (hv : s.get vars = some v) :
@@ -304,7 +316,7 @@ theorem Holds.source (hN : N.Lawful K) (h : Holds L N m F vars vars') {s : Chart
   | undefined => cases hv; exact ⟨fun c hc => by cases hc; exact hN.undefined.symm, nofun⟩
   | nothing => cases hv
 
-theorem Holds.relatedSource (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Chart.Source} (hr : F.relatedSource x y = true) {v : M.Value} (hv : x.get vars = some v) :
+theorem Holds.relatedSource (hN : N.Lawful K) (h : Holds L N m F vars vars') {x y : Chart.Source} (hr : F.relatedSource N.undefined x y = true) {v : M.Value} (hv : x.get vars = some v) :
     ∃ w, y.get vars' = some w ∧ L.value m v w := by
   have hs := h.source hN hv
   simp only [Facts.relatedSource] at hr
@@ -698,10 +710,10 @@ theorem read_picks {vars : Vars M} {xs : List Nat} {vs : List M.Value} (h : vars
 /-! ## The check -/
 
 /-- Two points, and what is known there. -/
-structure State (N : Known M) (P Q : Type) where
+structure State (C P Q : Type) where
   left : P
   right : Q
-  facts : Facts N.Const
+  facts : Facts C
 
 /-- Who goes on. -/
 inductive Step where
@@ -709,24 +721,24 @@ inductive Step where
   /-- This was seen before: it's the entry with this number. -/
   | arrive (entry : Nat)
 
-/-- The two instructions do the same. -/
-def Facts.fits [DecidableEq M.Op] (F : Facts N.Const) (op : M.Op) (args : List Nat) (op' : M.Op) (args' : List Nat) : Bool :=
-  (op = op' && F.relatedAll args args') || match N.turns op (args.map F.leftConst) with
-    | some (op'', keep) => op'' = op' && F.relatedAll (picks keep args) args'
+/-- The two instructions do the same. `exact` says that they have to be the same one. Another one has the same first operand. -/
+def Facts.fits {Op Ask : Type} [DecidableEq Op] (N : Knows Op Ask) (F : Facts N.Const) (exact : Bool) (op : Op) (args : List Nat) (op' : Op) (args' : List Nat) : Bool :=
+  (op = op' && F.relatedAll args args') || !exact && match N.turns op (args.map F.leftConst) with
+    | some (op'', keep) => op'' = op' && keep.head? = some 0 && F.relatedAll (picks keep args) args'
     | none => false
 
 section
-variable {P Q : Type}
+variable {Op Ask P Q : Type}
 
 /-- Both go along their arrows. -/
-def State.follow (F : Facts N.Const) (e : Chart.Edge P) (e' : Chart.Edge Q) : State N P Q := ⟨e.to, e'.to, (F.goLeft N.undefined e.moves).goRight N.undefined e'.moves⟩
+def State.follow {C : Type} (un : C) (F : Facts C) (e : Chart.Edge P) (e' : Chart.Edge Q) : State C P Q := ⟨e.to, e'.to, (F.goLeft un e.moves).goRight un e'.moves⟩
 
-variable [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q)
-variable (entries : Array (State N P Q)) (next : Bool → Bool → State N P Q → Step)
+variable (N : Knows Op Ask) [DecidableEq P] [DecidableEq Q] [DecidableEq Op] [DecidableEq Ask] (c : Chart Op Ask P) (d : Chart Op Ask Q) (role : P → Role) (role' : Q → Role)
+variable (entries : Array (State N.Const P Q)) (next : Bool → Bool → State N.Const P Q → Step)
 
 /-- Goes on from two points to the next entries on all ways, and looks whether both do the same. `turned` and `moved` say whether the first and the second one have done something since the
 last entry: both have to, or they could go on for ever while the other one waits. -/
-def check : Nat → (turned moved : Bool) → State N P Q → Bool
+def check : Nat → (turned moved : Bool) → State N.Const P Q → Bool
   | 0, _, _, _ => false
   | n + 1, turned, moved, s => match next turned moved s with
     | .arrive i => turned && moved && match entries[i]? with
@@ -739,7 +751,7 @@ def check : Nat → (turned moved : Bool) → State N P Q → Bool
         | some true => check n true moved ⟨yes.to, s.right, s.facts.goLeft N.undefined yes.moves⟩
         | some false => check n true moved ⟨no.to, s.right, s.facts.goLeft N.undefined no.moves⟩
         | none => false
-      | .runs op args x xs next _ => match N.gives op (args.map s.facts.leftConst) with
+      | .runs op args x xs next _ => !(role s.left).isHook && match N.gives op (args.map s.facts.leftConst) with
         | some v => xs.isEmpty && check n true moved ⟨next, s.right, { s.facts with left := s.facts.left.insert x (.const v) }⟩
         | none => N.idle op && check n true moved ⟨next, s.right, { s.facts with left := forget s.facts.left (x :: xs) }⟩
       | _ => false
@@ -749,25 +761,26 @@ def check : Nat → (turned moved : Bool) → State N P Q → Bool
         | some true => check n turned true ⟨s.left, yes.to, s.facts.goRight N.undefined yes.moves⟩
         | some false => check n turned true ⟨s.left, no.to, s.facts.goRight N.undefined no.moves⟩
         | none => false
-      | .runs op args y ys next _ => match N.gives op (args.map s.facts.rightConst) with
+      | .runs op args y ys next _ => role' s.right = .computes && match N.gives op (args.map s.facts.rightConst) with
         | some v => args.all (fun y => (s.facts.rightConst y).isSome) && ys.isEmpty && check n turned true ⟨s.left, next, { s.facts with right := s.facts.right.insert y (.const v) }⟩
         | none => false
       | _ => false
     | .both => match c.act s.left, d.act s.right with
       | .stops, _ => true
-      | .returns x, .returns y => s.facts.relatedSource x y
+      | .returns x, .returns y => s.facts.relatedSource N.undefined x y
       | .throws x, .throws y => s.facts.related x y
-      | .goes e, .goes e' => check n true true (.follow s.facts e e')
+      | .goes e, .goes e' => check n true true (.follow N.undefined s.facts e e')
       | .asks ask x yes no, .asks ask' y yes' no' =>
-        ask = ask' && s.facts.related x y && check n true true (.follow s.facts yes yes') && check n true true (.follow s.facts no no')
+        ask = ask' && s.facts.related x y && check n true true (.follow N.undefined s.facts yes yes') && check n true true (.follow N.undefined s.facts no no')
       | .picks ask x arms otherwise, .picks ask' y arms' otherwise' =>
         ask = ask' && s.facts.related x y && arms.length = arms'.length &&
-          (arms.zip arms').all (fun (a, b) => s.facts.related a.1 b.1 && check n true true (.follow s.facts a.2 b.2)) && check n true true (.follow s.facts otherwise otherwise')
+          (arms.zip arms').all (fun (a, b) => s.facts.related a.1 b.1 && check n true true (.follow N.undefined s.facts a.2 b.2)) &&
+            check n true true (.follow N.undefined s.facts otherwise otherwise')
       | .runs op args x xs next caught, .runs op' args' y ys next' caught' =>
-        s.facts.fits op args op' args' && xs.length = ys.length && (x :: xs).Nodup && (y :: ys).Nodup &&
+        role s.left = role' s.right && s.facts.fits N (role s.left).isHook op args op' args' && xs.length = ys.length && (x :: xs).Nodup && (y :: ys).Nodup &&
           check n true true ⟨next, next', s.facts.wrote (x :: xs) (y :: ys)⟩ && (N.calm op || match caught, caught' with
             | none, none => true
-            | some (x, e), some (y, e') => check n true true (.follow (s.facts.wrote x.toList y.toList) e e')
+            | some (x, e), some (y, e') => check n true true (.follow N.undefined (s.facts.wrote x.toList y.toList) e e')
             | _, _ => false)
       | _, _ => false
 
@@ -779,26 +792,46 @@ section
 variable {P Q : Type}
 
 theorem Holds.follow (hN : N.Lawful K) (h : Holds L N m F vars vars') (e : Chart.Edge P) (e' : Chart.Edge Q) :
-    Holds L N m (State.follow F e e').facts (Chart.move e.moves vars) (Chart.move e'.moves vars') := (h.goLeft hN e.moves).goRight hN e'.moves
+    Holds L N m (State.follow N.undefined F e e').facts (Chart.move e.moves vars) (Chart.move e'.moves vars') := (h.goLeft hN e.moves).goRight hN e'.moves
 
-theorem Holds.fitting [DecidableEq M.Op] (hL : L.Lawful) (hN : N.Lawful K) (h : Holds L N m F vars vars') {op op' : M.Op} {args args' : List Nat}
-    (hf : F.fits op args op' args' = true) {vs : List M.Value} (hv : vars.read args = some vs) {u w : M.World} {o o' : Past mem} (hw : K.World m u w o o') :
-    ∃ ws n g k g', vars'.read args' = some ws ∧ L.later m n ∧ Path o (M.start op vs u) g ∧ Nexts k (M.start op' ws w) g' ∧ K.Going n g g' o o' := by
-  simp only [Facts.fits, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hf
+/-- What the check sees of the instructions is enough for `J`. -/
+structure Enough (L : Likeness M) (N : Known M) (role : P → Role) (role' : Q → Role) (J : Pairing (Chart.form M P) (Chart.form M Q)) : Prop where
+  gives : ∀ {p vars op cs c vs}, (role p).isHook = false → N.gives op cs = some c → Fits N.value cs vs → J.left (.inside p vars) op vs
+  idle : ∀ {p vars op vs u k g v u'}, (role p).isHook = false → N.idle op = true → Nexts k (M.start op vs u) g → M.step g = .ends (.value v) u' → J.left (.inside p vars) op vs
+  computes : ∀ {q vars op cs c vs}, role' q = .computes → N.gives op cs = some c → Fits N.value cs vs → J.right (.inside q vars) op vs
+  same : ∀ {m p q vars vars' op vs ws}, role p = role' q → Pairs (L.value m) vs ws → J.both (.inside p vars) op vs (.inside q vars') op ws
+  turns : ∀ {m p q vars vars' op cs op' keep vs ws}, role p = role' q → (role p).isHook = false → N.turns op cs = some (op', keep) → keep.head? = some 0 → Fits N.value cs vs →
+    Pairs (L.value m) (picks keep vs) ws → J.both (.inside p vars) op vs (.inside q vars') op' ws
+
+/-- It always is when nothing is asked. -/
+theorem Enough.any {role : P → Role} {role' : Q → Role} : Enough L N role role' .any := ⟨fun _ _ _ => trivial, fun _ _ _ _ => trivial, fun _ _ _ => trivial, fun _ _ => trivial, fun _ _ _ _ _ _ => trivial⟩
+
+theorem Holds.fitting [DecidableEq M.Op] (hL : L.Lawful) (hN : N.Lawful K) {role : P → Role} {role' : Q → Role} {J : Pairing (Chart.form M P) (Chart.form M Q)} (hJ : Enough L N role role' J)
+    {p : P} {q : Q} (hr : role p = role' q) (h : Holds L N m F vars vars') {op op' : M.Op} {args args' : List Nat} (hf : F.fits N.toKnows (role p).isHook op args op' args' = true) {vs : List M.Value}
+    (hv : vars.read args = some vs) {u w : M.World} {o o' : Past mem} (hw : K.World m u w o o') :
+    ∃ ws n g k g', vars'.read args' = some ws ∧ J.both (.inside p vars) op vs (.inside q vars') op' ws ∧ L.later m n ∧ Path o (M.start op vs u) g ∧ Nexts k (M.start op' ws w) g' ∧
+      K.Going n g g' o o' := by
+  simp only [Facts.fits, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hf
   cases hf with
   | inl hf =>
-    obtain ⟨rfl, hr⟩ := hf
-    obtain ⟨ws, hws, hp⟩ := h.read hN hr hv
-    exact ⟨ws, m, _, _, _, hws, hL.refl m, .here, .here, K.start op hw hp⟩
+    obtain ⟨rfl, hrel⟩ := hf
+    obtain ⟨ws, hws, hp⟩ := h.read hN hrel hv
+    exact ⟨ws, m, _, _, _, hws, hJ.same hr hp, hL.refl m, .here, .here, K.start op hw hp⟩
   | inr hf =>
+    obtain ⟨hh, hf⟩ := hf
     split at hf
     · rename_i op'' keep ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hf
-      obtain ⟨rfl, hr⟩ := hf
-      obtain ⟨ws, hws, hp⟩ := h.read hN hr (read_picks hv keep)
+      obtain ⟨⟨rfl, hk⟩, hrel⟩ := hf
+      obtain ⟨ws, hws, hp⟩ := h.read hN hrel (read_picks hv keep)
       obtain ⟨n, g, k, g', hn, hg, hg', hgo⟩ := hN.turns ht (h.fits hv) hp hw
-      exact ⟨ws, n, g, k, g', hws, hn, hg, hg', hgo⟩
+      exact ⟨ws, n, g, k, g', hws, hJ.turns hr hh ht hk (h.fits hv) hp, hn, hg, hg', hgo⟩
     · cases hf
+
+theorem _root_.ReactCompiler.Path.nexts {o : Past mem} {g g' : M.Going} (h : Path o g g') : ∃ k, Nexts k g g' := by
+  induction h with
+  | here => exact ⟨0, .here⟩
+  | next hs _ _ ih => exact ih.elim fun k h => ⟨k + 1, .next hs h⟩
 
 theorem _root_.ReactCompiler.Gives.path {w : M.World} {g : M.Going} {v : M.Value} (h : Gives mem w g v) (o : Past mem) :
     ∃ k g', Path o g g' ∧ Nexts k g g' ∧ M.step g' = .ends (.value v) w ∧ o.Keeps (mem.world g') w := by
@@ -808,15 +841,15 @@ theorem _root_.ReactCompiler.Gives.path {w : M.World} {g : M.Going} {v : M.Value
     obtain ⟨k, g', hp, hn, hs', hk'⟩ := ih
     exact ⟨k + 1, g', .next hs (fun r _ => hk r) hp, .next hs hn, hs', hk'⟩
 
-variable [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q)
-variable (entries : Array (State N P Q)) (next : Bool → Bool → State N P Q → Step) (fuel : Nat)
+variable [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (role : P → Role) (role' : Q → Role)
+variable (entries : Array (State N.Const P Q)) (next : Bool → Bool → State N.Const P Q → Step) (fuel : Nat)
 
 /-- How long the second function can go on until the first one has to do something. -/
 def rank (n : Nat) (turned : Bool) : Nat := if turned then n + fuel + 1 else n
 
 /-- The check has gone through these places. -/
 inductive Reached (m : L.Match) : Nat → Chart.At M P → Chart.At M Q → Prop where
-  | inside {n turned moved} {s : State N P Q} {vars vars'} (hc : check c d entries next n turned moved s = true) (h : Holds L N m s.facts vars vars') :
+  | inside {n turned moved} {s : State N.Const P Q} {vars vars'} (hc : check N.toKnows c d role role' entries next n turned moved s = true) (h : Holds L N m s.facts vars vars') :
       Reached m (rank fuel n turned) (.inside s.left vars) (.inside s.right vars')
   | ends {r e e'} (h : End.Alike (L.value m) e e') : Reached m r (.ends e) (.ends e')
 
@@ -824,19 +857,20 @@ inductive Reached (m : L.Match) : Nat → Chart.At M P → Chart.At M Q → Prop
 inductive Waiting (m : L.Match) (calm : Bool) : Chart.At M P → Chart.At M Q → Prop where
   | inside {p q vars vars'} {F : Facts N.Const} {op args x xs after caught op' args' y ys after' caught' n} (hp : c.act p = .runs op args x xs after caught)
       (hq : d.act q = .runs op' args' y ys after' caught') (h : Holds L N m F vars vars') (hl : xs.length = ys.length) (hx : (x :: xs).Nodup) (hy : (y :: ys).Nodup)
-      (hc : check c d entries next n true true ⟨after, after', F.wrote (x :: xs) (y :: ys)⟩ = true)
+      (hc : check N.toKnows c d role role' entries next n true true ⟨after, after', F.wrote (x :: xs) (y :: ys)⟩ = true)
       (hh : calm = true ∨ (caught = none ∧ caught' = none) ∨ ∃ x e y e', caught = some (x, e) ∧ caught' = some (y, e') ∧
-        check c d entries next n true true (.follow (F.wrote x.toList y.toList) e e') = true) : Waiting m calm (.inside p vars) (.inside q vars')
+        check N.toKnows c d role role' entries next n true true (.follow N.undefined (F.wrote x.toList y.toList) e e') = true) : Waiting m calm (.inside p vars) (.inside q vars')
 
 /-- The check has gone on from here, so both do the same from here on. -/
-def Good (K : Recalls L mem) (n : Nat) (turned : Bool) (s : State N P Q) : Prop := ∀ {m vars vars' u w o o'}, Holds L N m s.facts vars vars' → K.World m u w o o' →
-  Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel n turned) (.inside s.left vars) u
-    (.inside s.right vars') w o o'
+def Good (K : Recalls L mem) (J : Pairing (Chart.form M P) (Chart.form M Q)) (n : Nat) (turned : Bool) (s : State N.Const P Q) : Prop :=
+  ∀ {m vars vars' u w o o'}, Holds L N m s.facts vars vars' → K.World m u w o o' →
+    Answers K (F := Chart.form M P) (G := Chart.form M Q) J c d (Reached c d role role' entries next fuel) (Waiting c d role role' entries next) m (rank fuel n turned) (.inside s.left vars) u
+      (.inside s.right vars') w o o'
 
-variable {c d entries next fuel}
+variable {c d role role' entries next fuel}
 
-theorem Reached.edge {n turned moved} {s : State N P Q} (hc : check c d entries next n turned moved s = true) (h : Holds L N m s.facts vars vars') {p q}
-    (hp : p = .inside s.left vars) (hq : q = .inside s.right vars') : Reached c d entries next fuel m (rank fuel n turned) p q := by
+theorem Reached.edge {n turned moved} {s : State N.Const P Q} (hc : check N.toKnows c d role role' entries next n turned moved s = true) (h : Holds L N m s.facts vars vars') {p q}
+    (hp : p = .inside s.left vars) (hq : q = .inside s.right vars') : Reached c d role role' entries next fuel m (rank fuel n turned) p q := by
   subst hp; subst hq; exact .inside hc h
 
 omit [DecidableEq P] [DecidableEq M.Op] [DecidableEq M.Ask] in
@@ -845,20 +879,21 @@ theorem after_value {c : Chart M.Op M.Ask P} {p : P} {vars : Vars M} {op args x 
 
 omit [DecidableEq P] [DecidableEq M.Op] [DecidableEq M.Ask] in
 /-- The first function runs an instruction by itself. -/
-theorem alone_moves {c : Chart M.Op M.Ask P} {p : P} {vars : Vars M} {op args x xs after caught vs g v u u'} {o : Past mem} (ha : c.act p = .runs op args x xs after caught)
-    (ht : c.turn (.inside p vars) = .runs op vs) (hp : Path o (M.start op vs u) g) (hs : M.step g = .ends (.value v) u') (hk : o.Keeps (mem.world g) u') :
-    Moves (F := Chart.form M P) (fun _ _ _ => True) c o 1 (.inside p vars) u (.inside after ((vars.finish v xs).2.set x (vars.finish v xs).1)) u' :=
-  .runs ht trivial hp hs hk (by rw [after_value ha v]; exact .here)
+theorem alone_moves {left : (Chart.form M P).Place → M.Op → List M.Value → Prop} {c : Chart M.Op M.Ask P} {p : P} {vars : Vars M} {op args x xs after caught vs g v u u'} {o : Past mem}
+    (ha : c.act p = .runs op args x xs after caught) (ht : c.turn (.inside p vars) = .runs op vs) (hj : left (.inside p vars) op vs) (hp : Path o (M.start op vs u) g)
+    (hs : M.step g = .ends (.value v) u') (hk : o.Keeps (mem.world g) u') :
+    Moves (F := Chart.form M P) left c o 1 (.inside p vars) u (.inside after ((vars.finish v xs).2.set x (vars.finish v xs).1)) u' :=
+  .runs ht hj hp hs hk (by rw [after_value ha v]; exact .here)
 
 omit [DecidableEq M.Op] [DecidableEq M.Ask] in
 theorem finish_forgets {vars : Vars M} {v : M.Value} {x : Nat} {xs : List Nat} {z : Nat} (hz : z ∉ x :: xs) : (vars.finish v xs).2.set x (vars.finish v xs).1 z = vars z := by
   simp only [List.mem_cons, not_or] at hz
   simp only [Vars.set, hz.1, ite_false, finish_other hz.2]
 
-theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bool} {s : State N P Q}
-    (ih : ∀ {s}, check c d entries next n true moved s = true → Good c d entries next fuel K n true s)
-    (arrive : moved = true → ∀ {i : Nat} {t}, entries[i]? = some t → Good c d entries next fuel K fuel false t)
-    (hc : check c d entries next (n + 1) turned moved s = true) : Good c d entries next fuel K (n + 1) turned s := by
+theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {J : Pairing (Chart.form M P) (Chart.form M Q)} (hJ : Enough L N role role' J) {n : Nat} {turned moved : Bool} {s : State N.Const P Q}
+    (ih : ∀ {s}, check N.toKnows c d role role' entries next n true moved s = true → Good c d role role' entries next fuel K J n true s)
+    (arrive : moved = true → ∀ {i : Nat} {t}, entries[i]? = some t → Good c d role role' entries next fuel K J fuel false t)
+    (hc : check N.toKnows c d role role' entries next (n + 1) turned moved s = true) : Good c d role role' entries next fuel K J (n + 1) turned s := by
   intro m vars vars' u w o o' h hw
   have less : rank fuel n turned < rank fuel (n + 1) turned := by simp only [rank]; split <;> omega
   rw [check] at hc
@@ -901,15 +936,18 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
       | none => exact .stops .here (.inl (by simp only [Chart.form, Chart.turn, ha, hv]))
       | some vs =>
         have ht : c.turn (.inside s.left vars) = .runs op vs := by simp only [Chart.turn, ha, hv]
+        rw [Bool.and_eq_true, Bool.not_eq_true'] at hc
+        obtain ⟨hh, hc⟩ := hc
         split at hc
         · rename_i b hb
           simp only [Bool.and_eq_true, List.isEmpty_iff] at hc
           obtain ⟨rfl, hc⟩ := hc
           obtain ⟨k, g, hp, _, hs, hk⟩ := (hN.gives hb (h.fits hv) (w := u)).path o
-          exact (ih hc (h.constLeft rfl) hw).before hL (alone_moves ha ht hp hs hk) (hL.refl m)
+          exact (ih hc (h.constLeft rfl) hw).before hL (alone_moves ha ht (hJ.gives hh hb (h.fits hv)) hp hs hk) (hL.refl m)
         · simp only [Bool.and_eq_true] at hc
           rcases hN.idle hc.1 hw with ⟨g, v, u', m', hp, hs, hk, hm, hw'⟩ | ⟨g, hp, hs⟩
-          · exact (ih hc.2 ((h.forgetLeft fun z hz => finish_forgets hz).later hL hm) hw').before hL (alone_moves ha ht hp hs hk) hm
+          · obtain ⟨_, hn⟩ := hp.nexts
+            exact (ih hc.2 ((h.forgetLeft fun z hz => finish_forgets hz).later hL hm) hw').before hL (alone_moves ha ht (hJ.idle hh hc.1 hn hs) hp hs hk) hm
           · exact .stops .here (.inr ⟨op, vs, g, ht, hp, hs⟩)
     · cases hc
   · -- right
@@ -929,6 +967,8 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         exact .goes ht .here (.inr less) (hL.refl m) hw (.inside hc (h.goRight hN no.moves))
       · cases hc
     · rename_i op args y ys after caught ha
+      rw [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨hr', hc⟩ := hc
       split at hc
       · rename_i b hb
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hc
@@ -936,19 +976,19 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         obtain ⟨ws, hws, hf⟩ := h.constants hr
         have ht : d.turn (.inside s.right vars') = .runs op ws := by simp only [Chart.turn, ha, hws]
         obtain ⟨k, g, _, hh, hs, _⟩ := (hN.gives hb hf (w := w)).path o'
-        refine .alone ht trivial hh hs .here (.inr less) (hL.refl m) hw ?_
+        refine .alone ht (hJ.computes hr' hb hf) hh hs .here (.inr less) (hL.refl m) hw ?_
         rw [after_value ha]
         exact .inside hc (h.constRight rfl)
       · cases hc
     · cases hc
   · -- both
     have halt {t} (ht : c.turn (.inside s.left vars) = t) (hs : t = .stops) :
-        Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
-          (.inside s.right vars') w o o' := .stops .here (.inl (ht.trans hs))
+        Answers K (F := Chart.form M P) (G := Chart.form M Q) J c d (Reached c d role role' entries next fuel) (Waiting c d role role' entries next) m (rank fuel (n + 1) turned)
+          (.inside s.left vars) u (.inside s.right vars') w o o' := .stops .here (.inl (ht.trans hs))
     have go {e : Chart.Edge P} {e' : Chart.Edge Q} (ht : c.turn (.inside s.left vars) = .goes (e.enter vars)) (ht' : d.turn (.inside s.right vars') = .goes (e'.enter vars'))
-        (hc : check c d entries next n true true (.follow s.facts e e') = true) :
-        Answers K (F := Chart.form M P) (G := Chart.form M Q) .any c d (Reached c d entries next fuel) (Waiting c d entries next) m (rank fuel (n + 1) turned) (.inside s.left vars) u
-          (.inside s.right vars') w o o' := .goes ht' (.goes ht .here) (.inl (by omega)) (hL.refl m) hw (.inside hc (h.follow hN e e'))
+        (hc : check N.toKnows c d role role' entries next n true true (.follow N.undefined s.facts e e') = true) :
+        Answers K (F := Chart.form M P) (G := Chart.form M Q) J c d (Reached c d role role' entries next fuel) (Waiting c d role role' entries next) m (rank fuel (n + 1) turned)
+          (.inside s.left vars) u (.inside s.right vars') w o o' := .goes ht' (.goes ht .here) (.inl (by omega)) (hL.refl m) hw (.inside hc (h.follow hN e e'))
     split at hc
     · rename_i ha
       exact halt rfl (by simp only [Chart.turn, ha])
@@ -987,18 +1027,18 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
         cases he : vars.pick ask v otherwise arms with
         | none => exact halt rfl (by simp [Chart.turn, ha, hv, he])
         | some e =>
-          obtain ⟨e', he', hc⟩ := h.picking hL hN hlw (C := fun e e' => check c d entries next n true true (.follow s.facts e e') = true) hl
+          obtain ⟨e', he', hc⟩ := h.picking hL hN hlw (C := fun e e' => check N.toKnows c d role role' entries next n true true (.follow N.undefined s.facts e e') = true) hl
             (fun p hp => by simpa using List.all_eq_true.mp hz p hp) hd he
           exact go (by simp [Chart.turn, ha, hv, he]) (by simp [Chart.turn, hb, hw', he']) hc
     · rename_i op args x xs after caught op' args' y ys after' caught' ha hb
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      obtain ⟨⟨⟨⟨⟨hf, hl⟩, hx⟩, hy⟩, hc⟩, hh⟩ := hc
+      obtain ⟨⟨⟨⟨⟨⟨hr, hf⟩, hl⟩, hx⟩, hy⟩, hc⟩, hh⟩ := hc
       cases hv : vars.read args with
       | none => exact halt rfl (by simp only [Chart.turn, ha, hv])
       | some vs =>
-        obtain ⟨ws, m', g, k, g', hws, hm, hp, hn, hg⟩ := h.fitting hL hN hf hv hw
+        obtain ⟨ws, m', g, k, g', hws, hj, hm, hp, hn, hg⟩ := h.fitting hL hN hJ hr hf hv hw
         refine .runs (op := op) (vs := vs) (op' := op') (ws := ws) (calm := N.calm op) (by simp only [Chart.form, Chart.turn, hb, hws]) .here (by simp only [Chart.form, Chart.turn, ha, hv])
-          trivial hp hn hm hg (fun h => (hN.calm h vs u).path hp) (.inside ha hb (h.later hL hm) hl hx hy hc ?_)
+          hj hp hn hm hg (fun h => (hN.calm h vs u).path hp) (.inside ha hb (h.later hL hm) hl hx hy hc ?_)
         simp only [Bool.or_eq_true] at hh
         cases hh with
         | inl hh => exact .inl hh
@@ -1010,14 +1050,16 @@ theorem good_step (hL : L.Lawful) (hN : N.Lawful K) {n : Nat} {turned moved : Bo
     · cases hc
 
 /-- The check can't arrive anywhere before the second function has done something. So whatever it says of an entry is right. -/
-theorem good_first (hL : L.Lawful) (hN : N.Lawful K) : ∀ {n : Nat} {turned : Bool} {s : State N P Q}, check c d entries next n turned false s = true → Good c d entries next fuel K n turned s
+theorem good_first (hL : L.Lawful) (hN : N.Lawful K) {J : Pairing (Chart.form M P) (Chart.form M Q)} (hJ : Enough L N role role' J) :
+    ∀ {n : Nat} {turned : Bool} {s : State N.Const P Q}, check N.toKnows c d role role' entries next n turned false s = true → Good c d role role' entries next fuel K J n turned s
   | 0, _, _, hc => by rw [check] at hc; cases hc
-  | _ + 1, _, _, hc => good_step hL hN (good_first hL hN) nofun hc
+  | _ + 1, _, _, hc => good_step hL hN hJ (good_first hL hN hJ) nofun hc
 
-theorem good (hL : L.Lawful) (hN : N.Lawful K) (he : ∀ {i : Nat} {t}, entries[i]? = some t → check c d entries next fuel false false t = true) :
-    ∀ {n : Nat} {turned moved : Bool} {s : State N P Q}, check c d entries next n turned moved s = true → Good c d entries next fuel K n turned s
+theorem good (hL : L.Lawful) (hN : N.Lawful K) {J : Pairing (Chart.form M P) (Chart.form M Q)} (hJ : Enough L N role role' J)
+    (he : ∀ {i : Nat} {t}, entries[i]? = some t → check N.toKnows c d role role' entries next fuel false false t = true) :
+    ∀ {n : Nat} {turned moved : Bool} {s : State N.Const P Q}, check N.toKnows c d role role' entries next n turned moved s = true → Good c d role role' entries next fuel K J n turned s
   | 0, _, _, _, hc => by rw [check] at hc; cases hc
-  | _ + 1, _, _, _, hc => good_step hL hN (good hL hN he) (fun _ _ _ hi => good_first hL hN (he hi)) hc
+  | _ + 1, _, _, _, hc => good_step hL hN hJ (good hL hN hJ he) (fun _ _ _ hi => good_first hL hN hJ (he hi)) hc
 
 end
 
@@ -1027,33 +1069,38 @@ end Check
 
 /-- What the search found: variables of the first function that have no value when it begins, and some of the second one; the entries, of which the first one is the beginning; who goes on at
 each step; and after how many steps to give up. -/
-structure Plan (N : Known M) (P Q : Type) where
+structure Plan (C P Q : Type) where
   unset : List Nat
   unset' : List Nat
-  entries : Array (Check.State N P Q)
-  next : Bool → Bool → Check.State N P Q → Check.Step
+  entries : Array (Check.State C P Q)
+  next : Bool → Bool → Check.State C P Q → Check.Step
   fuel : Nat
 
 namespace Plan
 
-variable {N : Known M} {P Q : Type} (c : Chart M.Op M.Ask P) (d : Chart M.Op M.Ask Q) (plan : Plan N P Q)
-
 /-- What is known when two functions begin: the parameters go together one by one, and nobody else has a value. -/
-def first (N : Known M) (xs ys unset unset' : List Nat) : Check.Facts N.Const :=
-  ((({} : Check.Facts N.Const).wrote xs ys).goLeft N.undefined (unset.map fun x => (x, .nothing))).goRight N.undefined (unset'.map fun y => (y, .nothing))
+def first {C : Type} (un : C) (xs ys unset unset' : List Nat) : Check.Facts C :=
+  ((({} : Check.Facts C).wrote xs ys).goLeft un (unset.map fun x => (x, .nothing))).goRight un (unset'.map fun y => (y, .nothing))
 
-/-- Two functions do the same: the check goes through from the beginning and from every entry. -/
-def holds [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] : Bool :=
+section
+variable {Op Ask P Q : Type} (N : Knows Op Ask) (c : Chart Op Ask P) (d : Chart Op Ask Q) (plan : Plan N.Const P Q)
+
+/-- Two functions do the same: the check goes through from the beginning and from every entry. Nothing is asked of the instructions when all of them are said to compute something. -/
+def holds [DecidableEq P] [DecidableEq Q] [DecidableEq Op] [DecidableEq Ask] (role : P → Role := fun _ => .computes) (role' : Q → Role := fun _ => .computes) : Bool :=
   c.params.Nodup && d.params.Nodup && plan.unset.all (!c.params.contains ·) && plan.unset'.all (!d.params.contains ·) &&
     (match plan.entries[0]? with
-      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow (first N c.params d.params plan.unset plan.unset') c.start d.start).facts.implies t.facts
+      | some t => c.start.to = t.left && d.start.to = t.right && (Check.State.follow N.undefined (first N.undefined c.params d.params plan.unset plan.unset') c.start d.start).facts.implies t.facts
       | none => false) &&
-    plan.entries.all (Check.check c d plan.entries plan.next plan.fuel false false)
+    plan.entries.all (Check.check N c d role role' plan.entries plan.next plan.fuel false false)
+
+end
+
+variable {N : Known M} {P Q : Type}
 
 open Check in
 theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : N.Lawful K) {m : L.Match} {xs ys unset unset' : List Nat} (hx : xs.Nodup) (hy : ys.Nodup)
     (hu : ∀ x ∈ unset, x ∉ xs) (hu' : ∀ y ∈ unset', y ∉ ys) {vs ws : List M.Value} (hp : Pairs (L.value m) vs ws) :
-    Holds L N m (first N xs ys unset unset') (Vars.empty.setAll xs vs) (Vars.empty.setAll ys ws) := by
+    Holds L N m (first N.undefined xs ys unset unset') (Vars.empty.setAll xs vs) (Vars.empty.setAll ys ws) := by
   have none {z : Nat} {k : Class N.Const} (h : ({} : Std.TreeMap Nat (Class N.Const))[z]? = some k) : False := by rw [Std.TreeMap.getElem?_emptyc] at h; cases h
   have hh : Holds L N m {} Vars.empty Vars.empty := ⟨fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim, fun h => (none h).elim⟩
   have hh := ((hh.wrote (new := Vars.empty.setAll xs vs) (new' := Vars.empty.setAll ys ws) (fun _ h => setAll_other h) (fun _ h => setAll_other h)
@@ -1071,11 +1118,12 @@ theorem first_holds {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hN : 
   exact hh
 
 open Check in
-/-- Two charts that pass the check do the same. -/
+/-- Two charts that pass the check do the same, and `J` holds of their instructions. -/
 def simulates [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.Ask] {L : Likeness M} {mem : Memory M} {K : Recalls L mem} (hL : L.Lawful) (hN : N.Lawful K)
-    {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N P Q} (h : plan.holds c d = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) .any c d where
-  At := Reached c d plan.entries plan.next plan.fuel
-  Waits := Waiting c d plan.entries plan.next
+    {c : Chart M.Op M.Ask P} {d : Chart M.Op M.Ask Q} {plan : Plan N.Const P Q} {role : P → Role} {role' : Q → Role} {J : Pairing (Chart.form M P) (Chart.form M Q)}
+    (hJ : Enough L N role role' J) (h : plan.holds N.toKnows c d role role' = true) : Simulates K (F := Chart.form M P) (G := Chart.form M Q) J c d where
+  At := Reached c d role role' plan.entries plan.next plan.fuel
+  Waits := Waiting c d role role' plan.entries plan.next
   enter {m vs ws} hp := by
     simp only [holds, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
     obtain ⟨⟨⟨⟨⟨hx, hy⟩, hu⟩, hu'⟩, h0⟩, he⟩ := h
@@ -1123,7 +1171,7 @@ def simulates [DecidableEq P] [DecidableEq Q] [DecidableEq M.Op] [DecidableEq M.
     intro m r p q u w o o' hp hw
     cases hp with
     | inside hc h' =>
-      refine good hL hN (fun {i t} hi => ?_) hc h' hw
+      refine good hL hN hJ (fun {i t} hi => ?_) hc h' hw
       simp only [holds, Bool.and_eq_true] at h
       exact Array.all_eq_true_iff_forall_mem.mp h.2 t (Array.mem_of_getElem? hi)
     | ends he => exact .ends rfl .here rfl (hL.refl m) hw he

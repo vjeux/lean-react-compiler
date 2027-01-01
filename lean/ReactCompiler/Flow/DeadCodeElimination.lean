@@ -3,7 +3,7 @@ import ReactCompiler.Flow.EliminateRedundantPhi
 /-!
 # deadCodeElimination
 
-An instruction is left out when nobody uses what it writes and it does nothing else (`DeadCodeElimination.ts`). Which instructions do nothing else is up to `Known.idle`: they end by themselves,
+An instruction is left out when nobody uses what it writes and it does nothing else (`DeadCodeElimination.ts`). Which instructions do nothing else is up to `Knows.idle`: they end by themselves,
 and what they leave behind is garbage.
 
 Some things are different from the original:
@@ -88,7 +88,7 @@ section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
 /-- `named` says for each function which variables have a name in the source. -/
-def deadCodeElimination (N : Known M) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
+def deadCodeElimination (N : Knows M.Op M.Ask) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f =>
   Graph.checked N true (P f) (Graph.Function.deadCodeElimination N.idle (named f) (P f))
 
 /-- spec 002 FR1 -/

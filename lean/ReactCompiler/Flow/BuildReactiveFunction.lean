@@ -310,7 +310,7 @@ section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
 /-- `named` says for each function which variables have a name in the source. -/
-def buildReactiveFunction (N : Known M) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program ((Graph.form M).either (Tree.form M)) := fun f =>
+def buildReactiveFunction (N : Knows M.Op M.Ask) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) : Program ((Graph.form M).either (Tree.form M)) := fun f =>
   match Graph.Function.buildReactiveFunction (named f) (P f) with
   | .ok t => if Tree.agreesWith N (P f) t then .inr t else .inl (P f)
   | .error _ => .inl (P f)
@@ -318,8 +318,9 @@ def buildReactiveFunction (N : Known M) (named : M.Fn → Nat → Bool) (P : Pro
 /-- spec 002 FR1 -/
 theorem BuildReactiveFunction.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (named : M.Fn → Nat → Bool) (P : Program (Graph.form M)) :
     Correct mem L P (buildReactiveFunction N named P) := by
-  refine .of_agrees hN (Graph.form_maps M) fun f => ?_
-  have itself : Agrees N (F := Graph.form M) (G := (Graph.form M).either (Tree.form M)) (P f) (.inl (P f)) := .itself (P f).draws (P f).draws.inl
+  refine .of_agrees hN (Graph.form_maps M) (role := fun _ => Graph.At.role fun _ => .computes) (role' := fun _ => Tree.mixed fun _ => .computes) fun f => ?_
+  have itself : Agrees N (F := Graph.form M) (G := (Graph.form M).either (Tree.form M)) (Graph.At.role fun _ => .computes) (Tree.mixed fun _ => .computes) (P f) (.inl (P f)) :=
+    .itself (P f).draws (P f).draws.inl ((P f).draws_roles _) (Chart.Draws.inl_roles ((P f).draws_roles _))
   unfold buildReactiveFunction
   cases Graph.Function.buildReactiveFunction (named f) (P f) with
   | error => exact itself

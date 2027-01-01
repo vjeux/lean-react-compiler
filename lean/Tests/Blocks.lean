@@ -169,34 +169,16 @@ structure Counts where
   /-- Why a block can't. -/
   why : List (String × List String) := []
 
-def known : Known Passes.M where
-  Const := Primitive
-  value _ := ()
-  undefined := .undefined
-  gives := Op.gives?
-  idle := Op.isIdle
-  calm := Op.isIdle
-  answer := Ask.known
-  turns := Op.turn
-  literal p := some (.primitive p)
-
-/-- The first version that doesn't do the same as the one before. -/
-def refusedIn (v : Version Op Ask) : List (Version Op Ask) → Option String
-  | [] => none
-  | w :: ws => if v.follows known w then refusedIn w ws else some w.pass
-
 def count (name : String) (kind : Graph.FunctionKind) (l : Lowered) (show_ : Bool) : StateT Counts IO Unit := do
   let fs := (l.functions.filter (·.1 == l.main) ++ l.functions.filter (·.1 != l.main)).map fun (n, f) => (n, (if n == l.main then { f with kind } else f).markPredecessors)
   let named (d : Nat) : Bool := (l.names.lookup d).isSome
   modify fun c => { c with functions := c.functions + 1 }
-  match passes {} (fun d => l.names.lookup d) { known := Family.constantPropagation known Passes.nested, idle := Op.isIdle, calm := Op.isIdle } fs with
+  match passes {} (fun d => l.names.lookup d) fs with
   | .error e => modify fun c => { c with stopped := c.stopped ++ [s!"{name}: {e}"] }
   | .ok p =>
     let some t := p.trees.lookup l.main | return
     let r := remember named p.role t
-    for (n, vs) in p.versions do
-      if let some f := fs.lookup n then if let some pass := refusedIn (.graph "" false f) (if n == l.main then vs ++ r.versions else vs) then
-        modify fun c => { c with refused := c.refused ++ [s!"{pass}: {name}"] }
+    if let .error why := accept fs p l.main r then modify fun c => { c with refused := c.refused ++ [s!"{name}: {why}"] }
     let ids := (stmtsBlocks t.body).map (·.1.id)
     if ids.isEmpty then return
     modify fun c => { c with withBlocks := c.withBlocks + 1, chosen := c.chosen + ids.length }
@@ -246,7 +228,7 @@ def main (dir : String) (only : Option String := none) : IO UInt32 := do
       counts := (← (count s!"{f}: {name}" kind l only.isSome).run counts).2
   let c := counts
   if only.isSome then for s in c.stopped ++ c.refused do IO.println s
-  IO.println s!"{c.functions} functions, {c.stopped.length} stopped by a pass, {c.refused.length} versions refused"
+  IO.println s!"{c.functions} functions, {c.stopped.length} stopped by a pass, {c.refused.length} refused"
   for (why, n) in Fixtures.counted (c.stopped.map fun s => ((s.splitOn ": ").drop 2).headD "") do IO.println s!"  {n}  stopped: {why}"
   for (why, n) in Fixtures.counted c.refused do IO.println s!"  {n}  refused: {why}"
   IO.println s!"{c.withBlocks} with {c.chosen} blocks. {c.remembered} blocks are remembered, in {c.some_} functions, and all blocks in {c.all_}"

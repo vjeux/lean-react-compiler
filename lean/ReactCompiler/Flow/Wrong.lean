@@ -68,9 +68,8 @@ inductive Going where
   back _ := .done
 
 /-- What is right to know of these instructions. -/
-def known : Known M where
+def knows : Knows Op Ask where
   Const := Nat
-  value := id
   undefined := 0
   gives o _ := match o with
     | .number n => some n
@@ -161,8 +160,8 @@ def noHandlers : Function → Function := eachBlock fun b => match b.last with
   | _ => b
 
 example : ¬Same (.equal M) (one throws) (one (noHandlers throws)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.thrown 7) []) (by decide +kernel) (by decide)
-#guard !agrees known false throws (noHandlers throws)
-#guard agrees known false throws (throws.pruneMaybeThrows known.calm)
+#guard !agrees knows false throws (noHandlers throws)
+#guard agrees knows false throws (throws.pruneMaybeThrows known.calm)
 
 /-- `x = y; return x`, with a phi where the two blocks meet. -/
 def copies : Function where
@@ -178,8 +177,8 @@ def forgets (f : Function) : Function := match f.blocks with
   | _ => f
 
 example : ¬Same (.equal M) (one copies) (one (forgets copies)) := not_same [7, 8] 20 (e := .value 8) (w := []) (by decide +kernel) (r := .ended (.value 7) []) (by decide +kernel) (by decide)
-#guard !agrees known false copies (forgets copies)
-#guard agrees known false copies copies.mergeConsecutiveBlocks
+#guard !agrees knows false copies (forgets copies)
+#guard agrees knows false copies copies.mergeConsecutiveBlocks
 
 /-- `x = 2; if (y) x = 3; return x`. -/
 def assigns : Function where
@@ -197,8 +196,8 @@ def noPhis : Function → Function := eachBlock fun b => { b with instrs := b.in
 def alone (pass : Family Nat Op Ask → Family Nat Op Ask) (f : Function) : Function := ((pass [(0, f)]).lookup 0).getD f
 
 example : ¬Same (.equal M) (one assigns) (one (noPhis assigns)) := not_same [1, 2] 20 (e := .value 3) (w := []) (by decide +kernel) (r := .ended (.value 2) []) (by decide +kernel) (by decide)
-#guard !agrees known false assigns (noPhis assigns)
-#guard agrees known false assigns (alone (Family.enterSSA fun _ => none) assigns)
+#guard !agrees knows false assigns (noPhis assigns)
+#guard agrees knows false assigns (alone (Family.enterSSA fun _ => none) assigns)
 
 /-- The same function with a variable for each value. -/
 def versions : Function where
@@ -215,8 +214,8 @@ def firstWay : Function → Function := eachBlock fun b =>
   { b with phis := [], last := b.last.mapPlaces fun x => (names.lookup x.id).getD x }
 
 example : ¬Same (.equal M) (one versions) (one (firstWay versions)) := not_same [1, 2] 20 (e := .value 3) (w := []) (by decide +kernel) (r := .ended (.value 2) []) (by decide +kernel) (by decide)
-#guard !agrees known false versions (firstWay versions)
-#guard agrees known false versions (alone (Family.eliminateRedundantPhi fun _ => none) versions)
+#guard !agrees knows false versions (firstWay versions)
+#guard agrees knows false versions (alone (Family.eliminateRedundantPhi fun _ => none) versions)
 
 /-- `if (0) print(x)`. -/
 def never : Function where
@@ -233,8 +232,8 @@ def always : Function → Function := eachBlock fun b => match b.last with
   | _ => b
 
 example : ¬Same (.equal M) (one never) (one (always never)) := not_same [7] 20 (e := .value 0) (w := []) (by decide +kernel) (r := .ended (.value 0) [7]) (by decide +kernel) (by decide)
-#guard !agrees known false never (always never)
-#guard agrees known false never (alone (Family.constantPropagation known fun _ => none) never)
+#guard !agrees knows false never (always never)
+#guard agrees knows false never (alone (Family.constantPropagation known fun _ => none) never)
 #guard (alone (Family.constantPropagation known fun _ => none) never).blocks.length = 1
 
 /-- `print(x)`. -/
@@ -249,8 +248,8 @@ def unused (f : Function) : Function :=
   eachBlock (fun b => { b with instrs := b.instrs.filter fun i => used.contains i.lvalue }) f
 
 example : ¬Same (.equal M) (one prints) (one (unused prints)) := not_same [7] 20 (e := .value 0) (w := [7]) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
-#guard !agrees known true prints (unused prints)
-#guard agrees known true prints (prints.deadCodeElimination known.idle fun _ => false)
+#guard !agrees knows true prints (unused prints)
+#guard agrees knows true prints (prints.deadCodeElimination known.idle fun _ => false)
 
 /-- `a: { print(x) }`. -/
 def labels : Function where
@@ -267,8 +266,8 @@ def skips : Function → Function := eachBlock fun b => match b.last with
   | _ => b
 
 example : ¬Same (.equal M) (one labels) (one (skips labels)) := not_same [7] 20 (e := .value 0) (w := [7]) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
-#guard !agrees known false labels (skips labels)
-#guard agrees known false labels labels.pruneUnusedLabelsHIR
+#guard !agrees knows false labels (skips labels)
+#guard agrees knows false labels labels.pruneUnusedLabelsHIR
 
 /-- `buildReactiveScopeTerminalsHIR` that cuts the block where something is thrown and forgets who handles it. The original does that. -/
 def unhandled : Function → Function := eachBlock fun b => match b.last with
@@ -276,9 +275,9 @@ def unhandled : Function → Function := eachBlock fun b => match b.last with
   | _ => b
 
 example : ¬Same (.equal M) (one throws) (one (unhandled throws)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.thrown 7) []) (by decide +kernel) (by decide)
-#guard !agrees known false throws (unhandled throws)
+#guard !agrees knows false throws (unhandled throws)
 #guard match throws.numberInstructions.buildReactiveScopeTerminalsHIR [{ id := 0, first := 2, stop := 3 }] with
-  | .ok g => agrees known false throws g && g.blocks.any fun b => (b.last matches .scope ..)
+  | .ok g => agrees knows false throws g && g.blocks.any fun b => (b.last matches .scope ..)
   | .error _ => false
 
 /-- `x = y; x = z`, and then it returns what `x` was before that. -/
@@ -299,8 +298,8 @@ def newer : Tree.Function Op Ask where
 
 example : ¬Same (.equal M) (one older) (tree newer) := not_same [7, 8] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.value 8) []) (by decide +kernel) (by decide)
 #guard (older.buildReactiveFunction fun _ => true) matches .ok _
-#guard match older.buildReactiveFunction fun _ => true with | .ok t => t = newer && !Tree.agreesWith known older t | .error _ => false
-#guard match assigns.buildReactiveFunction fun _ => true with | .ok t => Tree.agreesWith known assigns t | .error _ => false
+#guard match older.buildReactiveFunction fun _ => true with | .ok t => t = newer && !Tree.agreesWith knows older t | .error _ => false
+#guard match assigns.buildReactiveFunction fun _ => true with | .ok t => Tree.agreesWith knows assigns t | .error _ => false
 
 /-- `a: { if (x) break a; print(x) }; return x`. -/
 def jumps : Tree.Function Op Ask where
@@ -315,8 +314,8 @@ def unlabeled (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body
   | s => s }
 
 example : ¬Same (.equal M) (tree jumps) (tree (unlabeled jumps)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .stopped) (by decide +kernel) (by decide)
-#guard !Tree.agrees known jumps (unlabeled jumps)
-#guard Tree.agrees known jumps jumps.pruneUnusedLabels
+#guard !Tree.agrees knows jumps (unlabeled jumps)
+#guard Tree.agrees knows jumps jumps.pruneUnusedLabels
 
 /-- `{ if (x) return x }; return 0`, where the first part is remembered. -/
 def returns : Tree.Function Op Ask where
@@ -335,9 +334,9 @@ def leaves : Tree.Function Op Ask where
     .terminal (.return (v 2))]
 
 example : ¬Same (.equal M) (tree returns) (tree leaves) := not_same [7] 30 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
-#guard !Tree.agrees known returns leaves
-#guard Tree.agrees known returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 1, no := .number 0 })
-#guard !Tree.agrees known returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 0, no := .number 0 })
+#guard !Tree.agrees knows returns leaves
+#guard Tree.agrees knows returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 1, no := .number 0 })
+#guard !Tree.agrees knows returns (returns.propagateEarlyReturns { ask := .truth, yes := .number 0, no := .number 0 })
 
 /-- `{ print(x) }`, where that is a block that is remembered. -/
 def remembers : Function where
@@ -354,8 +353,8 @@ def empties : Function → Function := eachBlock fun b => match b.last with
   | _ => b
 
 example : ¬Same (.equal M) (one remembers) (one (empties remembers)) := not_same [7] 20 (e := .value 0) (w := [7]) (by decide +kernel) (r := .ended (.value 0) []) (by decide +kernel) (by decide)
-#guard !agrees known false remembers (empties remembers)
-#guard agrees known false remembers (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3)
+#guard !agrees knows false remembers (empties remembers)
+#guard agrees knows false remembers (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3)
 #guard (remembers.flattenScopesWithHooksOrUseHIR fun i => i.id == 3).blocks.any fun b => (b.last matches .prunedScope ..)
 #guard remembers.flattenReactiveLoopsHIR = remembers
 
@@ -370,9 +369,9 @@ def twice : Function where
 def another : Function → Function := eachBlock fun b => { b with instrs := b.instrs.map fun i => if i.id = 4 then { i with action := .store .const (v 19) (v 3) } else i }
 
 example : ¬Same (.equal M) (one twice) (one (another twice)) := not_same [] 20 (e := .value 3) (w := []) (by decide +kernel) (r := .ended (.value 2) []) (by decide +kernel) (by decide)
-#guard !agrees known false twice (another twice)
+#guard !agrees knows false twice (another twice)
 #guard match twice.rewriteInstructionKindsBasedOnReassignment (· == 9) with
-  | .ok f => agrees known false twice f && (f.blocks.flatMap (·.instrs)).any (·.action = .store .let (v 9) (v 1)) && (f.blocks.flatMap (·.instrs)).any (·.action = .store .reassign (v 9) (v 3))
+  | .ok f => agrees knows false twice f && (f.blocks.flatMap (·.instrs)).any (·.action = .store .let (v 9) (v 1)) && (f.blocks.flatMap (·.instrs)).any (·.action = .store .reassign (v 9) (v 3))
   | .error _ => false
 
 /-- `return 5`. -/
@@ -385,8 +384,8 @@ def noLValues (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body
   | s => s }
 
 example : ¬Same (.equal M) (tree five) (tree (noLValues five)) := not_same [] 20 (e := .value 5) (w := [5]) (by decide +kernel) (r := .stopped) (by decide +kernel) (by decide)
-#guard !Tree.agrees known five (noLValues five)
-#guard Tree.agrees known five (five.pruneUnusedLValues fun _ => false)
+#guard !Tree.agrees knows five (noLValues five)
+#guard Tree.agrees knows five (five.pruneUnusedLValues fun _ => false)
 #guard (five.pruneUnusedLValues fun _ => false).body matches [.instr ⟨_, some _, _, _⟩, .instr ⟨_, none, _, _⟩, _]
 
 /-- `{ const [a, b] = … }; return b`, where the first part is remembered, and so `b` is declared before it. -/
@@ -402,10 +401,10 @@ def forgetful (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body
   | s => s }
 
 example : ¬Same (.equal M) (tree pattern) (tree (forgetful pattern)) := not_same [7] 20 (e := .value 1) (w := [7]) (by decide +kernel) (r := .stopped) (by decide +kernel) (by decide)
-#guard !Tree.agrees known pattern (forgetful pattern)
+#guard !Tree.agrees knows pattern (forgetful pattern)
 #guard
   let (f, made) := pattern.extractScopeDeclarationsFromDestructuring (fun o => o == .print) 5
-  Tree.agrees known pattern f && made = [5] && f.body matches .scope _ [_, .instr ⟨_, none, .action (.store .reassign ..), _⟩] :: _
+  Tree.agrees knows pattern f && made = [5] && f.body matches .scope _ [_, .instr ⟨_, none, .action (.store .reassign ..), _⟩] :: _
 
 /-- `a: { b: { if (x) break a }; print(x) }; return x`. -/
 def outer : Tree.Function Op Ask where
@@ -423,8 +422,8 @@ def sameLabel (f : Tree.Function Op Ask) : Tree.Function Op Ask := { f with body
   | s => s }
 
 example : ¬Same (.equal M) (tree outer) (tree (sameLabel outer)) := not_same [7] 20 (e := .value 7) (w := []) (by decide +kernel) (r := .ended (.value 7) [7]) (by decide +kernel) (by decide)
-#guard !Tree.agrees known outer (sameLabel outer)
-#guard Tree.agrees known outer outer.stabilizeBlockIds
+#guard !Tree.agrees knows outer (sameLabel outer)
+#guard Tree.agrees knows outer outer.stabilizeBlockIds
 #guard outer.stabilizeBlockIds.body matches .terminal (.label (.terminal _ (some ⟨1, _⟩) :: _)) (some ⟨0, _⟩) :: _
 
 /-! ## What isn't well-formed -/
@@ -457,7 +456,7 @@ def early : Tree.Function Op Ask where
 
 /-! ## All passes together -/
 
-namespace Finished
+namespace Finish
 
 /-- `print(1); return 0` -/
 def before : Function where
@@ -471,16 +470,42 @@ def asTree (f : Function) : Tree.Function Op Ask := (f.buildReactiveFunction fun
 
 example : ¬Same (.equal M) (one before) (one without) := not_same [] 20 (e := .value 0) (w := [1]) (r := .ended (.value 0) []) (by decide +kernel) (by decide +kernel) (by decide)
 
--- a wrong version is refused wherever it is on the way, and the whole function with it
-#guard (finished known (one before) [(0, [.graph "right" false before, .graph "wrong" false without, .tree "right" (asTree without)])]).isNone
-#guard (finished known (one before) [(0, [.graph "right" false before, .tree "wrong" (asTree without)])]).isNone
-#guard (finished known (one before) [(0, [.graph "right" false before, .tree "right" (asTree before)]), (1, [.graph "wrong" false without])]).isNone
--- and the right ones come out
-#guard match finished known (one before) [(0, [.graph "right" false before, .tree "right" (asTree before)])] with
-  | some [(0, .tree _ t)] => t == asTree before
-  | _ => false
+def quiet (_ : Action Op) : Rules.Role := .computes
 
-end Finished
+-- a wrong version is refused wherever it is on the way
+#guard (finish knows quiet before [.graph "right" false before, .graph "wrong" false without, .tree "right" (asTree without)]).isNone
+#guard (finish knows quiet before [.graph "right" false before, .tree "wrong" (asTree without)]).isNone
+-- and the right ones come out
+#guard match finish knows quiet before [.graph "right" false before, .tree "right" (asTree before)] with
+  | some d => d.tree == asTree before
+  | none => false
+
+/-- `print` is a hook, and a number looks at something. -/
+def noisy : Action Op → Rules.Role
+  | .op .print .. => .hook
+  | _ => .reads
+
+/-- The same function with a number that nobody uses. -/
+def more : Function := { before with blocks := [{ id := 0, instrs := [i 1 (.number 1), i 2 .print [1], i 4 (.number 2), i 3 (.number 0)], last := .return .void (v 3) }] }
+
+-- it does the same, and only what computes something can be new. What looks at something can be left out.
+#guard (finish knows quiet before [.graph "right" false more, .tree "right" (asTree more)]).isSome
+#guard (finish knows noisy before [.graph "right" false more, .tree "right" (asTree more)]).isNone
+#guard (finish knows noisy more [.graph "right" true before, .tree "right" (asTree before)]).isSome
+
+/-- The same function with another number for its variable. -/
+def renamed : Function := { before with blocks := [{ id := 0, instrs := [i 5 (.number 1), i 2 .print [5], i 3 (.number 0)], last := .return .void (v 3) }] }
+
+/-- `print` is a hook when it gets the variable 1. -/
+def first : Action Op → Rules.Role
+  | .op .print [x] .. => if x.decl = 1 then .hook else .calls
+  | _ => .computes
+
+-- two instructions that go together have to be the same for React
+#guard (finish knows quiet before [.graph "right" false renamed, .tree "right" (asTree renamed)]).isSome
+#guard (finish knows first before [.graph "right" false renamed, .tree "right" (asTree renamed)]).isNone
+
+end Finish
 
 /-! ## Which instructions are to be remembered -/
 

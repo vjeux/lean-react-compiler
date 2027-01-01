@@ -49,7 +49,7 @@ def Graph.Function.pruneUnusedLabelsHIR {Op Ask : Type} (f : Graph.Function Op A
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def pruneUnusedLabelsHIR (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.pruneUnusedLabelsHIR (P f))
+def pruneUnusedLabelsHIR (N : Knows M.Op M.Ask) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.pruneUnusedLabelsHIR (P f))
 
 /-- spec 002 FR1 -/
 theorem PruneUnusedLabelsHIR.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (pruneUnusedLabelsHIR N P) :=

@@ -69,29 +69,29 @@ structure Sources where
   runtime : TreeMap Nat Unit := {}
 
 def Sources.of (fs : List (Graph.Function Op Ask)) : Sources := fs.foldl (init := {}) fun s f => f.blocks.foldl (init := s) fun s b => b.instrs.foldl (init := s) fun s i => match i.action with
-  | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.id ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
-  | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.id (Member.split ms xs).2 }
-  | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.id (Facts.Source.toText (Ecma.Utf16.units t)) }
-  | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.id x }
+  | .op (.array is) xs _ _ => { s with arrays := s.arrays.insert i.lvalue.decl ((Item.args is xs).filterMap fun | .one x => some x | _ => none) }
+  | .op (.object ms) xs _ _ => { s with objects := s.objects.insert i.lvalue.decl (Member.split ms xs).2 }
+  | .op (.primitive (.string t)) _ _ _ => { s with strings := s.strings.insert i.lvalue.decl (Facts.Source.toText (Ecma.Utf16.units t)) }
+  | .op .getIterator [x] _ _ => { s with collections := s.collections.insert i.lvalue.decl x }
   | .op (.loadGlobal (.importSpecifier _ m n) _) _ _ _ =>
-    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.id () } else s
+    if ["react/jsx-runtime", "react/jsx-dev-runtime"].contains m && ["jsx", "jsxs", "jsxDEV"].contains n then { s with runtime := s.runtime.insert i.lvalue.decl () } else s
   | _ => s
 
 /-- `jsx(tag, { … }, key)`: the children are a property there, and an array when there are several. -/
 def Sources.jsx (s : Sources) (tag : Option Place) (name : String) (members : List (Option String × Place)) (object key : Option Place) : Look :=
   let children := (members.filter (·.1 = some "children")).map Prod.snd
   let attributes := members.filter (·.1 ≠ some "children") ++ object.toList.map (none, ·) ++ key.toList.map (some "key", ·)
-  .jsx tag name attributes (children.flatMap fun x => (s.arrays.getD x.id []) ++ [x]) (object.toList ++ children.filter fun x => s.arrays.contains x.id)
+  .jsx tag name attributes (children.flatMap fun x => (s.arrays.getD x.decl []) ++ [x]) (object.toList ++ children.filter fun x => s.arrays.contains x.decl)
 
 /-- `jsxDEV(tag, { … }, key, …)`, which `lower` leaves as a call. The object is made before it, and only for it. -/
 def Sources.element (s : Sources) (tag props : Place) (more : List Arg) : Look :=
   let key := match more with
     | .one x :: _ => some x
     | _ => none
-  let (tag, name) := match s.strings[tag.id]? with
+  let (tag, name) := match s.strings[tag.decl]? with
     | some n => (none, n)
     | none => (some tag, "")
-  match s.objects[props.id]? with
+  match s.objects[props.decl]? with
   | some ms => match s.jsx tag name ms none key with
     | .jsx tag name as children parts => .jsx tag name as (children ++ [props]) (props :: parts)
     | look => look
@@ -108,7 +108,7 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .binary o, [x, y], _ => .binary o.text x y
     | .unary _, [x], _ | .toText, [x], _ | .toKey, [x], _ => .unary x
     | .typeCast, [x], _ => .typeCast x
-    | .call is, f :: xs, _ => match s.runtime[f.id]?, Item.args is xs with
+    | .call is, f :: xs, _ => match s.runtime[f.decl]?, Item.args is xs with
       | some _, .one tag :: .one props :: more => s.element tag props more
       | _, args => .call f args
     | .methodCall is, x :: f :: xs, _ => .callMethod x f (Item.args is xs)
@@ -145,7 +145,7 @@ def Sources.look (s : Sources) (i : Graph.Instr Op) : Look := match i.action wit
     | .template _, xs, _ => .template xs
     | .await, [x], _ => .await x
     | .getIterator, [x], _ => .getIterator x
-    | .iteratorNext, [x], [y] => .advance x s.collections[x.id]? y
+    | .iteratorNext, [x], [y] => .advance x s.collections[x.decl]? y
     | .iteratorClose, [x], _ => .close x
     | .getProperties, [x], _ => .getProperties x
     | .nextPropertyOf, [x], [y] => .advance x none y
