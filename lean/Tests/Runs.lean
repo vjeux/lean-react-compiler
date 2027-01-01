@@ -140,7 +140,7 @@ def hasTools (script : Script) : Bool := [tools.cache, tools.changed].all fun x 
 
 /-- The functions of React in such a script. -/
 def react (x : String) : Global :=
-  if ["jsx", "jsxs"].contains x then .importSpecifier x "react/jsx-runtime" x else if Entry.isHookName x && ["useState", "useRef", "useEffect", "useMemo"].contains x then .importSpecifier x "react" x
+  if ["jsx", "jsxs"].contains x then .importSpecifier x "react/jsx-runtime" x else if Entry.isHookName x && ["useState", "useRef", "useEffect", "useMemo", "useCallback"].contains x then .importSpecifier x "react" x
   else .global x
 
 /-- What the compiler makes of the functions of a script, all passes included, with their names. -/

@@ -97,9 +97,10 @@ render(Tries, [{ x: { name: "a" } }, { x: null }, { x: null }, { x: { name: "b" 
 // A variable that a function captures and that is written later. What gives it isn't remembered, and the rest is.
 function Later({ a, b }) {
   let n = 0;
-  const add = () => { n += a; return n; };
+  const get = () => n;
+  n = a;
   const list = [a, b];
-  return jsxs("p", { children: [jsx("i", { children: list }), add(), add()] });
+  return jsxs("p", { children: [jsx("i", { children: list }), get(), n] });
 }
 render(Later, [{ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 3, b: 2 }]);
 
