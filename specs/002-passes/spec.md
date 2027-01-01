@@ -78,6 +78,7 @@ The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope
     return <p>{first}{name}</p>;
   }
   ```
+  The same with a Map, which is ordinary code: `const [first] = users.values()` shows the first value, the second one in the next render, and then nothing.
 - `propagateEarlyReturns`: a function returns early when a variable isn't a certain symbol, and everybody can get that symbol. This shows `Symbol(react.early_return_sentinel)`, and nothing when it's compiled:
   ```jsx
   const none = Symbol.for('react.early_return_sentinel');

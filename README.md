@@ -18,7 +18,16 @@ What there is so far:
 
 ## Why a proof
 
-Three components, tried on Dec 31 2026 with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler:
+All of these were tried with `babel-plugin-react-compiler` 1.0.0 and React 19.3.1, each rendered a few times with and without the compiler. The first one is ordinary code:
+
+```jsx
+function First({users, title}) {
+  const [first] = users.values();
+  return <p>{title}: {first}</p>;
+}
+```
+
+It keeps the Rules of React. With a Map of two names, and another title in each render, it shows *Ada* each time. Compiled, it shows *Ada*, then *Grace*, and then nothing: the compiler keeps the iterator that `users.values()` has made, and each render takes the next value out of it. Here it comes out right. Who takes a value out of an object changes it, and the check lets no block remember an object that is changed after the block.
 
 ```jsx
 function Zero({x}) {
@@ -49,7 +58,7 @@ function Effect({log}) {
 
 In three renders the effect runs three times. Compiled, it runs once. This one is what the compiler is for. But whether it's harmless depends on the effect, so it has to be said exactly what may change, and proved that nothing else does.
 
-In a small language that has just enough for them, all three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
+In a small language that has just enough for them, the last three are [theorems](lean/ReactCompiler/Small/Examples.lean): which ones are safe, which ones aren't exact, and that `Zero` needs another comparison than `===`.
 
 Compiled here and rendered with the same React:
 
@@ -99,12 +108,13 @@ function List({items}) {
 }
 ```
 
-**With the whole page at hand nothing has to be taken for granted.** [lean-js-minifier](https://github.com/vjeux/lean-js-minifier) has a check, with a theorem, that says whether two scripts show the same on a page however often the visitor clicks. It knows nothing of React and doesn't ask who wrote the second script. Here are four small apps, each in one file with a React of 50 lines, and the same pages with their components compiled:
+**With the whole page at hand nothing has to be taken for granted.** [lean-js-minifier](https://github.com/vjeux/lean-js-minifier) has a check, with a theorem, that says whether two scripts show the same on a page however often the visitor clicks. It knows nothing of React and doesn't ask who wrote the second script. Here are five small apps, each in one file with a React of 50 lines, and the same pages with their components compiled:
 
 | | React Compiler 1.0.0 | Here |
 |---|---|---|
 | a list whose current step moves with each click | the same | the same |
 | an app that changes an array after it was a prop, against the rules | **not the same** | **not the same** |
+| `First` from above | **not the same** | the same |
 | a component that tells *0* and *-0* apart | **not the same** | the same |
 | an assignment that throws and is caught | **not the same** | the same |
 
