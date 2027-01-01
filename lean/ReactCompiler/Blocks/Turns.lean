@@ -11,7 +11,7 @@ namespace ReactCompiler.Blocks
 
 open Tree Rules
 
-variable {M : Meaning} {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat}
+variable {M : Meaning} {G : Guide M.Op M.Ask} {role : Action M.Op → Role} {blocks all : List Nat}
 
 /-- `R r v`: from the value `v` one reaches only objects of the regions `r`, and those that belong to none. -/
 structure Allows (R : List Nat → M.Value → Prop) : Prop where
@@ -20,7 +20,7 @@ structure Allows (R : List Nat → M.Value → Prop) : Prop where
   parts : ∀ {r v u}, R r v → u ∈ M.parts v → R r u
 
 /-- Each variable has a value that the guide allows for it, and if it belongs to a block, then that has begun (`H`). -/
-def VarsOK (G : Guide) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.has x) a ∧ ∀ b, G.home x = some b → H b
+def VarsOK (G : Guide M.Op M.Ask) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (v : Vars M) : Prop := ∀ x a, v x = some a → R (G.has x) a ∧ ∀ b, G.home x = some b → H b
 
 variable (G role blocks all) in
 /-- The check has seen the code that is left, and the values are what the guide allows. -/
@@ -38,7 +38,7 @@ def placeRegions (here : Site) (sites : List Site) : At M → List Nat
   | _ => []
 
 /-- Where `p` goes on is code that the check has seen, at sites that were there. -/
-def GoesOn (G : Guide) (role : Action M.Op → Role) (blocks all : List Nat) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (old : List Site) (regions : List Nat) (p : At M) : Prop :=
+def GoesOn (G : Guide M.Op M.Ask) (role : Action M.Op → Role) (blocks all : List Nat) (R : List Nat → M.Value → Prop) (H : Nat → Prop) (old : List Site) (regions : List Nat) (p : At M) : Prop :=
   ∃ here sites, PlaceOK G role blocks all R H here sites p ∧ (∀ σ ∈ here :: sites, σ ∈ old) ∧ ∀ b ∈ placeRegions here sites p, b ∈ regions
 
 section
@@ -57,6 +57,14 @@ omit hR in
 theorem writes_home {here : Site} {r : List Nat} {x : Nat} (h : writesOK G here r x = true) (hh : H here.region) : ∀ c, G.home x = some c → H c := fun c hc => by
   simp only [writesOK, hc, Bool.and_eq_true, beq_iff_eq] at h
   exact h.2.2 ▸ hh
+
+omit hR in
+/-- What is in a variable where it's read. -/
+theorem VarsOK.read {v : Vars M} (h : VarsOK G R H v) {x : Place} (hg : x.given = true → ∀ b, v x.decl = some b → R [] b) {b : M.Value} (hb : v x.decl = some b) : R (hasIn G x) b := by
+  unfold hasIn
+  split
+  · next h => exact hg h b hb
+  · exact (h _ b hb).1
 
 theorem VarsOK.write {v : Vars M} (h : VarsOK G R H v) {here : Site} (hh : H here.region) {x : Option Place} {a : Option M.Value} {r : List Nat} (ha : ∀ b, a = some b → R r b)
     (hx : lvalueOK G here r x = true) : VarsOK G R H (Tree.write v x a) := by
@@ -527,7 +535,8 @@ theorem rest_seen {here : Site} {sites : List Site} {around : List (Frame M.Op M
 
 /-- After a turn of the function the check has seen what is left, unless a block begins. -/
 theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites, H σ.region) {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M} (h : PlaceOK G role blocks all R H here sites (.inside now around v))
-    (hflat : nowFlat now = true) {p : At M} (hp : turn (.inside now around v) = .goes p) (hb : ∀ s body rest, now ≠ .stmts (.scope s body :: rest)) :
+    (hflat : nowFlat now = true) {p : At M} (hp : turn (.inside now around v) = .goes p) (hb : ∀ s body rest, now ≠ .stmts (.scope s body :: rest))
+    (hgot : ∀ {a}, now = .value (.action a) → ∀ x ∈ saysGiven a, ∀ b, v x.decl = some b → R [] b) :
     GoesOn G role blocks all R H (newSites here now ++ here :: sites) (placeRegions here sites (.inside now around v)) p := by
   obtain ⟨⟨hn, ha, hsite⟩, hv, hgiven⟩ := h
   have more {p : At M} (h : GoesOn G role blocks all R H sites (laterRegions sites around) p) :
@@ -623,11 +632,12 @@ theorem turn_ok {here : Site} {sites : List Site} (hH : ∀ σ ∈ here :: sites
         cases hp
         have hx : (∀ b, x = some b → R (actionHas G role here a) b) ∧ VarsOK G R H v' := by
           cases a with
-          | load y => cases hact; exact ⟨fun b hb => (hv _ b hb).1, hv⟩
+          | load y => cases hact; exact ⟨fun b hb => hv.read (fun h => hgot rfl y (by simp [saysGiven, h])) hb, hv⟩
           | store k y z =>
             cases hact
             have hw := writes_home (H := H) (show writesOK G here (actionHas G role here (.store k y z)) y.decl = true from hu) (hH here List.mem_cons_self)
-            refine ⟨fun b hb => (hv _ b hb).1, hv.set hR (r := G.has z.decl) (fun b hb => (hv _ b hb).1) ?_ fun _ _ => hw⟩
+            have hz := fun b hb => hv.read (b := b) (fun h => hgot rfl z (by simp [saysGiven, h])) hb
+            refine ⟨hz, hv.set hR (r := hasIn G z) hz ?_ fun _ _ => hw⟩
             simp only [valueOK, actionOK, writesOK, Bool.and_eq_true, within_iff] at hu; exact hu.1
           | declare k y =>
             cases hact

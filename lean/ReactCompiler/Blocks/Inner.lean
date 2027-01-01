@@ -218,7 +218,7 @@ theorem _root_.ReactCompiler.Rules.Kept.changes (K : Kept (mem := mem) P (roleAt
     | ends hg hb => exact seen (by rw [hg]; rfl) (goesBack_world hF hb)
 
 /-- What an instruction of a render has done after one more step. -/
-theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+theorem work_went (hF : F.Lawful) {G : M.Fn → Guide M.Op M.Ask} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
     {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f) (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x)
     (hi : Inner role render n f p w₀ ns x.1.now above x.2) {c : Conf (Tree.form M)} (hs : Writes P x.1 c) :
@@ -263,7 +263,7 @@ theorem work_went (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P 
       | false => exact absurd hr (hi.alone hh (h', q) List.mem_cons_self)
 
 /-- After a step while an instruction of a render runs, it is still running, or it has ended and the render goes on. -/
-theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
+theorem work_goes (hF : F.Lawful) {G : M.Fn → Guide M.Op M.Ask} (K : Kept (mem := mem) P (roleAt role) F render R g) {x : State (F := Tree.form M) mem} {ns : List (Note mem (Tree.form M))}
     (hT : Told P (roleAt role) g x ns) (hw : WholeConf F x.1) {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op}
     {vs : List M.Value} {w₀ : M.World} {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} (hrender : render f)
     (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x) (hi : Inner role render n f p w₀ ns x.1.now above x.2) (hl : Layered (isFunction x.1.now) x.1.below) {c : Conf (Tree.form M)} (hs : Writes P x.1 c)

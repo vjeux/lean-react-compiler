@@ -18,7 +18,7 @@ open ReactCompiler ReactCompiler.Code ReactCompiler.Blocks ReactCompiler.Tree
 /-! ## Why the check says no -/
 
 section
-variable (G : Guide) (p : Passed) (blocks : List Nat)
+variable (G : Guide Op Ask) (p : Passed) (blocks : List Nat)
 
 /-- What is known of a function that is called. -/
 def called (a : Action Op) : String := match p.look a with
@@ -93,7 +93,7 @@ end
 end
 
 /-- Why the check refuses a function with these blocks, or nothing. -/
-def refusalOf (p : Passed) (t : Tree.Function Op Ask) (G : Guide) : Option (List String) :=
+def refusalOf (p : Passed) (t : Tree.Function Op Ask) (G : Guide Op Ask) : Option (List String) :=
   if check p.role G t then none
   else
     let why := (note (!G.lent.any (blockIds t).contains) "a hook lends what a block makes" ++ stmtsWhy G p (blockIds t) {} [] [] t.body).eraseDups
@@ -113,7 +113,7 @@ structure Fresh where
   never : List Nat := []
 
 /-- `needs` says what a block depends on. -/
-partial def freshIn (p : Passed) (G : Guide) (blocks : List Nat) (needs : Scope Ask → List Dependency) (ss : List (Stmt Op Ask)) : StateM Fresh (List (Stmt Op Ask)) := ss.mapM fun s => do
+partial def freshIn (p : Passed) (G : Guide Op Ask) (blocks : List Nat) (needs : Scope Ask → List Dependency) (ss : List (Stmt Op Ask)) : StateM Fresh (List (Stmt Op Ask)) := ss.mapM fun s => do
   let add (x : Place) : StateM Fresh Unit := modify fun s => { s with vars := s.vars.insert x.decl }
   let isFresh (x : Place) : StateM Fresh Bool := return (← get).vars.contains x.decl || (G.has x.decl).any fun b => 1 < b && !blocks.contains b
   let note (i : Instr Op Ask) : StateM Fresh Unit := do

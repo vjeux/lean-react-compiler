@@ -1,5 +1,6 @@
 import ReactCompiler.Blocks.Remember
 import ReactCompiler.Blocks.Parts
+import ReactCompiler.Blocks.Since
 import ReactCompiler.Rules
 
 /-!
@@ -15,6 +16,7 @@ for objects of which nothing is known, but that nobody will change: what somebod
 - For each variable the guide says of which regions the objects in its value can be (`has`), and for each region of which ones all those are that one gets to from its objects (`holds`).
   What is in neither of these, but reached, is no object that this render made and can change: it was there before, it came from a hook, or it was given to React.
 - An instruction that may change what it reaches must reach objects of its own region only. One that changes only its first operand can have others in it.
+- A read can say that React has got the objects in the variable by now (`Place.given`). Then it has none that somebody can change. `saysRight` sees that it's so, with a table that comes along.
 - A block reads its dependencies, and variables that are written nowhere else (`home`). What it writes and somebody reads later is in the cache.
 -/
 
@@ -25,13 +27,15 @@ open Tree Rules
 variable {Op Ask : Type}
 
 /-- What is known of the variables of a function, by their numbers. -/
-structure Guide where
+structure Guide (Op Ask : Type) where
   has : Nat → List Nat
   holds : Nat → List Nat
   /-- The block that a variable belongs to, if no other code writes it. -/
   home : Nat → Option Nat
   /-- The regions of objects that go to a hook that keeps them for anybody to change. No block looks at them. -/
   lent : List Nat := []
+  /-- What is so from some place on. -/
+  known : Table Op Ask := {}
 
 /-- Where an instruction stands. -/
 structure Site where
@@ -67,10 +71,13 @@ end
 def within (xs ys : List Nat) : Bool := xs.all (ys.contains ·)
 
 section
-variable (G : Guide) (role : Action Op → Role) (here : Site)
+variable (G : Guide Op Ask) (role : Action Op → Role) (here : Site)
+
+/-- The regions of the objects in a variable where it's read. -/
+def hasIn (x : Place) : List Nat := if x.given then [] else G.has x.decl
 
 /-- The regions of the objects in the values of some variables. -/
-def hasAll (xs : List Place) : List Nat := xs.flatMap (G.has ·.decl)
+def hasAll (xs : List Place) : List Nat := xs.flatMap (hasIn G)
 
 /-- The regions of all objects that one reaches from some variables. -/
 def reaches (xs : List Place) : List Nat := hasAll G xs ++ (hasAll G xs).flatMap G.holds
@@ -80,14 +87,14 @@ def Site.own : List Nat := if Nat.ble here.region 1 then [] else [here.region]
 
 /-- The regions of the objects in the value of an instruction. -/
 def actionHas (a : Action Op) : List Nat := match a with
-  | .load x => G.has x.decl
-  | .store _ _ y => G.has y.decl
+  | .load x => hasIn G x
+  | .store _ _ y => hasIn G y
   | .declare _ _ => []
   | .op _ args _ _ => match role a with
     | .computes => []
     | .reads => reaches G args
     | .finds | .stores => here.region :: reaches G args
-    | .makes | .calls => [here.region]
+    | .makes | .captures | .calls => [here.region]
     | .closes | .shows | .hook | .lends => []
 
 /-- Here this variable can be written, with a value that has objects of these regions. -/
@@ -105,7 +112,7 @@ def actionOK (a : Action Op) : Bool := match a with
     match role a with
     | .reads | .computes | .shows => true
     | .closes => r.isEmpty
-    | .makes | .finds => within (here.region :: r) (G.holds here.region)
+    | .makes | .captures | .finds => within (here.region :: r) (G.holds here.region)
     | .stores => within (hasAll G (args.take 1)) here.own && within (here.region :: r) (G.holds here.region)
     | .calls => within r here.own && within [here.region] (G.holds here.region)
     | .hook => !here.block
@@ -145,7 +152,7 @@ end
 /-! ## Statements -/
 
 section
-variable (G : Guide) (role : Action Op → Role) (blocks all : List Nat)
+variable (G : Guide Op Ask) (role : Action Op → Role) (blocks all : List Nat)
 
 /-- What a block needs beside its instructions, when `reads` are the variables that are read after it. -/
 def scopeOK (reads : List Nat) (s : Scope Ask) (body : List (Stmt Op Ask)) : Bool :=
@@ -188,16 +195,26 @@ def blockIds (f : Function Op Ask) : List Nat := (stmtsBlocks f.body).map (·.1.
 def regionIds (f : Function Op Ask) : List Nat := 0 :: 1 :: stmtsRegions f.body
 
 /-- The guide agrees with the function, when `role` says what its instructions are. -/
-def agrees (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool :=
+def agrees (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) : Bool :=
   stmtsFlat f.body && decide (blockIds f).Nodup && (blockIds f).all (Nat.blt 1 ·) && (f.context ++ f.params.map (·.place)).all (fun x => (G.home x.decl).isNone) && within (regionIds f) (G.holds 1) &&
     G.lent.all (fun b => !(blockIds f).contains b && !(b == 1)) && stmtsOK G role (blockIds f) (regionIds f) {} [] [] f.body
 
 /-- A function that captures no object of this render is one that nobody changes. Any other one is an object that has in it what it captures, as `{ a }` has. -/
-def capturing (role : Action Op → Role) (G : Guide) (a : Action Op) : Role := match role a, a with
-  | .closes, .op _ args _ _ => if (reaches G args).isEmpty then .closes else .makes
+def capturing (role : Action Op → Role) (G : Guide Op Ask) (a : Action Op) : Role := match role a, a with
+  | .closes, .op _ args _ _ => if (reaches G args).isEmpty then .closes else .captures
   | r, _ => r
 
 /-- spec 002 FR2: all blocks of this function can be skipped (`check_sound`), when the rules are kept for what `role` says of its instructions. -/
-def check (role : Action Op → Role) (G : Guide) (f : Function Op Ask) : Bool := agrees (capturing role G) G f
+def check [DecidableEq Op] [DecidableEq Ask] (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) : Bool :=
+  agrees (capturing role G) G f && saysRight (capturing role G) G.known f
+
+/-- What the check has found out. -/
+structure Passes (role : Action Op → Role) (G : Guide Op Ask) (f : Function Op Ask) : Prop where
+  agrees : agrees role G f = true
+  known : ∃ S, Follows role f S
+
+theorem check_passes [DecidableEq Op] [DecidableEq Ask] {role : Action Op → Role} {G : Guide Op Ask} {f : Function Op Ask} (h : check role G f = true) : Passes (capturing role G) G f := by
+  simp only [check, Bool.and_eq_true] at h
+  exact ⟨h.1, _, saysRight_follows h.2⟩
 
 end ReactCompiler.Blocks

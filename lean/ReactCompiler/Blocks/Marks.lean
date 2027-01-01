@@ -72,13 +72,8 @@ theorem read_head {v : Vars M} {xs : List Nat} {vs : List M.Value} (h : v.read x
 /-- The mark of what an instruction has made. -/
 def newMark (ρ : Nat) : Role → Option Nat
   | .reads | .computes => some 1
-  | .makes | .finds | .stores | .calls => some ρ
+  | .makes | .captures | .finds | .stores | .calls => some ρ
   | _ => none
-
-/-- React gets what it reaches. -/
-def frees : Role → Bool
-  | .shows | .hook | .lends => true
-  | _ => false
 
 open Classical in
 /-- The marks after an instruction at region `ρ` with the operands `vs`. -/
@@ -108,16 +103,16 @@ theorem marked_none (h : ¬mem.New w₀ w' t) (hk : κ t = none) : marked κ ρ 
 end
 
 /-- What the check has found out of an instruction at region `ρ` whose operands reach the regions `rs`, and the first one of them `rs₁`. -/
-structure Fits (G : Guide) (r : Role) (ρ : Nat) (rs rs₁ : List Nat) : Prop where
+structure Fits (G : Guide M.Op M.Ask) (r : Role) (ρ : Nat) (rs rs₁ : List Nat) : Prop where
   closed : ∀ b ∈ rs, ∀ c ∈ G.holds b, c ∈ rs
   closes : r = .closes → rs = []
-  makes : r = .makes ∨ r = .finds ∨ r = .stores ∨ r = .calls → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
+  makes : r = .makes ∨ r = .captures ∨ r = .finds ∨ r = .stores ∨ r = .calls → ρ ∈ G.holds ρ ∧ ∀ b ∈ rs, b ∈ G.holds ρ
   stores : r = .stores → ∀ b ∈ rs₁, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
   calls : r = .calls → ∀ b ∈ rs, b = ρ ∧ ρ ≠ 0 ∧ ρ ≠ 1
   lends : r = .lends → ∀ b ∈ rs, b ∈ G.lent
 
 section
-variable {G : Guide} {all : List Nat} {κ : Marks mem} {ρ : Nat} {r : Role} {rs rs₁ : List Nat} {vs : List M.Value} {w₀ w' : M.World}
+variable {G : Guide M.Op M.Ask} {all : List Nat} {κ : Marks mem} {ρ : Nat} {r : Role} {rs rs₁ : List Nat} {vs : List M.Value} {w₀ w' : M.World}
 
 theorem own_mem {here : Site} {b : Nat} (h : b ∈ here.own) : b = here.region ∧ here.region ≠ 0 ∧ here.region ≠ 1 := by
   unfold Site.own at h
@@ -138,7 +133,9 @@ theorem fits_of_ok {role : Action M.Op → Role} {here : Site} {op : M.Op} {args
   generalize role (.op op args k targets) = r at hrole ⊢
   refine ⟨hclosed, ?_, ?_, ?_, ?_, ?_⟩
   · rintro rfl; exact List.isEmpty_iff.1 hrole
-  · rintro (rfl | rfl | rfl | rfl)
+  · rintro (rfl | rfl | rfl | rfl | rfl)
+    · simp only [within_iff] at hrole
+      exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
     · simp only [within_iff] at hrole
       exact ⟨hrole _ List.mem_cons_self, fun b hb => hrole b (List.mem_cons_of_mem _ hb)⟩
     · simp only [within_iff] at hrole

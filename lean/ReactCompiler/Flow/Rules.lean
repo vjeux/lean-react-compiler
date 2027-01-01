@@ -642,12 +642,12 @@ says that nothing is known. -/
 theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := by
   have works {b : List (Layer F)} {o : Past mem} {ns : List (Note mem F)} {g' : M.Going} {x' ns' n' q ws y'} (ht : Told P role g (⟨.instr g', b⟩, o) ns)
       (w : Works mem Q role' render g x' ns' n' q ws y') {n : Note mem F} (hmem : n ∈ ns) (hb : Busy sims n n') :
-      ∃ p vs y, Works mem P role render g (⟨.instr g', b⟩, o) ns n p vs y ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n'.fn q ∧ ws.head? = vs.head? := by
-    obtain ⟨p, vs, y, q₁, ws₁, y₁, hp, hq, hy, hr, _, hh, _⟩ := hb.now
+      ∃ p vs y, Works mem P role render g (⟨.instr g', b⟩, o) ns n p vs y ∧ y.1.world mem = y'.1.world mem ∧ role n.fn p = role' n'.fn q ∧ ws.head? = vs.head? ∧ ∀ v ∈ ws, v ∈ vs := by
+    obtain ⟨p, vs, y, q₁, ws₁, y₁, hp, hq, hy, hr, hvs, hh, _⟩ := hb.now
     rw [w.now] at hq
     cases hq
     have hr : role n.fn p = role' n'.fn q := by rw [← hb.fn]; exact hr
-    exact ⟨p, vs, y, ⟨ht, hmem, by rw [hb.fn]; exact w.render, hp, by rw [hr]; exact w.noHook⟩, hy, hr, hh⟩
+    exact ⟨p, vs, y, ⟨ht, hmem, by rw [hb.fn]; exact w.render, hp, by rw [hr]; exact w.noHook⟩, hy, hr, hh, hvs⟩
   intro r
   cases r with
   | looks =>
@@ -668,7 +668,7 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
       rcases told_instr (sims := sims) hA hn w.told rfl with ⟨b, b'', o', ns, he, htold, hb, hu⟩ | ⟨f, q₁, op, ws₁, v, w₁, b'', o', rfl, he, hj, hv, _⟩
       · cases he
         obtain ⟨n, hmem, hbusy⟩ := under_mem hu w.note
-        obtain ⟨p, vs, y, wP, hy, hrole, hh⟩ := works htold w hmem hbusy
+        obtain ⟨p, vs, y, wP, hy, hrole, hh, _⟩ := works htold w hmem hbusy
         obtain ⟨c, hsP, hbc⟩ := hb.instr_writes hA hs
         have hwc : c.world mem = c'.world mem := hbc.world hA
         have := K .quiet wP (by rw [hrole]; exact hr) hsP t ht (by rw [hwc]; exact hne)
@@ -710,6 +710,17 @@ theorem Kept.pass (K : Kept P role A render R g) : Kept Q role' A render R g := 
         obtain ⟨p, vs, y, wP, hy, hrole, _⟩ := works ht w List.mem_cons_self hbusy
         rw [← hy]
         exact K .makes wP (by rw [hrole]; exact hr) rfl hs
+    · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
+      rw [w.now] at hnow; cases hnow
+      rw [hrole] at hr
+      rcases hr with hr | hr | hr <;> cases hr
+  | closes =>
+    intro x' ms' n' q ws y' g' v w₂ w hr hg hs u hu'
+    rcases told_instr (sims := sims) hA hn w.told hg with ⟨b, b', o, ns, rfl, ht, hb, hu⟩ | ⟨f, q₁, op, ws₁, v₁, w₁, b', o, rfl, rfl, hj, hv, htop⟩
+    · cases hu with
+      | function _ hbusy _ =>
+        obtain ⟨p, vs, y, wP, hy, hrole, _, hvs⟩ := works ht w List.mem_cons_self hbusy
+        exact K .closes wP (by rw [hrole]; exact hr) rfl hs u (hvs u hu')
     · obtain ⟨_, _, hnow, hrole, _⟩ := htop n' ms' rfl
       rw [w.now] at hnow; cases hnow
       rw [hrole] at hr

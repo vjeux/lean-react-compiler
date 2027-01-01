@@ -128,6 +128,9 @@ structure Footing.Lawful (F : Footing mem) : Prop where
   /-- What is in something are single objects. -/
   value_only : ∀ v, Only mem.onValue (Occurs mem.onValue v) v
   cell_only : ∀ x, Only mem.onCell (Occurs mem.onCell x) x
+  /-- An object that is in something still is when objects are replaced, where it is then. -/
+  value_occurs : ∀ {s v r}, Occurs mem.onValue v r → Occurs mem.onValue (mem.onValue s v) (s r)
+  cell_occurs : ∀ {s x r}, Occurs mem.onCell x r → Occurs mem.onCell (mem.onCell s x) (s r)
   undefined : ∀ s, mem.onValue s M.undefined = M.undefined
   parts : ∀ s v, M.parts (mem.onValue s v) = (M.parts v).map (mem.onValue s)
   /-- A question about values doesn't depend on where the objects are. -/

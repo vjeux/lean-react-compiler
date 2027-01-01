@@ -71,6 +71,7 @@ theorem act_inside {S : Nat → Prop} {w : World} (hc : ∀ (r : Nat) (xs : List
   · exact hvs
   · exact hvs
   · exact hvs
+  · exact fun _ h => by cases h
   · next r =>
     have hS : S r := hvs r List.mem_cons_self
     split
@@ -219,7 +220,7 @@ theorem act_goes {s : Nat → Nat} {V : Nat → Prop} {u w : World} {op : Op} {v
     (ha : ∀ r t, r ∈ Holds.refs vs → t ∈ Holds.refs vs → s r = s t → r = t) : (act u op vs).Goes s (act w op (Holds.on s vs)) := by
   cases op with
   | lit n => cases vs <;> first | exact ⟨_, rfl, hw⟩ | trivial
-  | make | jsx | closure => rfl
+  | make | jsx | closure | empty => rfl
   | get i =>
     match vs, hV with
     | [.ref r], hV =>
@@ -425,6 +426,8 @@ theorem footing_lawful : foot.Lawful where
   waiting_comp s t g := congrArg (fun t => ({ g with task := t } : Going)) (Holds.on_on s t (Going.task g))
   value_only v := only_occurs (X := Value) v
   cell_only x := only_occurs (X := List Value) x
+  value_occurs h := occurs_on (X := Value) h
+  cell_occurs h := occurs_on (X := List Value) h
   undefined _ := rfl
   parts _ _ := rfl
   answer {S s vs} a _ _ := by

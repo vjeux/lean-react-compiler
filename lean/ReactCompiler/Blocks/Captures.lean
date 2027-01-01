@@ -4,17 +4,17 @@ import ReactCompiler.Blocks.Layers
 # A function that captures something
 
 A function that captures an object of this render has it in it, as `{ a }` has. The check takes it for such an object then (`capturing`). The rules say less of these than of functions, so a
-program that keeps them keeps them that way, too (`Kept.makes`).
+program that keeps them keeps them that way, too (`Kept.captures`).
 -/
 
 namespace ReactCompiler.Rules
 
 section
 variable {M : Meaning} {F : Form M} {mem : Memory M} {P : Program F} {role role' : M.Fn → F.Place → Role}
-  (h : ∀ f p, role' f p = role f p ∨ role f p = .closes ∧ role' f p = .makes)
+  (h : ∀ f p, role' f p = role f p ∨ role f p = .closes ∧ role' f p = .captures)
 include h
 
-theorem told_makes {g : M.Going} {x : State (F := F) mem} {ns : List (Note mem F)} : Told P role' g x ns ↔ Told P role g x ns := by
+theorem told_captures {g : M.Going} {x : State (F := F) mem} {ns : List (Note mem F)} : Told P role' g x ns ↔ Told P role g x ns := by
   have done_ (n : Note mem F) (x : State (F := F) mem) : n.done role' x = n.done role x := by
     unfold Note.done
     split
@@ -36,9 +36,9 @@ theorem told_makes {g : M.Going} {x : State (F := F) mem} {ns : List (Note mem F
     | reuses _ hc hs ih => exact .reuses ih hc hs
 
 /-- A program keeps the rules, too, when a function that it makes is taken for any other object. -/
-theorem Kept.makes {A : Footing mem} {render : M.Fn → Bool} {R : React M} {g : M.Going} (K : Kept P role A render R g) : Kept P role' A render R g := by
+theorem Kept.captures {A : Footing mem} {render : M.Fn → Bool} {R : React M} {g : M.Going} (K : Kept P role A render R g) : Kept P role' A render R g := by
   have works {x ns n p vs y} (w : Works mem P role' render g x ns n p vs y) : Works mem P role render g x ns n p vs y := by
-    refine ⟨(told_makes h).1 w.told, w.note, w.render, w.now, ?_⟩
+    refine ⟨(told_captures h).1 w.told, w.note, w.render, w.now, ?_⟩
     have := w.noHook
     rcases h n.fn p with e | ⟨e, _⟩
     · rwa [e] at this
@@ -69,10 +69,16 @@ theorem Kept.makes {A : Footing mem} {render : M.Fn → Bool} {R : React M} {g :
     refine K .makes (works w) ?_
     rcases h n.fn p with e | ⟨e, _⟩
     · rwa [e] at hr
-    · exact .inr e
+    · exact .inr (.inl e)
+  | closes =>
+    intro x ns n p vs y g' v w' w hr
+    refine K .closes (works w) ?_
+    rcases h n.fn p with e | ⟨e, _⟩
+    · rwa [e] at hr
+    · exact .inl e
   | given =>
     intro f p w b o ns n op vs c hT hf ht hr
-    refine K .given ((told_makes h).1 hT) hf ht ?_
+    refine K .given ((told_captures h).1 hT) hf ht ?_
     rcases h f p with e | ⟨_, e⟩
     · rwa [e] at hr
     · rw [e] at hr; exact hr.elim nofun nofun
@@ -82,7 +88,7 @@ theorem Kept.makes {A : Footing mem} {render : M.Fn → Bool} {R : React M} {g :
     rcases h n.fn p with e | ⟨_, e⟩
     · rwa [e] at hr
     · rw [e] at hr; exact hr.elim nofun nofun
-  | ended => exact fun hT => K .ended ((told_makes h).1 hT)
+  | ended => exact fun hT => K .ended ((told_captures h).1 hT)
   | alone => exact fun w => K .alone (works w)
   | called => exact K .called
   | order => exact K .order
@@ -100,12 +106,12 @@ open Tree Rules
 
 variable {M : Meaning}
 
-theorem capturing_makes (role : M.Fn → Action M.Op → Role) (G : M.Fn → Guide) (f : M.Fn) (p : At M) :
-    roleAt (fun f => capturing (role f) (G f)) f p = roleAt role f p ∨ roleAt role f p = .closes ∧ roleAt (fun f => capturing (role f) (G f)) f p = .makes := by
+theorem capturing_captures (role : M.Fn → Action M.Op → Role) (G : M.Fn → Guide M.Op M.Ask) (f : M.Fn) (p : At M) :
+    roleAt (fun f => capturing (role f) (G f)) f p = roleAt role f p ∨ roleAt role f p = .closes ∧ roleAt (fun f => capturing (role f) (G f)) f p = .captures := by
   unfold roleAt
   split
   · next a _ _ =>
-    show capturing (role f) (G f) a = role f a ∨ role f a = .closes ∧ capturing (role f) (G f) a = .makes
+    show capturing (role f) (G f) a = role f a ∨ role f a = .closes ∧ capturing (role f) (G f) a = .captures
     unfold capturing
     split
     · next args _ _ hr =>

@@ -1,10 +1,9 @@
-import ReactCompiler.Blocks.Hold
+import ReactCompiler.Blocks.SoFar
 
 /-!
-# The objects of a render, by regions
+# A render that runs
 
-While a render runs, each object that it has made itself and that it can still change is marked with the region that made it (`Marks`). The guide says right which regions one reaches from
-where (`HeapOK`, `TopAt`), also while an instruction of the render is running (`WorkAt`).
+What is so of a render while it runs: its code was seen by the check, and the marks of its objects agree with the guide (`TopAt`), also while one of its instructions is running (`WorkAt`).
 -/
 
 namespace ReactCompiler.Blocks
@@ -13,65 +12,13 @@ open Tree Rules
 
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
 
-/-- The region of an object. Without one it was there before the render, came from a hook or was given to React: nobody changes it any more, or it's none of ours. -/
-abbrev Marks (mem : Memory M) := mem.Ref → Option Nat
-
-def Allowed (κ : Marks mem) (r : List Nat) (t : mem.Ref) : Prop := ∀ b, κ t = some b → b ∈ r
-
-/-- From this value one reaches only these regions, and it has only objects that are there. -/
-def Reached (mem : Memory M) (κ : Marks mem) (w : M.World) (r : List Nat) (v : M.Value) : Prop := Only mem.onValue (fun t => mem.Has w t ∧ Allowed κ r t) v
-
-theorem reached_allows (hF : F.Lawful) (κ : Marks mem) (w : M.World) : Allows (M := M) (Reached mem κ w) where
-  more h hv := hv.mono fun _ ht => ⟨ht.1, fun b hb => h b (ht.2 b hb)⟩
-  undefined _ := hF.undefined_only _
-  parts h hu := hF.parts_only h _ hu
-
-/-- What the guide says of the regions is right in this world. -/
-structure HeapOK (G : Guide) (all : List Nat) (κ : Marks mem) (w : M.World) : Prop where
-  /-- Of region 1 nothing is known. -/
-  cells : ∀ {t x}, mem.cell w t = some x → κ t ≠ some 1 → Only mem.onCell (fun u => ∀ c, κ u = some c → ∃ b, κ t = some b ∧ c ∈ G.holds b) x
-  rest : Only mem.onRest (fun u => κ u = none) (mem.rest w)
-  there : ∀ {t b}, κ t = some b → mem.Has w t
-  known : ∀ {t b}, κ t = some b → b ∈ all
-
-/-- What an instruction can get to: what belongs to no region, and what one reaches from its operands. -/
-def Given (κ : Marks mem) (w : M.World) (vs : List M.Value) (t : mem.Ref) : Prop := κ t = none ∨ Reach mem w vs t
-
-theorem reach_cells (hF : F.Lawful) {w : M.World} {vs : List M.Value} {t : mem.Ref} {x : mem.Cell} (h : Reach mem w vs t) (hx : mem.cell w t = some x) :
-    Only mem.onCell (Reach mem w vs) x := (hF.cell_only x).mono fun _ hr S hS hvs => (hS _ _ (h S hS hvs) hx).occurs hr
-
-theorem reach_values (hF : F.Lawful) {w : M.World} {vs : List M.Value} : ∀ v ∈ vs, Only mem.onValue (Reach mem w vs) v := fun v hv =>
-  (hF.value_only v).mono fun _ hr _ _ hvs => (hvs v hv).occurs hr
-
-theorem given_closed (hF : F.Lawful) {G : Guide} {all : List Nat} {κ : Marks mem} {w : M.World} (h : HeapOK G all κ w) (vs : List M.Value) : mem.Closed (Given κ w vs) w where
-  cells {t x} ht hx := by
-    rcases ht with ht | ht
-    · refine (h.cells hx (by rw [ht]; exact nofun)).mono fun u hu => .inl ?_
-      cases hc : κ u with
-      | none => rfl
-      | some c => obtain ⟨b, hb, _⟩ := hu c hc; rw [ht] at hb; cases hb
-    · exact (reach_cells hF ht hx).mono fun _ h => .inr h
-  rest := h.rest.mono fun _ h => .inl h
-
-/-- What one reaches from some values is of the regions that the guide says, when these hold no others. -/
-theorem reach_allowed {G : Guide} {all : List Nat} {κ : Marks mem} {w : M.World} (h : HeapOK G all κ w) {r : List Nat} (hr : ∀ b ∈ r, ∀ c ∈ G.holds b, c ∈ r)
-    (h1 : ∀ b ∈ all, b ∈ G.holds 1) {vs : List M.Value} (hvs : ∀ v ∈ vs, Only mem.onValue (Allowed κ r) v) {t : mem.Ref} (ht : Reach mem w vs t) : Allowed κ r t := by
-  by_cases h1r : 1 ∈ r
-  · exact fun b hb => hr 1 h1r b (h1 b (h.known hb))
-  replace h1 := h1r
-  refine ht (Allowed κ r) (fun u x hu hx => (h.cells hx fun e => h1 (hu 1 e)).mono fun u' hu' c hc => ?_) hvs
-  obtain ⟨b, hb, hcb⟩ := hu' c hc
-  exact hr b (hu b hb) c hcb
-
-/-! ## A render that runs -/
-
 /-- What an instruction is at its place. -/
 def roleAt (role : M.Fn → Action M.Op → Role) (f : M.Fn) : At M → Role
   | .inside (.value (.action a)) _ _ => role f a
   | _ => .reads
 
 section
-variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool)
+variable (P) (G : M.Fn → Guide M.Op M.Ask) (role : M.Fn → Action M.Op → Role) (render : M.Fn → Bool)
 
 /-- The block with this number isn't to come any more. -/
 def Begun (p : At M) (b : Nat) : Prop := ∀ b' ∈ blocksAt p, b'.1.id ≠ b
@@ -98,6 +45,8 @@ structure TopAt (κ : Marks mem) (here : Site) (sites : List Site) (n : Note mem
   fresh : ∀ b ∈ blocksAt p, (∀ t, κ t ≠ some b.1.id) ∧ ∀ σ ∈ here :: sites, σ.region ≠ b.1.id
   /-- Since its last hook it is the same render. -/
   since : After P n.since x
+  /-- What is known here is so. -/
+  known : ∃ (S : Point M.Op M.Ask → List Fact → Prop) (q : Chart.At M (Point M.Op M.Ask)), Follows (role f) (P f) S ∧ Tree.Shows p q ∧ KnownIn S κ w q
 
 /-- Nobody changes this object once the next step is done. -/
 def Soon (P : Program (Tree.form M)) (y : State (F := Tree.form M) mem) (t : mem.Ref) : Prop := ∀ c, Writes P y.1 c → Fixed P (c, y.2.after P y.1) t
@@ -125,16 +74,39 @@ structure WorkAt (F : Footing mem) (κ : Marks mem) (here : Site) (sites : List 
 
 end
 
+/-- What an action says is known is so. -/
+theorem TopAt.got {P : Program (Tree.form M)} {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} {κ : Marks mem} {here : Site} {sites : List Site}
+    {n : Note mem (Tree.form M)} {f : M.Fn} {a : Action M.Op} {around : List (Frame M.Op M.Ask)} {v : Vars M} {w : M.World} {x : State (F := Tree.form M) mem}
+    (h : TopAt P G role render κ here sites n f (.inside (.value (.action a)) around v) w x) : ∀ y ∈ saysGiven a, ∀ b, v y.decl = some b → Reached mem κ w [] b := by
+  obtain ⟨S, q, hS, hq, hk⟩ := h.known
+  cases hq with
+  | value hv =>
+    obtain ⟨fs, hp, hf⟩ := hk
+    intro y hy b hb
+    have := List.all_eq_true.1 (hS.known hp) y hy
+    exact hf _ (List.contains_iff_mem.1 this) b (by rw [hv.key]; exact hb)
+
+/-- After a turn that runs no instruction. -/
+theorem known_goes {role : Action M.Op → Role} {f : Function M.Op M.Ask} {κ : Marks mem} {w : M.World} {p p' : At M}
+    (h : ∃ (S : Point M.Op M.Ask → List Fact → Prop) (q : Chart.At M (Point M.Op M.Ask)), Follows role f S ∧ Tree.Shows p q ∧ KnownIn S κ w q) (hp : turn p = .goes p') :
+    ∃ (S : Point M.Op M.Ask → List Fact → Prop) (q : Chart.At M (Point M.Op M.Ask)), Follows role f S ∧ Tree.Shows p' q ∧ KnownIn S κ w q := by
+  obtain ⟨S, q, hS, hq, hk⟩ := h
+  have hturn : Turn.Alike _ (turn _) _ := f.draws.turn hq
+  rw [hp] at hturn
+  generalize ht : f.chart.turn q = t at hturn
+  cases hturn with
+  | goes hq => exact ⟨S, _, hS, hq, known_turn hS hk ht⟩
+
 /-! ## Steps -/
 
-theorem PlaceOK.mono {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R R' : List Nat → M.Value → Prop} {H H' : Nat → Prop} (hr : ∀ r v, R r v → R' r v)
+theorem PlaceOK.mono {G : Guide M.Op M.Ask} {role : Action M.Op → Role} {blocks all : List Nat} {R R' : List Nat → M.Value → Prop} {H H' : Nat → Prop} (hr : ∀ r v, R r v → R' r v)
     (hh : ∀ b, H b → H' b) {here : Site} {sites : List Site} {p : At M} (h : PlaceOK G role blocks all R H here sites p) : PlaceOK G role blocks all R' H' here sites p := by
   cases p with
   | inside => exact ⟨h.1, fun x a hx => ⟨hr _ _ (h.2.1 x a hx).1, fun b hb => hh b ((h.2.1 x a hx).2 b hb)⟩, fun s a e => (h.2.2 s a e).imp fun r h => ⟨h.1, hr _ _ h.2⟩⟩
   | _ => trivial
 
 /-- Values that stay as they are. -/
-theorem PlaceOK.map_same {G : Guide} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {k : M.Value → M.Value}
+theorem PlaceOK.map_same {G : Guide M.Op M.Ask} {role : Action M.Op → Role} {blocks all : List Nat} {R : List Nat → M.Value → Prop} {H : Nat → Prop} {k : M.Value → M.Value}
     (hk : ∀ r v, R r v → k v = v) {here : Site} {sites : List Site} {now : Tree.Now M} {around : List (Frame M.Op M.Ask)} {v : Vars M}
     (h : PlaceOK G role blocks all R H here sites (.inside now around v)) :
     (At.inside now around v).map k = .inside now around v := by
@@ -153,7 +125,7 @@ theorem PlaceOK.map_same {G : Guide} {role : Action M.Op → Role} {blocks all :
   rw [hv, hn]
 
 section
-variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} (hF : F.Lawful)
+variable {G : M.Fn → Guide M.Op M.Ask} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Bool} (hF : F.Lawful)
 include hF
 
 /-- An instruction begins. -/
@@ -246,7 +218,7 @@ structure Ended (P : Program (Tree.form M)) (render : M.Fn → Bool) (role : M.F
   value : Only mem.onValue (with_ mem (Given κ w₀ vs) w₀ w') e.val
 
 omit hF in
-theorem WorkAt.went {G : M.Fn → Guide} {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
+theorem WorkAt.went {G : M.Fn → Guide M.Op M.Ask} {κ : Marks mem} {here : Site} {sites : List Site} {n : Note mem (Tree.form M)} {f : M.Fn} {p : At M} {op : M.Op} {vs : List M.Value} {w₀ : M.World}
     {y : State (F := Tree.form M) mem} {above b : List (Layer (Tree.form M))} {x : State (F := Tree.form M) mem} (h : WorkAt P G role render F κ here sites n f p op vs w₀ y above b x) :
     Went P render role κ n f p vs w₀ y x.2 (x.1.world mem) := ⟨h.stays, h.has, h.changes, h.made, h.kept, h.given⟩
 
