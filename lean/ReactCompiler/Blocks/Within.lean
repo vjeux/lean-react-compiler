@@ -18,6 +18,8 @@ variable (P) (G : M.Fn → Guide) (role : M.Fn → Action M.Op → Role) (render
 /-- In the render `f` a block of the site `σ` began at `x₀`, when the objects had the marks `κ₀`. What is given away or looked at in it is over by then. -/
 structure Opens (f : M.Fn) (x₀ : State (F := Tree.form M) mem) (ns₀ : List (Note mem (Tree.form M))) (κ₀ : Marks mem) (σ : Site) (old : List Site) : Prop where
   block : σ.block = true
+  known : σ.region ∈ blockIds (P f)
+  out : σ.region ∉ σ.open_
   /-- The sites that the render had before. -/
   old : ∀ τ ∈ old, τ.region ≠ σ.region
   over : ∀ {t i}, κ₀ t = some i → i = σ.region ∨ i = 0 ∨ i = 1 ∨ i ∉ σ.open_ → i ∉ (G f).lent → Settled P G role render F x₀ ns₀ t
@@ -192,8 +194,8 @@ end
 
 section
 variable {G : M.Fn → Guide} {role : M.Fn → Action M.Op → Role} {render : M.Fn → Prop} (hF : F.Lawful) {g : M.Going} (K : Kept (mem := mem) P (roleAt role) F render g)
-  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) {f : M.Fn} (hf : render f)
-include hF K hcheck hf
+  (hcheck : ∀ f, render f → check (role f) (G f) (P f) = true) (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {f : M.Fn} (hf : render f)
+include hF K hcheck hplain hf
 
 section
 variable {x₀ : State (F := Tree.form M) mem} {ns₀ : List (Note mem (Tree.form M))} {κ₀ : Marks mem} {n₀ : Note mem (Tree.form M)} {σ : Site} {old : List Site} {s : Scope M.Ask}
@@ -204,7 +206,7 @@ theorem running_next {c c' : Conf (Tree.form M)} {x : State (F := Tree.form M) m
     (h : Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c x ns) (hc : step P c = .next c') (ha : Alive c') :
     ∃ d' ns', step P x.1 = .next d' ∧ Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c' (d', x.2.after P x.1) ns' := by
   obtain ⟨d', hd, hp⟩ := step_plugged h.plugged hc ha
-  have hr := right_writes hF K hcheck h.right (.inl hd)
+  have hr := right_writes hF K hcheck hplain h.right (.inl hd)
   obtain ⟨κ, here, sites, n, p, hst, hw⟩ := h.stands
   refine ⟨d', _, hd, hr, hp, ?_⟩
   rcases stands_writes hF K hcheck h.right.told h.right.layered h.right.whole hf hst (.inl hd) (right_leaves hF K hcheck h.right (.inl hd)) with ⟨κ', here', sites', n', p', hst', ⟨ht, hn⟩, _⟩ | ⟨hlt, _⟩
@@ -219,11 +221,53 @@ theorem running_goes {k : Nat} {c e : Conf (Tree.form M)} (hs : Steps P k c e) (
   | zero => exact fun h => ⟨_, _, .here, h⟩
   | succ h hr ih =>
     intro x ns hx
-    obtain ⟨d', ns', hd, hx'⟩ := running_next hF K hcheck hf ho hσ hx h (alive_steps hr ha)
+    obtain ⟨d', ns', hd, hx'⟩ := running_next hF K hcheck hplain hf ho hσ hx h (alive_steps hr ha)
     obtain ⟨x', ns'', hg, hx''⟩ := ih ha hx'
     exact ⟨x', ns'', .next hd hg, hx''⟩
 
 end
+
+omit hF K hplain in
+/-- What a block has made stays as it is when the block has ended, and the same is running as before. -/
+theorem block_ends {x₀ : State (F := Tree.form M) mem} {ns₀ : List (Note mem (Tree.form M))} {κ₀ : Marks mem} {n₀ : Note mem (Tree.form M)} {σ : Site} {old : List Site} {s : Scope M.Ask}
+    {rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {below : List (Layer (Tree.form M))} {ℓ : List (Ran M)} (ho : Opens P G role render F f x₀ ns₀ κ₀ σ old)
+    (hσ : σ.region = s.id) {c : Conf (Tree.form M)} {v : Vars M} {w' : M.World} {o' : Past mem} {ns : List (Note mem (Tree.form M))}
+    (h : Running P G role render F g x₀ ns₀ κ₀ n₀ σ old f s rest around below ℓ c (ends f s rest around v w' below, o') ns) :
+    (∀ t, mem.New (x₀.1.world mem) w' t → Settled P G role render F (ends f s rest around v w' below, o') ns t) ∧ mem.rest w' = mem.rest (x₀.1.world mem) := by
+  obtain ⟨κ, here, sites, n, p, hst, hw⟩ := h.stands
+  have hst' := hst
+  cases hst with
+  | works hw _ hk =>
+    exfalso
+    have := congrArg List.length (show below = _ ++ _ :: _ from hw.conf)
+    simp only [List.length_append, List.length_cons] at this
+    have hk : _ = below.length := hk
+    omega
+  | @top _ _ _ ns htop hk =>
+    have hlast : n.last (ends f s rest around v w' below, o') = w' := by simp only [Note.last, htop.now]; rfl
+    rw [hlast] at hw
+    refine ⟨fun t ht => ?_, hw.rest⟩
+    obtain ⟨hown, hmark⟩ := hw.new ht
+    have hsite : SiteIn here sites ([] ++ frames s rest around) := htop.seen.1.2.2
+    have hhere : here = σ := within_site hσ hsite rfl hw.sites ho.old
+    subst hhere
+    have hlent := check_lent hcheck hf
+    rcases hmark with hk | hk | hk
+    · refine .inr ⟨κ, here, sites, n, f, _, _, _, hf, hst', hk, .inl fun hm => ?_, fun hl => (hlent _ hl).1 ho.known⟩
+      cases sites with
+      | nil => exact htop.seen.1.2.1.elim
+      | cons τ sites =>
+        obtain ⟨⟨_, _, _, _, hblock⟩, _, _⟩ := htop.seen.1.2.1
+        have hm : here.region ∈ τ.region :: laterRegions sites (.stmts rest :: around) := hm
+        rcases List.mem_cons.1 hm with hm | hm
+        · rcases hw.sites τ (List.mem_cons_of_mem _ List.mem_cons_self) with h' | h'
+          · rw [h'] at hblock
+            have := ho.block
+            rw [show here.block = false from hblock] at this; cases this
+          · exact ho.old τ h' hm.symm
+        · exact ho.out (hsite.2.2 _ hm)
+    · exact .inr ⟨κ, here, sites, n, f, _, _, _, hf, hst', hk, .inr (.inr rfl), fun hl => (hlent _ hl).2 rfl⟩
+    · exact .inl (htop.fixed hown hk)
 
 /-- A block begins, and runs as far as its body does. -/
 theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {around : List (Frame M.Op M.Ask)} {vars : Vars M} {w : M.World} {below : List (Layer (Tree.form M))} {o : Past mem}
@@ -245,17 +289,17 @@ theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {aroun
   | @top _ _ _ ns htop hk =>
     have hstep : step P (begins f s body rest around vars w below) = .next ⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩ := rfl
     have hafter : o.after P (begins f s body rest around vars w below) = o := rfl
-    have hr := right_writes hF K hcheck h (.inl hstep)
+    have hr := right_writes hF K hcheck hplain h (.inl hstep)
     have hleaves := right_leaves hF K hcheck h (.inl hstep)
     have ha' : After P (begins f s body rest around vars w below, o) (⟨.function f (.inside (.stmts body) (frames s rest around) vars) w, below⟩, o) := .more .here (.writes (.inl hstep) hleaves)
-    obtain ⟨later, htop', hreg, hlater⟩ := top_begins hF hcheck hf htop ha'
+    obtain ⟨later, hout, htop', hreg, hlater⟩ := top_begins hF hcheck hf htop ha'
     have hfl : ((stmtsBlocks body).isEmpty = true ∧ stmtsFlat body = true) ∧ stmtsFlat rest = true := by
       have := htop.code.2.1
       simpa only [nowFlat, stmtsFlat, stmtFlat, Bool.and_eq_true] using this
     have hmem : (s, body) ∈ blocksAt (.inside (.stmts (.scope s body :: rest)) around vars) := List.mem_append_left _ (List.mem_append_left _ List.mem_cons_self)
     have hfresh := htop.fresh _ hmem
     have hopens : Opens P G role render F f (begins f s body rest around vars w below, o) (n₀ :: ns) κ₀ { region := s.id, block := true, open_ := later } (here₀ :: sites₀) := by
-      refine ⟨rfl, hfresh.2, fun {t i} hi hw hl => .inr ⟨κ₀, here₀, sites₀, n₀, f, _, _, i, hf, hst', hi, ?_, hl⟩⟩
+      refine ⟨rfl, List.mem_map.2 ⟨_, htop.code.1.subset hmem, rfl⟩, hout, hfresh.2, fun {t i} hi hw hl => .inr ⟨κ₀, here₀, sites₀, n₀, f, _, _, i, hf, hst', hi, ?_, hl⟩⟩
       rcases hw with hw | hw | hw | hw
       · exact absurd (hi.trans (congrArg some hw)) (hfresh.1 t)
       · exact .inr (.inl hw)
@@ -272,7 +316,7 @@ theorem block_runs {s : Scope M.Ask} {body rest : List (Stmt M.Op M.Ask)} {aroun
       · simp only [Note.last, htop.now] at ht; exact absurd ht.2 ht.1
       · simp only [Note.last, htop.now]; exact ht
       · simp only [Note.last, htop.now]; rfl
-    obtain ⟨x', ns', hg, hx⟩ := running_goes hF K hcheck hf hopens rfl hs ha hrun
+    obtain ⟨x', ns', hg, hx⟩ := running_goes hF K hcheck hplain hf hopens rfl hs ha hrun
     exact ⟨κ₀, here₀, sites₀, n₀, _, htop, rfl, hopens, x', ns', .next hstep hg, hx⟩
 
 end

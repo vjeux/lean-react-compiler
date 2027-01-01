@@ -1,6 +1,6 @@
 import ReactCompiler.Blocks.Renders
 import ReactCompiler.Blocks.Steady
-import ReactCompiler.Blocks.Skip
+import ReactCompiler.Blocks.Safe
 
 /-!
 # What holds in every state of a run
@@ -14,6 +14,49 @@ namespace ReactCompiler.Blocks
 open Tree Rules
 
 variable {M : Meaning} {mem : Memory M} {F : Footing mem} {P : Program (Tree.form M)}
+
+/-! ## Code without blocks -/
+
+mutual
+theorem stmt_plain : ∀ s : Stmt M.Op M.Ask, stmtBlocks s = [] → stmtFlat s = true
+  | .instr _, _ => rfl
+  | .terminal t _ _ _, h => terminal_plain t h
+  | .scope _ _, h => by cases h
+  | .prunedScope _ body, h => stmts_plain body h
+theorem stmts_plain : ∀ ss : List (Stmt M.Op M.Ask), stmtsBlocks ss = [] → stmtsFlat ss = true
+  | [], _ => rfl
+  | s :: ss, h => by
+    obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 (show stmtBlocks s ++ stmtsBlocks ss = [] from h)
+    simp only [stmtsFlat, stmt_plain s h₁, stmts_plain ss h₂, Bool.and_self]
+theorem terminal_plain : ∀ t : Terminal M.Op M.Ask, terminalBlocks t = [] → terminalFlat t = true
+  | .break _ _, _ | .continue _ _, _ | .return _, _ | .throw _, _ => rfl
+  | .switch _ _ cases, h => cases_plain cases h
+  | .doWhile b _ _, h | .while _ _ b, h | .for _ _ _ _ b, h | .forOf _ _ _ b, h | .forIn _ _ b, h => by
+    have h : stmtsBlocks b = [] := h
+    simp only [terminalFlat, h, List.isEmpty_nil, stmts_plain b h, Bool.and_self]
+  | .label b, h => stmts_plain b h
+  | .if _ _ y none, h => by
+    have h₁ := (List.append_eq_nil_iff.1 (show stmtsBlocks y ++ [] = [] from h)).1
+    simp only [terminalFlat, stmts_plain y h₁, Bool.and_self]
+  | .if _ _ y (some n), h => by
+    obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 (show stmtsBlocks y ++ stmtsBlocks n = [] from h)
+    simp only [terminalFlat, stmts_plain y h₁, stmts_plain n h₂, Bool.and_self]
+  | .try b _ c, h => by
+    obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 (show stmtsBlocks b ++ stmtsBlocks c = [] from h)
+    simp only [terminalFlat, stmts_plain b h₁, stmts_plain c h₂, Bool.and_self]
+theorem cases_plain : ∀ cs : List (Case M.Op M.Ask), casesBlocks cs = [] → casesFlat cs = true
+  | [], _ => rfl
+  | ⟨_, b⟩ :: cs, h => by
+    obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 (show stmtsBlocks b ++ casesBlocks cs = [] from h)
+    simp only [casesFlat, stmts_plain b h₁, cases_plain cs h₂, Bool.and_self]
+end
+
+theorem FreeAt.map (k : M.Value → M.Value) {p : At M} (h : FreeAt p) : FreeAt (p.map k) := by
+  cases p with
+  | inside now => cases now <;> exact h
+  | _ => exact h
+
+/-! ## The functions that are in a run -/
 
 /-- The function `f` waits in these layers, with `k` layers below it. -/
 def Waits (k : Nat) (f : M.Fn) : List (Layer (Tree.form M)) → Prop
@@ -91,6 +134,11 @@ structure Right (z : Track mem) (ns : List (Note mem (Tree.form M))) : Prop wher
   log : ∀ r ∈ z.2, ∀ t, r.New mem t → Settled P G role render F z.1 ns t
   kept : ∀ t, z.1.2.kept t → ∃ r ∈ z.2, r.New mem t
   there : ∀ h t, z.1.2.made h t → mem.Has z.world t
+  /-- Only renders have blocks. -/
+  plain : ∀ fp ∈ fns z.1.1, ¬render fp.1 → FreeAt fp.2
+  /-- What is known of the blocks that have run: what belonged to them had no value when they began. -/
+  runs : ∀ r ∈ z.2, render r.f ∧ (∀ x, (G r.f).home x = some r.scope.id → r.vars x = none) ∧
+    ∃ p b o, After P (⟨.instr g, []⟩, .none mem) (⟨.function r.f p r.world, b⟩, o) ∧ After P (⟨.function r.f p r.world, b⟩, o) z.1
 
 end
 
@@ -131,6 +179,7 @@ theorem whole_writes (hF : F.Lawful) {c c' : Conf (Tree.form M)} (h : WholeConf 
       · rw [hx] at h₁ h₂; cases h₁; cases h₂; exact h₃
     | stops hs' => rw [hs] at hs'; cases hs'
 
+omit K in
 /-- A render begins. -/
 theorem render_begins {x : State (F := Tree.form M) mem} {f : M.Fn} {vs : List M.Value} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem} (hf : render f)
     (hw : mem.Whole w) (hvs : ∀ v ∈ vs, Only mem.onValue (mem.Has w) v) (hmade : ∀ h t, o.made h t → mem.Has w t)
@@ -177,11 +226,11 @@ theorem right_leaves {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)
   exact settled_writes hF K hcheck h.told (h.log r hr t hn) hs
 
 /-- Each step keeps all of this. -/
-theorem right_writes {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (h : Right P G role render F g ((c, o), ℓ) ns) {c' : Conf (Tree.form M)}
+theorem right_writes (hplain : ∀ f, ¬render f → stmtsBlocks (P f).body = []) {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (h : Right P G role render F g ((c, o), ℓ) ns) {c' : Conf (Tree.form M)}
     (hs : Writes P c c') : Right P G role render F g ((c', o.after P c), ℓ) (notes P (roleAt role) (c, o) (c', o.after P c) ns) := by
   have hk := right_leaves hF K hcheck h hs
   refine ⟨.writes h.told hs hk, layered_writes h.layered hs, whole_writes hF h.whole hs, fun {k f} hl hf => ?_, fun r hr t ht => settled_next hF K hcheck h.told h.layered h.whole (h.log r hr t ht) hs hk,
-    fun t ht => h.kept t (by have := Past.kept_after P o c; exact this ▸ ht), fun f t ht => ?_⟩
+    fun t ht => h.kept t (by have := Past.kept_after P o c; exact this ▸ ht), fun f t ht => ?_, ?_, fun r hr => ?_⟩
   · rcases layer_before hs hl with hl' | ⟨g', vs, w, b, rfl, hg', rfl, rfl⟩
     · obtain ⟨κ, here, sites, n, p, hst⟩ := h.stands hl' hf
       rcases stands_writes hF K hcheck h.told h.layered h.whole hf hst hs hk with ⟨κ', here', sites', n', p', hst', _⟩ | ⟨hlt, _⟩
@@ -194,13 +243,27 @@ theorem right_writes {c : Conf (Tree.form M)} {o : Past mem} {ℓ : List (Ran M)
       have hnotes : notes P (roleAt role) (⟨.instr g', b⟩, o) (⟨.function f ((Tree.form M).enter (P f) vs) w, .instr g' :: b⟩, o.after P ⟨.instr g', b⟩) ns =
           ⟨f, fun _ => False, (⟨.function f ((Tree.form M).enter (P f) vs) w, .instr g' :: b⟩, o.after P ⟨.instr g', b⟩), none⟩ :: ns := by simp only [notes, hg']
       rw [hnotes]
-      refine ⟨_, _, _, _, _, .top (render_begins hF K hcheck hf hw.1 hw.2 (fun h' t ht => ?_) .here) rfl⟩
+      refine ⟨_, _, _, _, _, .top (render_begins hF hcheck hf hw.1 hw.2 (fun h' t ht => ?_) .here) rfl⟩
       have : (o.after P ⟨.instr g', b⟩).made = o.made := by simp only [Past.after, hg']
       rw [this] at ht
       exact hF.step_has (by rw [hg']; rfl) (h.there h' t ht)
   · rcases after_made ht with ht | ⟨p, u, b, e, c₁, cs, rfl, _, _, _, ht⟩
     · exact writes_has hF hs (h.there f t ht)
     · exact writes_has hF hs ht
+  · rcases hs with hs | ⟨g', k, x, hs, hx⟩
+    · refine fns_step (S := fun f p => ¬render f → FreeAt p) h.plain hs (fun _ f vs _ _ _ hf => ⟨?_, rfl, stmts_plain _ (hplain f hf), rfl⟩) (fun f p w p' hn ht hf => ?_)
+        fun _ p e h hf => (h hf).after e
+      · show stmtsBlocks (P f).body ++ [] = []; rw [hplain f hf]; rfl
+      · obtain ⟨now, b⟩ := c
+        simp only at hn; subst hn
+        exact (h.plain (f, p) List.mem_cons_self hf).turn ht
+    · obtain ⟨hnow, l, _, rfl⟩ := needs_now hs
+      obtain ⟨g'', _, rfl⟩ := Option.map_eq_some_iff.1 hx
+      obtain ⟨now, b⟩ := c
+      simp only at hnow; subst hnow
+      exact h.plain
+  · obtain ⟨h₁, h₂, p, b, o', h₃, h₄⟩ := h.runs r hr
+    exact ⟨h₁, h₂, p, b, o', h₃, h₄.more (.writes hs hk)⟩
 
 omit hF K hcheck in
 /-- At the beginning. -/
@@ -215,6 +278,8 @@ theorem right_start (hw : F.whole g) : Right P G role render F g (first mem g) [
   log _ h := by cases h
   kept _ h := h.elim
   there _ _ h := h.elim
+  plain _ h := by cases h
+  runs _ h := by cases h
 
 end
 
@@ -378,12 +443,21 @@ theorem stands_replaces {ns : List (Note mem (Tree.form M))} {κ : Marks mem} {h
       obtain ⟨fp, hfp', rfl⟩ := List.mem_map.1 hfp
       exact hi.alone hh fp hfp'
 
+theorem settled_replaces {ns : List (Note mem (Tree.form M))} {t : mem.Ref} (hs : Settled P G role render F (⟨.function f₁ p₁ w, b₁⟩, o) ns t) :
+    Settled P G role render F (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) ns t := by
+  have hstep : After P (⟨.function f₁ p₁ w, b₁⟩, o) (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) := .more .here (.reuses hc h)
+  rcases hs with hf | ⟨κ, here, sites, n, f, p, k, i, hf, hst, hi, ho, hl⟩
+  · exact .inl (Fixed.later hf hstep)
+  · obtain ⟨p', hst', hp'⟩ := stands_replaces hF hr₁ hc h hst
+    exact .inr ⟨κ, here, sites, n, f, p', k, i, hf, hst', hi, ho.less (by rw [hp']; exact fun _ h => h), hl⟩
+
 /-- All of it still holds when objects of the call on top are replaced by what an earlier run of a block has made. -/
 theorem right_replaces {g : M.Going} {ℓ : List (Ran M)} {ns : List (Note mem (Tree.form M))} (hz : Right P G role render F g ((⟨.function f₁ p₁ w, b₁⟩, o), ℓ) ns) {r : Ran M} (hr : r ∈ ℓ)
     (hσ : ∀ t, σ t ≠ t → r.New mem (σ t)) :
     Right P G role render F g ((⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs), ℓ) ns := by
   have hstep : After P (⟨.function f₁ p₁ w, b₁⟩, o) (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩, o.with σ c cs) := .more .here (.reuses hc h)
-  refine ⟨.reuses hz.told hc h, layered_map σ true b₁ hz.layered, whole_map hF (fun t ht => ?_) hz.whole, fun {k f} hl hf => ?_, fun r' hr' t ht => ?_, fun t ht => ?_, fun h' t ht => hz.there h' t ht⟩
+  refine ⟨.reuses hz.told hc h, layered_map σ true b₁ hz.layered, whole_map hF (fun t ht => ?_) hz.whole, fun {k f} hl hf => ?_, fun r' hr' t ht => ?_, fun t ht => ?_, fun h' t ht => hz.there h' t ht,
+    fun fp hfp hf => ?_, fun r' hr' => ?_⟩
   · by_cases hs : σ t = t
     · rw [hs]; exact ht
     · exact hz.there f₁ _ (h.old t hs)
@@ -394,13 +468,19 @@ theorem right_replaces {g : M.Going} {ℓ : List (Ran M)} {ns : List (Note mem (
     obtain ⟨κ, here, sites, n, p, hst⟩ := hz.stands hl' hf
     obtain ⟨p', hst', _⟩ := stands_replaces hF hr₁ hc h hst
     exact ⟨κ, here, sites, n, p', hst'⟩
-  · rcases hz.log r' hr' t ht with hf | ⟨κ, here, sites, n, f, p, k, i, hf, hst, hi, ho, hl⟩
-    · exact .inl (Fixed.later hf hstep)
-    · obtain ⟨p', hst', hp'⟩ := stands_replaces hF hr₁ hc h hst
-      exact .inr ⟨κ, here, sites, n, f, p', k, i, hf, hst', hi, ho.less (by rw [hp']; exact fun _ h => h), hl⟩
+  · exact settled_replaces hF hr₁ hc h (hz.log r' hr' t ht)
   · rcases ht with ht | ⟨t', ht', rfl⟩
     · exact hz.kept t ht
     · exact ⟨r, hr, hσ t' ht'⟩
+  · have hcount : fns (⟨.function f₁ (p₁.map (mem.onValue σ)) w, b₁.map (·.on mem σ)⟩ : Conf (Tree.form M)) =
+        (fns (⟨.function f₁ p₁ w, b₁⟩ : Conf (Tree.form M))).map fun fp => (fp.1, fp.2.map (mem.onValue σ)) := by
+      show (f₁, p₁.map (mem.onValue σ)) :: layerFns (b₁.map (·.on mem σ)) = _
+      rw [map_fns]; rfl
+    rw [hcount] at hfp
+    obtain ⟨fp, hfp', rfl⟩ := List.mem_map.1 hfp
+    exact (hz.plain fp hfp' hf).map _
+  · obtain ⟨h₁, h₂, p, b, o', h₃, h₄⟩ := hz.runs r' hr'
+    exact ⟨h₁, h₂, p, b, o', h₃, h₄.trans hstep⟩
 
 end
 

@@ -128,7 +128,7 @@ theorem top_begins {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {si
     {around : List (Frame M.Op M.Ask)} {v : Vars M} {w : M.World} {b : List (Layer (Tree.form M))} {o : Past mem}
     (h : TopAt P G role render κ here sites n f (.inside (.stmts (.scope s body :: rest)) around v) w (⟨.function f (.inside (.stmts (.scope s body :: rest)) around v) w, b⟩, o))
     (ha : After P (⟨.function f (.inside (.stmts (.scope s body :: rest)) around v) w, b⟩, o) (⟨.function f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w, b⟩, o)) :
-    ∃ later, TopAt P G role render κ { region := s.id, block := true, open_ := later } (here :: here :: sites) n f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w
+    ∃ later, s.id ∉ later ∧ TopAt P G role render κ { region := s.id, block := true, open_ := later } (here :: here :: sites) n f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w
         (⟨.function f (.inside (.stmts body) (.scope s :: .stmts rest :: around) v) w, b⟩, o) ∧
       (∀ c ∈ placeRegions { region := s.id, block := true, open_ := later } (here :: here :: sites) (.inside (.stmts body) (.scope s :: .stmts rest :: around) v),
         c ∈ leftRegions here sites (.inside (.stmts (.scope s body :: rest)) around v)) ∧
@@ -155,7 +155,7 @@ theorem top_begins {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {si
     · exact .inl hc
     · exact .inr (.inr (.inl (.inr hc)))
     · exact .inr (.inr (.inr hc))
-  refine ⟨later, ⟨h.fn, h.now, ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩,
+  refine ⟨later, hid, ⟨h.fn, h.now, ⟨⟨⟨_, _, fun _ h => h, fun _ h => h, by rw [stmtsOK_any _ [] _ [] body hnil]; exact hbody⟩, haround, ?_⟩,
       fun x a hx => ⟨(h.seen.2.1 x a hx).1, fun c hc b hb => (h.seen.2.1 x a hx).2 c hc b (by rw [hblocks]; exact List.mem_cons_of_mem _ hb)⟩, fun _ _ e => by cases e⟩, hcode, h.heap, h.own,
     fun ho hk => Fixed.later (h.fixed ho hk) ha, h.made, h.mine, h.whole, fun c hc => h.regions c (left_place c (hregions c hc)), fun b hb => ?_, h.since.trans ha⟩, hregions, fun c hc => ?_⟩
   · show SiteIn _ _ (.scope s :: .stmts rest :: around)
@@ -198,7 +198,7 @@ theorem top_goes {f : M.Fn} (hf : render f) {κ : Marks mem} {here : Site} {site
     by_cases hb : ∃ s body rest, now = .stmts (.scope s body :: rest)
     · obtain ⟨s, body, rest, rfl⟩ := hb
       cases hp
-      obtain ⟨later, htop, hr, _⟩ := top_begins hF hcheck hf h ha
+      obtain ⟨later, _, htop, hr, _⟩ := top_begins hF hcheck hf h ha
       exact ⟨_, _, htop, fun c hc => hr c (left_place c hc), fun hn => absurd rfl (hn s body rest around v)⟩
     · have hb' : ∀ s body rest, now ≠ .stmts (.scope s body :: rest) := fun s body rest e => hb ⟨s, body, rest, e⟩
       have hturn := h.code.turn hp fun s body rest around' v' e => by cases e; exact hb' s body rest rfl
