@@ -11,7 +11,7 @@ One thing is different from the original: a block whose instructions have a hand
 
 namespace ReactCompiler
 
-open Std (HashMap HashSet)
+open Std (TreeMap TreeSet)
 
 namespace MergeConsecutiveBlocks
 
@@ -20,7 +20,7 @@ open Graph
 variable {Op Ask : Type}
 
 /-- Which block a block has become a part of. -/
-abbrev Merged := HashMap Nat Nat
+abbrev Merged := TreeMap Nat Nat
 
 /-- Where a block is now. The number of steps is at most that of the blocks. -/
 def Merged.get (m : Merged) : Nat → Nat → Nat
@@ -33,7 +33,7 @@ structure State (Op Ask : Type) where
   blocks : BlockMap Op Ask
   merged : Merged := {}
   /-- The blocks after a statement, as far as they were seen. -/
-  after : HashSet Nat := {}
+  after : TreeSet Nat := {}
 
 /-- An instruction that can throw. -/
 def Instr.runs (i : Instr Op) : Bool := i.action matches .op ..

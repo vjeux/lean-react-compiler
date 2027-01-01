@@ -5,7 +5,7 @@ import ReactCompiler.Flow.Draw
 # A check that two functions do the same
 
 Most passes only move things around: they cut blocks and put them together, give variables other names, and leave out what nobody needs. Such a pass needs no proof of its own. What it gave
-is compared with what it got, here, and `Checked.sound` says that two functions that pass do the same.
+is compared with what it got, here, and `Plan.simulates` says that two functions that pass do the same.
 
 The check goes through both charts at once and notes what it knows of their variables: which one of the first function has the same value as which one of the second, and which ones are
 constants. Where ways come together it arrives at an *entry*: two points with what is known there, on whatever way a run got there. The entries and the order of the steps come from a search

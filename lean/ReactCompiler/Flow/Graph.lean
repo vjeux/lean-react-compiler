@@ -286,6 +286,12 @@ def Action.act (key : Place → Nat) (vars : Vars M) : Action M.Op → Act M
     | some vs => .runs o vs
     | none => .stops
 
+/-- The variables that it reads. -/
+def Action.reads {Op : Type} : Action Op → List Place
+  | .load y | .store _ _ y => [y]
+  | .declare _ _ => []
+  | .op _ args _ _ => args
+
 /-- The variables that it writes beside the one for its result. -/
 def Action.targets {Op : Type} : Action Op → List Place
   | .load _ => []

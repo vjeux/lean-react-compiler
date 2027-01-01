@@ -1,4 +1,4 @@
-import Tests.Fixtures
+import Tests.Passes
 import Tests.Runs
 
 /-!
@@ -6,6 +6,7 @@ import Tests.Runs
 
 - `lake exe react-compiler-check runs <file.js>…` runs each script twice, as it is and with its functions as graphs, and says where the two differ.
 - `lake exe react-compiler-check fixtures <directory>` counts how many functions of React Compiler's own test inputs are compiled, and why the others are left alone.
+- `lake exe react-compiler-check flow <directory>` runs the passes of control flow on all of these, and counts what the check refuses.
 -/
 
 open Tests
@@ -31,6 +32,7 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"{file}:\n  as it is: {show_ a}\n  as graphs: {show_ b}"
     return if bad == 0 then 0 else 1
   | ["fixtures", dir] => Fixtures.main dir
+  | ["flow", dir] => Passes.main dir
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check fixtures <directory>"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>"
     return 2

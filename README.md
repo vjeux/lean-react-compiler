@@ -2,7 +2,7 @@
 
 The passes of [React Compiler](https://react.dev/learn/react-compiler), written in Lean, each with a proof that it doesn't break the component it compiles.
 
-React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when Lean has a proof that the change is safe for this function. Otherwise it comes out as it is.
+React Compiler makes components remember values between renders, so that React has less to do. It is right for components that keep to the [Rules of React](https://react.dev/reference/rules), and it finds only some of those that don't. Here a function is changed only when a theorem says that the change is safe for it. Otherwise it comes out as it is. What the theorem takes for granted of the rest of the program, such as that nobody changes an object that went into JSX, is written down as [statements about its runs](lean/ReactCompiler/Rules.lean), each with the rule of React that it stands for.
 
 **Status: started on Dec 31 2026. Nothing compiles yet.** The [specs](specs) say what has to be proved.
 

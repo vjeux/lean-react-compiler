@@ -16,7 +16,7 @@ Each pass is one of three kinds:
 
 ## Requirements
 
-- **FR1 — One theorem for each pass that changes the function.** `theorem ReactCompiler.<Pass>.correct` MUST say, for every function that satisfies the pass's input conditions, that the two programs are the same (`ReactCompiler.Same`), and that what the new one does when objects are reused, the old one can do when objects are reused (`ReactCompiler.Covers`). Both follow from one relation between the places of the two functions (`ReactCompiler.Simulates`, or the simpler `ReactCompiler.Follows` where both run the same instructions). A pass that moves things around MAY have its result checked instead of a proof of its own: `ReactCompiler.Plan.holds` compares two functions, in either form, and says yes only when they do the same. Input conditions are checked by a function with a theorem, or proved of the pass before. When a check says no, the function is left as it was.
+- **FR1 — One theorem for each pass that changes the function.** `theorem ReactCompiler.<Pass>.correct` MUST say, for every function that satisfies the pass's input conditions, that the two programs are the same (`ReactCompiler.Same`), and that what the new one does when objects are reused, the old one can do when objects are reused (`ReactCompiler.Covers`). Both follow from one relation between the places of the two functions (`ReactCompiler.Simulates`). A pass that moves things around MAY have its result checked instead of a proof of its own: `ReactCompiler.Plan.holds` compares two functions, in either form, and says yes only when they do the same. Input conditions are checked by a function with a theorem, or proved of the pass before. When a check says no, the function is left as it was.
 - **FR2 — One check for the blocks.** `def ReactCompiler.Blocks.check` MUST decide of a tree with its blocks: each block only reads its dependencies and what never changes; it changes only what it makes; what it makes is changed by nobody after the block; it calls no hook; it asks nothing of the outside; and whatever is used of it later is in the cache. `theorem ReactCompiler.Blocks.check_sound` MUST say that such a block can be skipped when its dependencies are the same. What the passes that decide have found out comes along as a guide (`ReactCompiler.Blocks.Guide`): for each variable the blocks whose objects one reaches from it, and for each block those whose objects are in its own. The check trusts none of it and sees for each instruction that it's right. Then none of these passes needs a theorem of its own.
 - **FR3 — Both ends.** `theorem ReactCompiler.lower_correct` and `theorem ReactCompiler.codegen_correct` MUST tie the meaning of the graph and of the tree to the machine: for every function, or by a check that runs for each function that is compiled and has a theorem. A function that the check refuses is left alone.
 - **FR4 — Order.** The compiler runs the passes in React Compiler's order, with the same options. Where a pass is left out or done in another way, this spec says why.
@@ -28,6 +28,82 @@ Each pass is one of three kinds:
 - changes: `pruneMaybeThrows`, `mergeConsecutiveBlocks`, `enterSSA`, `eliminateRedundantPhi`, `constantPropagation`, `deadCodeElimination`, `pruneUnusedLabelsHIR`, `buildReactiveScopeTerminalsHIR`, `buildReactiveFunction`, `pruneUnusedLabels`, `propagateEarlyReturns`
 - decides: `alignMethodCallScopes`, `alignObjectMethodScopes`, `alignReactiveScopesToBlockScopesHIR`, `mergeOverlappingReactiveScopesHIR`, `flattenReactiveLoopsHIR`, `flattenScopesWithHooksOrUseHIR`
 - refuses: `assertConsistentIdentifiers`, `assertTerminalSuccessorsExist`, `assertTerminalPredsExist`, `assertValidBlockNesting`, `assertWellFormedBreakTargets`, `assertScopeInstructionsWithinScopes`, `validateHooksUsage`; as advice `validateNoCapitalizedCalls`, `validateNoJSXInTryStatement`, `validateStaticComponents`
+
+Each of the eleven that change a function is the original's algorithm, and what it gives goes through the check. At the top of each file is what is done in another way.
+
+The others work on tables beside the graph: `ReactCompiler.Scopes` has the scope of each variable and the instructions of each scope. What they say is taken as advice, and no theorem speaks of it. `flattenReactiveLoopsHIR` and `flattenScopesWithHooksOrUseHIR` give a new graph, which goes through the check as well.
+
+**Where the original isn't right for every JavaScript program.** Each of these was rendered with and without React Compiler, at the pinned commit and as published in 1.0.0, which give the same.
+
+- `enterSSA` and `deadCodeElimination`: when an instruction throws, `catch` gets the variables as they would be after it. Here that leaves out the `1`. This shows `1`, and nothing when it's compiled:
+  ```jsx
+  function Component() {
+    let a = 1;
+    try { ({ a } = null); } catch {}
+    return <p>{a}</p>;
+  }
+  ```
+- `constantPropagation`: a variable of the module is taken for a constant. This shows `1`, and `2` when it's compiled:
+  ```jsx
+  let count = 1;
+  function add() { count = count + 1; }
+  function Component() {
+    const before = count;
+    add();
+    return <p>{before}</p>;
+  }
+  ```
+- `deadCodeElimination`: an instruction whose value nobody uses is left out also when it can throw, or call a function of the program (`a.b`, `a + b`). This throws a `TypeError` when there is no `user`, and shows `done` when it's compiled:
+  ```jsx
+  function Component(props) {
+    props.user.name;
+    return <p>done</p>;
+  }
+  ```
+- `deadCodeElimination`: a name that nobody uses is taken out of a pattern. This logs `one` and `two`, and only `one` when it's compiled:
+  ```jsx
+  function* numbers() { console.log('one'); yield 1; console.log('two'); yield 2; }
+  function Component() {
+    const [first, second] = numbers();
+    return <p>{first}</p>;
+  }
+  ```
+- `propagateEarlyReturns`: a function returns early when a variable isn't a certain symbol, and everybody can get that symbol. This shows `Symbol(react.early_return_sentinel)`, and nothing when it's compiled:
+  ```jsx
+  const none = Symbol.for('react.early_return_sentinel');
+  function useNames(isNone) {
+    const [name] = useState('a');
+    const names = [];
+    if (isNone) return none;
+    names.push(name);
+    return names;
+  }
+  function Component() {
+    return <p>{String(useNames(true))}</p>;
+  }
+  ```
+
+**Where ours does less**, without being more right: a nested function doesn't know the constants of the one around it, `x++` isn't evaluated, and a variable that a nested function captures and doesn't use stays captured. `Same` and `Covers` are about a function wherever it's called from, with any values for what it captures, so each of these would need a statement about the two together.
+
+**How often it comes to the same.** For each pass, the graph that React Compiler has before it, for each of its own test inputs (`src/__tests__/fixtures/compiler`), goes through ours, and the result is compared with its own up to the numbers of variables and blocks. The knowledge of the instructions is the original's here (`a.b` can be left out, and so on), so that only the algorithms are compared. The check accepts all of ours.
+
+| Pass | Inputs | The same | Another one |
+|---|---|---|---|
+| `pruneMaybeThrows`, first and second time | 2,000, 1,979 | 2,000, 1,979 | 0 |
+| `mergeConsecutiveBlocks` | 1,998 | 1,998 | 0 |
+| `enterSSA` | 1,997 | 1,983 | 14: what a handler gets, and variables that are written in a nested function, which are places in the store here |
+| `eliminateRedundantPhi` | 1,997 | 1,997 | 0 |
+| `constantPropagation` | 1,997 | 1,975 | 22: constants in nested functions, `x++`, and arithmetic that wasn't tried |
+| `deadCodeElimination` | 1,979 | 1,921 | 58: patterns |
+| `pruneUnusedLabelsHIR` | 1,978 | 1,978 | 0 |
+| `buildReactiveScopeTerminalsHIR` | 1,978 | 1,958 | 20: an instruction within `try` keeps its handler when its block is cut |
+| `buildReactiveFunction` | 1,958 | 1,956 | 2: numbers of instructions, and a test that isn't the last instruction |
+| `pruneUnusedLabels` | 1,977 | 1,977 | 0 |
+| `propagateEarlyReturns` | 1,977 | 1,935 | 42: all that return early |
+
+The passes that decide or refuse say the same as the original for every one of its inputs: 1,975 that come as far as the scopes, and 1,994 for the four that look at hooks, calls and JSX, with the same places in the source. In one thing ours asks for more. `assertWellFormedBreakTargets` looks at all statements, and the original only at those that aren't within another one.
+
+In `buildReactiveFunction` the 20 inputs are left out whose graph lost a handler in the pass before. On the graphs that come from our own `lower`, `lake exe react-compiler-check flow <directory>` runs the ten passes that need no blocks one after the other, and counts what the check refuses: nothing, for 2,978 functions of the same inputs.
 
 ### Blocks: what changes, and what depends on what
 
@@ -52,11 +128,43 @@ These can't be written in the right order yet, and the function is left alone: a
 
 Some of these change what a program can observe, and need a fact or stay off: `optimizePropsMethodCalls` calls a method without its receiver, `nameAnonymousFunctions` changes the `name` of a function, `outlineFunctions` makes one function of many, and `dropManualMemoization` drops a guarantee that somebody asked for.
 
+## What the check of the blocks wants
+
+For whoever chooses the blocks. `ReactCompiler.Blocks.check role guide f` gets the tree of a function with its blocks (`scope` for one that is remembered, `prunedScope` for one that was given up) and what each instruction is for React (`ReactCompiler.Rules.Role`).
+
+`ReactCompiler.Blocks.complete role f` does the rest: it writes down what each block depends on and what it gives, and makes the smallest guide that agrees with each instruction. So a pass only has to say which instructions go together in a block.
+
+**What an instruction is.** The role has to be right, since the rules are about it. An instruction that could run unknown code, such as a property with a getter, is a `reads` only where the rules say so.
+
+- `reads`: it only looks: literals, `a.b`, `a + b`, globals. Its value was there before.
+- `makes`: it makes an object that has its operands in it: `[a]`, `{a}`.
+- `closes`: it makes a function.
+- `shows`: it makes an element: JSX.
+- `stores`: it changes its first operand, and puts the others into it: `a.b = c`.
+- `calls`: it calls something that is no hook, and that can change all that it reaches from its operands.
+- `hook`: it calls a hook. `lends`: the hook lets anybody change what it gets, as `useRef` does.
+
+**Regions.** Each instruction belongs to a region: the number of the scope that it is in, given up or not, and 0 when it's in none. Within a block that is remembered, one that was given up has no number of its own. Scopes have numbers from 2 on, and no two blocks that are remembered have the same one. Scopes that were given up can share a number, and are one region then.
+
+**What it refuses.**
+
+- An instruction that `stores` or `calls` and reaches an object of this render that another region made, or that was made in region 0. So whoever makes an object and whoever changes it have to be in the same scope, remembered or given up.
+- In a block: an instruction that reaches an object of a region that isn't over when the block begins.
+- In a block: a hook.
+- A block in a loop, or in another block that is remembered.
+- A function that captures an object of this render (`closes` with such an operand), in any place. This is too strict, and will change.
+- A block that depends on a path such as `props.a`. The path needs a variable that is loaded before the block.
+- A block that writes a variable which is written elsewhere, too, when it also reads it or gives it. This is too strict where the block writes it in any case before it reads it.
+- An object that a hook `lends`, when a block made it or looks at it.
+
+What it doesn't see: the order of the instructions in a region, and that an object isn't changed any more after some place within one.
+
+
 ## Verification plan
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.Follows.same` and `theorem ReactCompiler.Follows.covers` for passes that are proved by hand; TODO one theorem for each pass under "changes" | proof |
+| FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.PruneMaybeThrows.correct`, `theorem ReactCompiler.MergeConsecutiveBlocks.correct`, `theorem ReactCompiler.EnterSSA.correct`, `theorem ReactCompiler.EliminateRedundantPhi.correct`, `theorem ReactCompiler.ConstantPropagation.correct`, `theorem ReactCompiler.DeadCodeElimination.correct`, `theorem ReactCompiler.PruneUnusedLabelsHIR.correct`, `theorem ReactCompiler.BuildReactiveScopeTerminalsHIR.correct`, `theorem ReactCompiler.BuildReactiveFunction.correct`, `theorem ReactCompiler.PruneUnusedLabels.correct`, `theorem ReactCompiler.PropagateEarlyReturns.correct`, `theorem ReactCompiler.FlattenReactiveLoopsHIR.correct`, `theorem ReactCompiler.FlattenScopesWithHooksOrUseHIR.correct`, each with a wrong version in `ReactCompiler.Flow.Wrong`; TODO the passes under Code, and `ReactCompiler.Known.Right` for JavaScript | proof |
 | FR2 | `def ReactCompiler.Blocks.check` is the check, and `theorem ReactCompiler.Blocks.check_sound` says that in a program that keeps the Rules of React (`ReactCompiler.Rules.Kept`) all blocks that it accepts are fine (`ReactCompiler.Blocks.Fine`); `theorem ReactCompiler.Blocks.safe`: a program whose blocks are fine is safe when it remembers them; `theorem ReactCompiler.Blocks.check_safe` is both together, for every meaning whose instructions keep to the laws of `ReactCompiler.Footing.Lawful` and whose likeness has room for garbage (`ReactCompiler.Likeness.Sweeps`); `theorem ReactCompiler.Code.Setting.footing_lawful` and `theorem ReactCompiler.Code.Setting.sweeps`: JavaScript keeps to both (see FR1 of spec 001 for what that rests on). TODO one program that is refused for each part of `Fine`, and for each rule one that breaks it | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |
