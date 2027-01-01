@@ -119,7 +119,7 @@ function List({items}) {
 | a component that tells *0* and *-0* apart | **not the same** | the same |
 | an assignment that throws and is caught | **not the same** | the same |
 
-This works for small pages. The real React isn't among them yet, and neither is a page that gets something from outside. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+[tests/page](tests/page) has the apps and [a program](tests/page/build.js) that makes the pages of them. This works for small pages. The real React isn't among them yet, and neither is a page that gets something from outside. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
 
 ## What is proved of what
 

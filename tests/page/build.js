@@ -1,0 +1,76 @@
+// Makes pages for the check: each app in one script with all that it needs, as it is written, compiled here, and compiled by React Compiler 1.0.0.
+//
+//   lake build react-compiler && cd tests/page && npm install && node build.js <folder> [small|real]
+//
+// With `small` the app comes with the React of 50 lines in small-react.js, and with `real` with React DOM and the parts of a browser in browser.js. Both show their document as
+// text in the button of the page. A file whose name begins with `same` has to show the same as the page as it is written, however often somebody clicks, and one that begins with
+// `other` something else at some click. lean-js-minifier's `lake exe minify-check click <folder>/tea.js <folder>/tea/*.js` says whether that is so.
+const { execFileSync } = require("child_process"), fs = require("fs"), path = require("path");
+const babel = require("@babel/core"), esbuild = require("esbuild");
+
+// What becomes of each app, compiled here and by React Compiler.
+const apps = { tea: ["same", "same"], pushes: ["other", "other"], first: ["same", "other"], zero: ["same", "other"], caught: ["same", "other"], hooks: ["same", "same"] };
+const compiler = path.join(__dirname, "../../.lake/build/bin/react-compiler");
+const [out, react = "small"] = process.argv.slice(2);
+const text = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
+
+// JSX as calls of react/jsx-runtime.
+const withoutJsx = (code, ...plugins) => babel.transformSync(code, {
+  babelrc: false, configFile: false, filename: "app.jsx", plugins, presets: [[require.resolve("@babel/preset-react"), { runtime: "automatic", development: false }]],
+}).code;
+
+function compiledHere(code) {
+  const input = path.join(out, "in.tmp.js"), output = path.join(out, "out.tmp.js");
+  fs.writeFileSync(input, code);
+  execFileSync(compiler, [input, "-o", output], { stdio: ["ignore", "inherit", "inherit"] });
+  const result = fs.readFileSync(output, "utf8");
+  fs.rmSync(input);
+  fs.rmSync(output);
+  return result;
+}
+
+// One script from the module of an app. `modules` says what an import gives, or nothing when it is the package of that name.
+function bundle(code, entry, modules) {
+  return esbuild.build({
+    stdin: { contents: entry, resolveDir: __dirname }, bundle: true, write: false, format: "iife", platform: "browser", define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [{
+      name: "app", setup(build) {
+        build.onResolve({ filter: /.*/ }, ({ path: name }) => name === "app" || modules[name] ? { path: name, namespace: "app" } : undefined);
+        build.onLoad({ filter: /.*/, namespace: "app" }, ({ path: name }) => ({ contents: name === "app" ? code : modules[name], resolveDir: __dirname }));
+      },
+    }],
+  }).then((result) => result.outputFiles[0].text);
+}
+
+// The page with the small React.
+async function small(code) {
+  const names = { react: "useState", "react/jsx-runtime": "jsx, jsxs", "react/compiler-runtime": "c" };
+  const modules = Object.fromEntries(Object.entries(names).map(([module, all]) => [module, `export const { ${all} } = React;`]));
+  return text("small-react.js") + await bundle(code, 'import app from "app"; React.render(app);', modules);
+}
+
+// The page with the real one. What React DOM asks a browser for are parameters here.
+async function real(code) {
+  const asked = {
+    window: "browser.window", document: "browser.document", setTimeout: "browser.later", clearTimeout: "function () {}", queueMicrotask: "browser.later",
+    MessageChannel: "browser.MessageChannel", performance: "{ now: function () { return 0; } }", reportError: "function (error) { throw error; }", requestAnimationFrame: "browser.later",
+    AbortController: "undefined", setImmediate: "undefined", __REACT_DEVTOOLS_GLOBAL_HOOK__: "undefined",
+  };
+  const script = await bundle(code, 'import app from "app"; import { createRoot } from "react-dom/client"; createRoot(browser.root).render(app);', {});
+  return text("browser.js") + `(function (${Object.keys(asked).join(", ")}) {\n${script}})(${Object.values(asked).join(", ")});\nbrowser.start();\n`;
+}
+
+async function main() {
+  const page = { small, real }[react];
+  for (const [name, [here, there]] of Object.entries(apps)) {
+    if (react === "small" && name === "hooks") continue; // It has only useState.
+    const source = text(name + ".jsx"), written = withoutJsx(source);
+    const original = withoutJsx(source, [require.resolve("babel-plugin-react-compiler"), { panicThreshold: "all_errors" }]);
+    fs.mkdirSync(path.join(out, name), { recursive: true });
+    fs.writeFileSync(path.join(out, name + ".js"), await page(written));
+    fs.writeFileSync(path.join(out, name, here + "-compiled.js"), await page(compiledHere(written)));
+    fs.writeFileSync(path.join(out, name, there + "-original.js"), await page(original));
+  }
+}
+
+main();
