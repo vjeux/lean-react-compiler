@@ -69,6 +69,7 @@ theorem act_inside {S : Nat → Prop} {w : World} (hc : ∀ (r : Nat) (xs : List
   split
   · exact ⟨fun _ h => (by cases h), hr⟩
   · exact hvs
+  · exact hvs
   · next r =>
     have hS : S r := hvs r List.mem_cons_self
     split
@@ -216,7 +217,7 @@ theorem act_goes {s : Nat → Nat} {V : Nat → Prop} {u w : World} {op : Op} {v
     (ha : ∀ r t, r ∈ Holds.refs vs → t ∈ Holds.refs vs → s r = s t → r = t) : (act u op vs).Goes s (act w op (Holds.on s vs)) := by
   cases op with
   | lit n => cases vs <;> first | exact ⟨_, rfl, hw⟩ | trivial
-  | make => rfl
+  | make | jsx => rfl
   | get i =>
     match vs, hV with
     | [.ref r], hV =>

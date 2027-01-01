@@ -201,7 +201,7 @@ theorem act_like (m : Match) {u w : World} (hw : LikeWorld m.rel u w) {op : Op} 
   have hr := hw.rest
   cases op with
   | lit n => cases h <;> first | exact ⟨_, _, rfl, .same rfl, hr⟩ | trivial
-  | make => exact ⟨_, rfl, h⟩
+  | make | jsx => exact ⟨_, rfl, h⟩
   | get i =>
     cases h with
     | nil => trivial

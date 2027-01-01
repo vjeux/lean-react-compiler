@@ -123,6 +123,8 @@ inductive Op where
   | lit (n : Num)
   /-- `{0: a, 1: b}` -/
   | make
+  /-- `<p>{a}{b}</p>`: an object, too. -/
+  | jsx
   /-- `a[i]` -/
   | get (i : Nat)
   /-- `a[i] = b` -/
@@ -193,7 +195,7 @@ inductive Did where
 
 def act (w : World) : Op → List Value → Did
   | .lit n, [] => .gives (.num n) w.rest
-  | .make, vs => .makes vs
+  | .make, vs | .jsx, vs => .makes vs
   | .get i, [.ref r] => match w.store[r]? with
     | some xs => .gives (xs[i]?.getD .undef) w.rest
     | none => .stops
