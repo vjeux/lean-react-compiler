@@ -361,7 +361,7 @@ def outcome (r : Ready) (seed : Nat) : Outcome := Id.run do
     if b.toOption != some a then return .wrong s!"  {text f}\n  {text g}\n{difference "printed again" b}"
     match ((compile s).lookup name).getD (.error "it isn't there") with
     | .error why => return .unprinted s!"after the passes, {why}\n  {text f}"
-    | .ok g =>
+    | .ok { text := g, .. } =>
       let b := r.asIs (Facts.Syntax.print (withFunctions s [(name, g)]))
       if b.toOption == some a then return .same
       return .wrong s!"  {text f}\n  {text g}\n{difference "compiled" b}"

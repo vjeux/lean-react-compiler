@@ -16,7 +16,7 @@ structure Options where
 def usage : String := "usage: react-compiler <in.js> [-o <out.js>] [--all]
 
   -o <out.js>  where the module goes, instead of the standard output
-  --all        all functions at the top of the module, and not only those that look like a component or a hook"
+  --all        all functions at the top of the module, as if each were a component or a hook"
 
 def parse : List String → Options → Option Options
   | [], o => some o
@@ -34,5 +34,12 @@ def main (args : List String) : IO UInt32 := do
     match output with
     | some path => IO.FS.writeFile path text
     | none => IO.println text
-    for (name, v) in said do IO.eprintln s!"{name}: {match v with | .exact => "exact" | .alone why => s!"left alone: {why}"}"
+    for (name, v) in said do
+      let what := match v with
+        | .remembers 1 => "remembers 1 block"
+        | .remembers n => s!"remembers {n} blocks"
+        | .exact none => "the same"
+        | .exact (some why) => s!"the same, and remembers nothing: {why}"
+        | .alone why => s!"left alone: {why}"
+      IO.eprintln s!"{name}: {what}"
     return 0

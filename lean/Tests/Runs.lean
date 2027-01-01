@@ -133,12 +133,30 @@ def again (name : String) (l : Lowered) : Except String Func := do
   let trees ← l.functions.mapM fun (fn, g) => return (fn, (← g.buildReactiveFunction fun x => l.names.any (·.1 == x)).pruneUnusedLabels)
   codegen trees l.main l.names l.variables l.shape (some name)
 
-/-- What the compiler makes of the functions of a script, all passes included, with their names. -/
-def compile (script : Script) : List (String × Except String Func) := script.filterMap fun
-  | .func f => f.name.map fun x => (x, compileFunction .global (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name })
-  | _ => none
+/-- A script that has these two functions stands for React itself, and its components can remember something. -/
+def tools : Memo.Tools := { cache := "_c", changed := "_changed" }
 
-def compiled (script : Script) : List (String × Func) := (compile script).filterMap fun (x, f) => f.toOption.map (x, ·)
+def hasTools (script : Script) : Bool := [tools.cache, tools.changed].all fun x => script.any fun | .func f => f.name == some x | _ => false
+
+/-- The functions of React in such a script. -/
+def react (x : String) : Global :=
+  if ["jsx", "jsxs"].contains x then .importSpecifier x "react/jsx-runtime" x else if Entry.isHookName x && ["useState", "useRef", "useEffect", "useMemo"].contains x then .importSpecifier x "react" x
+  else .global x
+
+/-- What the compiler makes of the functions of a script, all passes included, with their names. -/
+def compile (script : Script) : List (String × Except String Written) :=
+  let isReact := hasTools script
+  script.filterMap fun
+    | .func f => f.name.map fun x =>
+      (x, compileFunction (if isReact then react else .global) (Lower.hasUseStrict script) { func := f, isExpr := false, name := f.name } (if isReact then some tools else none))
+    | _ => none
+
+def compiled (script : Script) : List (String × Func) := (compile script).filterMap fun (x, f) => f.toOption.map fun w => (x, w.text)
+
+/-- How many blocks each function remembers, when it does. -/
+def remembered (script : Script) : List (String × Nat) := (compile script).filterMap fun (x, f) => match f with
+  | .ok { verdict := .remembers n, .. } => some (x, n)
+  | _ => none
 
 /-- The script with other functions in the place of some. -/
 def withFunctions (script : Script) (fs : List (String × Func)) : Script := script.map fun
