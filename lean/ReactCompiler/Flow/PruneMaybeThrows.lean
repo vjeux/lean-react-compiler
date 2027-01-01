@@ -45,11 +45,11 @@ def Graph.Function.pruneMaybeThrows {Op Ask : Type} (calm : Op → Bool) (f : Gr
 section
 variable {M : Meaning} [DecidableEq M.Op] [DecidableEq M.Ask]
 
-def pruneMaybeThrows (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N (P f) (Graph.Function.pruneMaybeThrows N.calm (P f))
+def pruneMaybeThrows (N : Known M) (P : Program (Graph.form M)) : Program (Graph.form M) := fun f => Graph.checked N false (P f) (Graph.Function.pruneMaybeThrows N.calm (P f))
 
 /-- spec 002 FR1 -/
 theorem PruneMaybeThrows.correct {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (Graph.form M)) : Correct mem L P (pruneMaybeThrows N P) :=
-  Graph.checked_correct hN P _
+  Graph.checked_correct false hN P _
 
 end
 

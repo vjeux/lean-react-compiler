@@ -67,7 +67,16 @@ def choose (turned moved : Bool) (s : State N P Q) : Step :=
   let drops : Bool := match a with
     | .runs op .. => h.drops && N.idle op
     | _ => false
-  let next : Step := match b with
+  -- When nothing is computed in advance, the two go along with each other also where the values are known. Or one could be a turn of a loop ahead of the other one.
+  let together : Bool := h.ahead && match a, b with
+    | .asks ask x _ _, .asks ask' y _ _ => ask = ask' && s.facts.related x y
+    | .runs op args .., .runs op' args' .. => !args.isEmpty && s.facts.fits op args op' args'
+    | _, _ => false
+  let waits : Bool := h.ahead && drifts c s && match b with
+    | .asks .. => true
+    | .runs _ args .. => !args.isEmpty
+    | _ => false
+  let next : Step := if waits then .left else if together then .both else match b with
     | .goes _ => .right
     | .asks ask y _ _ => if asked (s.facts.rightConst y) ask then .right else if goes || drops then .left else .both
     | .runs op args y _ _ _ =>

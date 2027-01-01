@@ -92,6 +92,11 @@ theorem Agrees.inr {N : Known M} {F G H : Form M} {a : F.Body} {b : G.Body} (h :
   | checked ha hb plan h => exact .checked ha hb.inr plan h
   | itself ha hb => exact .itself ha hb.inr
 
+theorem Agrees.inl_inr {N : Known M} {F G : Form M} {a b : G.Body} (h : Agrees N a b) : Agrees N (F := F.either G) (G := F.either G) (.inr a) (.inr b) := by
+  cases h with
+  | checked ha hb plan h => exact .checked ha.inr hb.inr plan h
+  | itself ha hb => exact .itself ha.inr hb.inr
+
 /-- Two programs do the same when each function agrees with the other one. -/
 theorem Correct.of_agrees {N : Known M} {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) {F G : Form M} (hF : F.Maps) {P : Program F} {Q : Program G} (h : ∀ f, Agrees N (P f) (Q f)) :
     Correct mem L P Q := by
@@ -105,17 +110,17 @@ theorem Correct.of_agrees {N : Known M} {L : Likeness M} {mem : Memory M} (hN : 
 
 namespace Graph
 
-variable [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M)
+variable [DecidableEq M.Op] [DecidableEq M.Ask] (N : Known M) (drops : Bool := false)
 
-/-- The search finds a way for the check to go through both functions, and the check goes through. -/
-def agrees (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hints f g) N with
+/-- The search finds a way for the check to go through both functions, and the check goes through. `drops` says whether instructions can be missing in the second one. -/
+def agrees (f g : Function M.Op M.Ask) : Bool := match Search.plan f.chart g.chart (hints drops f g) N with
   | .ok plan => plan.holds f.chart g.chart
   | .error _ => false
 
 /-- The new function if it does the same, or else the old one. -/
-def checked (old new : Function M.Op M.Ask) : Function M.Op M.Ask := if agrees N old new then new else old
+def checked (old new : Function M.Op M.Ask) : Function M.Op M.Ask := if agrees N drops old new then new else old
 
-theorem checked_agrees (old new : Function M.Op M.Ask) : Agrees N (F := form M) (G := form M) old (checked N old new) := by
+theorem checked_agrees (old new : Function M.Op M.Ask) : Agrees N (F := form M) (G := form M) old (checked N drops old new) := by
   unfold checked
   split
   · rename_i h
@@ -129,7 +134,19 @@ variable {N}
 
 /-- Whatever the new functions are, the program does the same with those that pass the check. -/
 theorem checked_correct {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (form M)) (new : M.Fn → Function M.Op M.Ask) :
-    Correct mem L P (G := form M) fun f => checked N (P f) (new f) := .of_agrees hN (form_maps M) fun f => checked_agrees N (P f) (new f)
+    Correct mem L P (G := form M) fun f => checked N drops (P f) (new f) := .of_agrees hN (form_maps M) fun f => checked_agrees N drops (P f) (new f)
+
+/-- Some functions are new ones. -/
+def checkedFamily [DecidableEq M.Fn] (N : Known M) (drops : Bool) (P : Program (form M)) (new : List (M.Fn × Function M.Op M.Ask)) : Program (form M) := fun f => match new.lookup f with
+  | some g => checked N drops (P f) g
+  | none => P f
+
+theorem checkedFamily_correct [DecidableEq M.Fn] {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program (form M)) (new : List (M.Fn × Function M.Op M.Ask)) :
+    Correct mem L P (checkedFamily N drops P new) := .of_agrees hN (form_maps M) fun f => by
+  unfold checkedFamily
+  cases new.lookup f with
+  | some g => exact checked_agrees N drops (P f) g
+  | none => exact .itself (P f).draws (P f).draws
 
 end Graph
 

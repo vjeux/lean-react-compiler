@@ -72,6 +72,11 @@ def liveAt (blocks : BlockMap Op Ask) (live : Live) : Point Op Ask → HashSet N
   | .block b rest last => liveBefore blocks live b rest last
   | .lost => {}
 
+/-- All places in a graph. -/
+def places (f : Function Op Ask) : List Place :=
+  f.context ++ f.params.map (·.place) ++ f.blocks.flatMap fun b =>
+    b.phis.flatMap (fun φ => φ.place :: φ.operands.map Prod.snd) ++ b.instrs.flatMap (fun i => i.writes ++ i.action.reads) ++ b.last.places
+
 /-- How many instructions and blocks there are. -/
 def size (f : Function Op Ask) : Nat := f.blocks.foldl (fun n b => n + b.instrs.length + 1) 1
 
@@ -82,8 +87,9 @@ def Point.begins (lengths : HashMap Nat Nat) : Point Op Ask → Bool
   | .block b rest _ => lengths[b]? == some rest.length
   | .lost => true
 
-/-- What the search has to know of two graphs in which the same blocks have the same numbers. A block of the second one that the first one doesn't have can begin anywhere. -/
-def hints {Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' Ask') : Hints (Point Op Ask) (Point Op' Ask') :=
+/-- What the search has to know of two graphs in which the same blocks have the same numbers. A block that only the second one has matters when several others go to it, and can begin anywhere in
+the first one. `drops` says whether instructions can be missing in the second one. An instruction that is in both has the same variable for its result then. -/
+def hints {Op' Ask' : Type} (drops : Bool) (f : Function Op Ask) (g : Function Op' Ask') : Hints (Point Op Ask) (Point Op' Ask') :=
   let lengths (blocks : List (Nat × Nat)) : HashMap Nat Nat := HashMap.ofList blocks
   let fl := lengths (f.blocks.map fun b => (b.id, b.instrs.length))
   let gl := lengths (g.blocks.map fun b => (b.id, b.instrs.length))
@@ -92,7 +98,11 @@ def hints {Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' Ask') : Hint
   let fv := f.live
   let gv := g.live
   let params := f.context.map Place.id ++ f.params.map (·.place.id)
-  { head := Point.begins gl
+  let ways : HashMap Nat Nat := g.blocks.foldl (fun m b => b.last.successors.foldl (fun m s => m.insert s (m.getD s 0 + 1)) m) {}
+  { drops
+    head := fun q => q.begins gl && match q with
+      | .block b _ _ => fl.contains b || ways.getD b 0 > 1
+      | .lost => true
     synced := fun p q => match q with
       | .block b _ _ => if fl.contains b then (match p with
           | .block b' _ _ => b' == b && p.begins fl

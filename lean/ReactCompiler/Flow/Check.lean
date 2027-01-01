@@ -42,6 +42,8 @@ structure Known (M : Meaning) where
   answer : M.Ask → Const → Option Bool
   /-- Another instruction that does the same when some of the operands are constants, and the numbers of the operands that it has. -/
   turns : M.Op → List (Option Const) → Option (M.Op × List Nat)
+  /-- The instruction that gives a constant. What it gives is looked up in `gives`. -/
+  literal : Const → Option M.Op := fun _ => none
 
 attribute [instance] Known.eq
 

@@ -74,6 +74,37 @@ def Case.allPlaces : List (Case Op Ask) → List Place
 
 end
 
+mutual
+
+/-- The labels of all statements. -/
+def Stmt.labels : Stmt Op Ask → List Nat
+  | .instr _ => []
+  | .terminal t l _ _ => (l.map Label.id).toList ++ t.labels
+  | .scope s body => (s.earlyReturn.map EarlyReturn.label).toList ++ Stmt.allLabels body
+  | .prunedScope _ body => Stmt.allLabels body
+
+def Stmt.allLabels : List (Stmt Op Ask) → List Nat
+  | [] => []
+  | s :: ss => s.labels ++ Stmt.allLabels ss
+
+def Terminal.labels : Terminal Op Ask → List Nat
+  | .break l _ | .continue l _ => [l]
+  | .return _ | .throw _ => []
+  | .switch _ _ cs => Case.allLabels cs
+  | .doWhile b _ _ | .while _ _ b | .for _ _ _ _ b | .forOf _ _ _ b | .forIn _ _ b | .label b => Stmt.allLabels b
+  | .if _ _ y n => Stmt.allLabels y ++ Stmt.someLabels n
+  | .try b _ h => Stmt.allLabels b ++ Stmt.allLabels h
+
+def Stmt.someLabels : Option (List (Stmt Op Ask)) → List Nat
+  | some b => Stmt.allLabels b
+  | none => []
+
+def Case.allLabels : List (Case Op Ask) → List Nat
+  | [] => []
+  | ⟨_, b⟩ :: cs => Stmt.allLabels b ++ Case.allLabels cs
+
+end
+
 /-- A number for a statement. An instruction or a terminal has the same one as no other. -/
 def Stmt.number : Stmt Op Ask → Nat
   | .instr i => 2 * i.id
@@ -153,11 +184,6 @@ namespace Graph
 
 variable {Op Ask : Type}
 
-/-- All places in a graph. -/
-def Function.places (f : Function Op Ask) : List Place :=
-  f.context ++ f.params.map (·.place) ++ f.blocks.flatMap fun b =>
-    b.phis.flatMap (fun φ => φ.place :: φ.operands.map Prod.snd) ++ b.instrs.flatMap (fun i => i.writes ++ i.action.reads) ++ b.last.operands ++ (b.last.handler.bind Handler.binding).toList
-
 end Graph
 
 /-- Of a graph and a tree: the variable of the tree is the one of the source that the other one is a version of. -/
@@ -182,6 +208,7 @@ def Tree.hints {Op Ask Op' Ask' : Type} (f : Function Op Ask) (g : Function Op' 
   let params := f.context.map key ++ f.params.map (key ·.place)
   { head := Point.joins joins
     ahead := true
+    drops := false
     key := Point.number
     live := fun _ _ => (fun _ => true, fun _ => true)
     unset := f.keys.toList.filter (!params.contains ·)
@@ -212,6 +239,24 @@ theorem agrees_agrees {f g : Function M.Op M.Ask} (h : agrees N f g = true) : Ag
   split at h
   · exact .checked f.draws g.draws _ h
   · cases h
+
+/-- The new tree if it does the same, or else the old one. A function that is still a graph stays one. -/
+def checked {F : Form M} (P : Program (F.either (form M))) (new : M.Fn → Function M.Op M.Ask → Function M.Op M.Ask) : Program (F.either (form M)) := fun f => match P f with
+  | .inl g => .inl g
+  | .inr t => .inr (if agrees N t (new f t) then new f t else t)
+
+variable {N}
+
+/-- Whatever the new trees are, the program does the same with those that pass the check. -/
+theorem checked_correct {L : Likeness M} {mem : Memory M} (hN : N.Right L mem) (P : Program ((Graph.form M).either (form M))) (new : M.Fn → Function M.Op M.Ask → Function M.Op M.Ask) :
+    Correct mem L P (checked N P new) := .of_agrees hN (Form.either_maps (Graph.form_maps M) (form_maps M)) fun f => by
+  unfold checked
+  cases P f with
+  | inl g => exact .itself g.draws.inl g.draws.inl
+  | inr t =>
+    by_cases h : agrees N t (new f t) = true
+    · simp only [h]; exact (agrees_agrees N h).inl_inr
+    · simp only [h]; exact .itself t.draws.inr t.draws.inr
 
 end Tree
 

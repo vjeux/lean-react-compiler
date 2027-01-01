@@ -45,11 +45,7 @@ Some of these change what a program can observe, and need a fact or stay off: `o
 
 | Req | Verification | Level |
 |---|---|---|
-<<<<<<< HEAD
-| FR1 | `theorem ReactCompiler.Local.same` (two programs are the same when each function goes along with the other one turn by turn); TODO one theorem for each pass under "changes" | proof |
-=======
 | FR1 | `theorem ReactCompiler.Simulates.same` and `theorem ReactCompiler.Simulates.covers` from one relation between the places of two functions, `ReactCompiler.Plan.simulates` (two functions that pass the check do the same), `theorem ReactCompiler.Follows.same` and `theorem ReactCompiler.Follows.covers` for passes that are proved by hand; TODO one theorem for each pass under "changes" | proof |
->>>>>>> c916049eee31b5432dc65fd1c35f553059842375
 | FR2 | TODO `theorem ReactCompiler.Blocks.check_sound` | proof |
 | FR3 | `def ReactCompiler.Code.lower` makes the graph; `lake exe react-compiler-check runs tests/runs/*.js` compares its runs with those of the source; TODO `theorem ReactCompiler.lower_correct`, `theorem ReactCompiler.codegen_correct` | proof, conformance |
 | FR4 | TODO `lake exe react-compiler-check passes` (every pass of the pipeline at the pinned commit is in the list, and every pass in the list is one of the pipeline) | conformance |

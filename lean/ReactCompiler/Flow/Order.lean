@@ -40,6 +40,15 @@ def Terminal.mapBlocks (g : Nat → Nat) : Terminal Ask → Terminal Ask
   | .scope s b f => .scope s (g b) (g f)
   | .prunedScope s b f => .prunedScope s (g b) (g f)
 
+/-- All variables in it: those that it reads, and the one for what is thrown. -/
+def Terminal.places (t : Terminal Ask) : List Place := t.operands ++ match t with
+  | .try _ x _ _ => x.toList
+  | .maybeThrow _ h => (h.bind Handler.binding).toList
+  | _ => []
+
+/-- The first number that no block has. -/
+def Function.nextBlock (f : Function Op Ask) : Nat := f.blocks.foldl (init := 0) fun n b => (b.last.successors ++ b.last.fallthrough.toList).foldl (fun n b => max n (b + 1)) (max n (b.id + 1))
+
 /-- With another block after the whole statement. -/
 def Terminal.withFallthrough (g : Nat → Nat) : Terminal Ask → Terminal Ask
   | .if ask x yes no f => .if ask x yes no (g f)
