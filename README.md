@@ -89,6 +89,27 @@ function Zero(t0) {
 function _changed(a, b) { return a !== b || a === 0 && 1 / a !== 1 / b; }
 ```
 
+## Without the Rules of React
+
+`theorem ReactCompiler.Code.Compiled.safe` is about one module, and takes for granted that the rest of the program keeps the rules. One module can't tell: this component shows something else when it's compiled and another module pushes into `items`.
+
+```jsx
+function List({items}) {
+  return <ul>{items.map((item) => <li>{item}</li>)}</ul>;
+}
+```
+
+**With the whole page at hand nothing has to be taken for granted.** [lean-js-minifier](https://github.com/vjeux/lean-js-minifier) has a check, with a theorem, that says whether two scripts show the same on a page however often the visitor clicks. It knows nothing of React and doesn't ask who wrote the second script. Here are four small apps, each in one file with a React of 50 lines, and the same pages with their components compiled:
+
+| | React Compiler 1.0.0 | Here |
+|---|---|---|
+| a list whose current step moves with each click | the same | the same |
+| an app that changes an array after it was a prop, against the rules | **not the same** | **not the same** |
+| a component that tells *0* and *-0* apart | **not the same** | the same |
+| an assignment that throws and is caught | **not the same** | the same |
+
+This works for small pages. The real React isn't among them yet, and neither is a page that gets something from outside. [Spec 001](specs/001-architecture/spec.md) has what is missing (FR11, DEC-6).
+
 ## What is proved of what
 
 - JavaScript is what [lean-web](https://github.com/vjeux/lean-web) runs: the steps of ECMA-262 themselves.

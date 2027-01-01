@@ -2,6 +2,7 @@ import Tests.Fixtures
 import Tests.Random
 import Tests.Passes
 import Tests.Blocks
+import Tests.Needs
 import Tests.Original.Main
 import Tests.Runs
 
@@ -16,6 +17,7 @@ import Tests.Runs
 - `lake exe react-compiler-check flow <directory>` runs the passes of control flow on all of these, and counts what the check refuses.
 - `lake exe react-compiler-check blocks <directory>` runs all passes on them, and counts the blocks that a function can remember, and why it can't remember others. With the beginning of a
   file's name it takes only those, and prints their trees.
+- `lake exe react-compiler-check needs <directory>` counts what the blocks that are remembered need of the rest of the program (spec 001 DEC-6).
 - `lake exe react-compiler-check original <directory>` compares each pass with React Compiler itself, for the functions that `tests/original/graphs.js` has written into the directory. With the
   beginning of a file's name it takes only those, and says more of what is different.
 -/
@@ -61,11 +63,12 @@ def main (args : List String) : IO UInt32 := do
   | ["refused", dir] => Fixtures.refused dir
   | ["flow", dir] => Passes.main dir
   | ["blocks", dir] => Blocks.main dir
+  | ["needs", dir] => Needs.main dir
   | ["blocks", dir, name] => Blocks.main dir (some name)
   | ["original", dir] => Original.main dir none 12
   | ["original", dir, name] => Original.main dir (some name) 1000
   | _ =>
-    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check original <directory> [<file>]"
+    IO.eprintln "usage: react-compiler-check runs <file.js>...\n       react-compiler-check print <file.js>\n       react-compiler-check random <first> <count>\n       react-compiler-check fixtures <directory>\n       react-compiler-check flow <directory>\n       react-compiler-check blocks <directory> [<file>]\n       react-compiler-check needs <directory>\n       react-compiler-check original <directory> [<file>]"
     return 2
 where
   /-- The functions of a script as graphs, and what comes out for each. It says which ones are left alone. -/
