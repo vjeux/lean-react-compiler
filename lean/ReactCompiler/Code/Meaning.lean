@@ -1,4 +1,4 @@
-import Facts.Asking
+import Facts.Below
 import Facts.Step
 import ReactCompiler.Code.Chains
 import Facts.Memory.Inside
@@ -21,7 +21,8 @@ Seven things are not the machine's own:
   since a question about a value is asked without the store.
 - **It stops when a step looks at what belongs to a function of the program alone** (`isOwn`), such as the variables of its call. Nothing of that is here, and in the text it's something else.
   No algorithm of the standard that a built-in function or another function runs does that, as far as a program can tell that looked at all of them (spec 002 FR3).
-- **It stops when a step asks which algorithms are running and only those below the instruction could say** (`isSettled`), and when JSON.parse would call a function.
+- **A step outside of our functions doesn't see the instruction's own activations** (`goOn`), and it stops when it asks which algorithms are running and only those below could say
+  (`isSettled`), and when JSON.parse would call a function.
 - **It stops when something wouldn't belong to a function of the program alone any more** that did before. No algorithm gives a context or a function object another function.
 - **It stops when it would give away an object that isn't there.** No step makes an address of nothing (`Facts.Memory.came`), so this is only about worlds that no program comes to.
 
@@ -371,7 +372,7 @@ def spot (alg : AlgId) (pc : Nat) : Spot := match Nat.beq alg beginning, Nat.beq
 
 /-! ## What only those below could say
 
-Some steps ask which algorithms are running: whether this array is being joined already, say. An instruction has only its own activations, and in a run of the text there are others below. -/
+Some steps ask which algorithms are running: whether this array is being joined already, say. Here only those outside are there, and in a run of the text there are others below. -/
 
 /-- Whether the innermost call of SortIndexedProperties is one of these, and its caller, too. -/
 def hasSort : List (Frame M.toSorts) → Bool
@@ -379,13 +380,15 @@ def hasSort : List (Frame M.toSorts) → Bool
   | _ :: fs => hasSort fs
   | [] => false
 
-/-- Whether the activations of an instruction settle a question, so that nothing below them makes a difference. Below them nobody is in JSON.parse: it calls no function (`go`). -/
+/-- Whether the activations outside settle a question, so that it has the same answer whatever is below them, when that is calm. -/
 def settles (fs : List (Frame M.toSorts)) : Asked → Bool
-  | .node | .json => true
-  | .operator | .strictEval => !fs.isEmpty
-  | .directEval => Nat.ble 2 fs.length
+  | .node | .json | .operator | .strictEval | .directEval => true
   | .sorted | .copied => hasSort fs
   | .joined | .caught | .garbage => false
+
+/-- Whether nobody in there is in JSON.parse, and the closest two are neither the operator of a script nor a direct `eval`. -/
+def isCalm (below : List (Frame M.toSorts)) : Bool :=
+  !isRunning n%"ParseJSON" below && noneOf [n%"ApplyStringOrNumericBinaryOperator", n%"PerformEval"] (below.take 2)
 
 def questions : List Asked := [.node, .operator, .strictEval, .directEval, .json, .joined, .sorted, .copied, .caught, .garbage]
 
@@ -395,10 +398,35 @@ def isSettled (P : Machine.Program) (c : Config M H) : Bool := questions.all fun
 /-- Whether there is no room for one more execution context. -/
 def isFull (c : Config M H) : Bool := Nat.ble M.limits.callDepth (Act.contextDepth c.store c.context)
 
-/-- One step of an instruction, where nothing else is known than `K`. -/
-def goOn (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c || !isSettled P c with
+/-! ## Inside and outside -/
+
+/-- The algorithms that take an instruction apart. All others are outside of our functions, and a text runs them, too. -/
+def insides : Std.HashSet AlgId := .ofList (Steps.all.map (·.id))
+
+def isOutside : Frame M.toSorts → Bool
+  | .alg a _ _ _ => !insides.contains a
+  | .resumed _ _ => true
+
+/-- The activations outside that run now, and those that wait below them: the instruction's own. -/
+def outer (c : Config M H) : Config M H := { c with frames := c.frames.takeWhile isOutside }
+def inner (c : Config M H) : List (Frame M.toSorts) := c.frames.dropWhile isOutside
+
+/-- One step of the machine, as it is. -/
+def machine (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c with
   | true => .stops
-  | false => ofStep (K.step P H c)
+  | false => ofStep (Knowledge.nothing.step P H c)
+
+/-- A step with other activations below. When the ones above are done, their value goes to the local `to` of these. -/
+def onTop (below : List (Frame M.toSorts)) (to : Nat) : StepResult M H → Comes M H
+  | .next d => .next (d.over below)
+  | .needs _ k => .needs fun x => (k x).map (·.over below)
+  | .done v d => ofStep (returnValue to below d.context d.agent d.host d.steps v d.store)
+  | .stop _ _ => .stops
+
+/-- One step outside, where nothing else is known than `K`. What waits below isn't there for it. -/
+def goOn (K : Knowledge M.toSorts) (P : Machine.Program) (c : Config M H) : Comes M H := match isFull c || !isSettled P (outer c) || !isCalm (inner c) with
+  | true => .stops
+  | false => onTop (inner c) (returnsTo (outer c).frames 0) (K.step P H (outer c))
 
 /-- One step. -/
 def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
@@ -422,9 +450,11 @@ def go (P : Machine.Program) (c : Config M H) : Comes M H := match c.frames with
     | .text => match functionOf c.store (local? L 0) with
       | some _ => .stops
       | none => goOn (keeping c.store) P c
-    | .prepares => goOn .nothing P c
-    | .other => goOn (keeping c.store) P c
-  | _ => goOn (keeping c.store) P c
+    | .prepares => machine P c
+    | .other => match insides.contains alg with
+      | true => machine P c
+      | false => goOn (keeping c.store) P c
+  | _ => machine P c
 
 /-- How a function of the program returns to the algorithm that called it. -/
 def completion : End (Value M) → Value M

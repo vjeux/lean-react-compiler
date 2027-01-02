@@ -236,9 +236,9 @@ theorem step_gives (p : Primitive) (w : World S.M S.H) : S.meaning.step (w.runni
 theorem step_none (w : World S.M S.H) : S.meaning.step (w.running []) = .stops := by
   by_cases h : S.GoesOn (w.running [])
   · rw [step_eq h]
-    show goOn (keeping w.store) S.P (w.running []) = .stops
-    unfold goOn
-    cases isFull (w.running []) || !isSettled S.P (w.running []) <;> rfl
+    show machine S.P (w.running []) = .stops
+    unfold machine
+    cases isFull (w.running []) <;> rfl
   · exact step_stops h
 
 /-- What `known` says is so, for all worlds that are alike in any way in which a constant is like itself (spec 002 FR1). -/

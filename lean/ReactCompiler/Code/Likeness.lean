@@ -1,4 +1,3 @@
-import Facts.Ending
 import ReactCompiler.Code.Begins
 import ReactCompiler.Code.Goes
 import ReactCompiler.Safe
@@ -240,37 +239,13 @@ theorem Moved.world {c d : Config S.M S.H} (h : S.Moved F c d) : S.Shifted F (wo
 theorem Moved.activations {c d : Config S.M S.H} (h : S.Moved F c d) (hF : F.Pure) : Moves F c.frames d.frames :=
   Eq.trans h.frames (List.map_congr_left fun f _ => (onFrame_eq hF f).symm)
 
-/-- The activations settle the same questions wherever the objects are. -/
-theorem isSettled_moves {c d : Config S.M S.H} (h : d.frames = c.frames.map F.frame) : isSettled S.P d = isSettled S.P c := by
-  have sort : ∀ fs : List (Frame S.M.toSorts), hasSort (fs.map F.frame) = hasSort fs := by
-    intro fs
-    induction fs with
-    | nil => rfl
-    | cons f fs ih => cases f with
-      | resumed => exact ih
-      | alg a pc L d => cases fs with
-        | nil => rfl
-        | cons g fs => cases g with
-          | resumed => exact ih
-          | alg b pc' L' d' => exact congrArg (Nat.beq a n%"SortIndexedProperties" || ·) ih
-  have all (fs : List (Frame S.M.toSorts)) (q : Asked) : settles (fs.map F.frame) q = settles fs q := by
-    cases q with
-    | operator | strictEval => cases fs <;> rfl
-    | directEval => unfold settles; rw [List.length_map]
-    | sorted | copied => exact sort fs
-    | _ => rfl
-  unfold isSettled
-  congr 1
-  funext q
-  rw [Exact.nextAsks_under h q, h, ← List.map_drop, all]
-
-theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : goOn .nothing S.P c ≠ .stops) (hd : goOn .nothing S.P d ≠ .stops) :
-    Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (goOn .nothing S.P c) (goOn .nothing S.P d) := by
+theorem machine_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : machine S.P c ≠ .stops) (hd : machine S.P d ≠ .stops) :
+    Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (machine S.P c) (machine S.P d) := by
   have full : isFull d = isFull c := by
     unfold isFull; rw [h.context, contextDepth_eq (S.fills F) hF.knows h.store (by cases c.context with | nil => rfl | cons r cx => exact clear_none _)]
-  unfold goOn at hc hd ⊢
-  rw [full, isSettled_moves h.frames] at hd ⊢
-  cases hf : isFull c || !isSettled S.P c with
+  unfold machine at hc hd ⊢
+  rw [full] at hd ⊢
+  cases hf : isFull c with
   | true => rw [hf] at hc; exact absurd rfl hc
   | false =>
     rw [hf] at hc hd
@@ -288,11 +263,11 @@ theorem goOn_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc 
 
 theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : go S.P c ≠ .stops) (hd : go S.P d ≠ .stops) :
     Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
-  have machine (ec : go S.P c = goOn .nothing S.P c) (ed : go S.P d = goOn .nothing S.P d) : Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
-    rw [ec] at hc ⊢; rw [ed] at hd ⊢; exact goOn_moves hF h hc hd
+  have real (ec : go S.P c = machine S.P c) (ed : go S.P d = machine S.P d) : Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) := by
+    rw [ec] at hc ⊢; rw [ed] at hd ⊢; exact machine_moves hF h hc hd
   have other (ec : go S.P c = goOn (keeping c.store) S.P c) (ed : go S.P d = goOn (keeping d.store) S.P d) :
       Together (Moves F) (Moves F) (S.Moved F) (S.Shifted F) (go S.P c) (go S.P d) :=
-    machine (ec.trans (goOn_keeping S.plain (ec ▸ hc))) (ed.trans (goOn_keeping S.plain (ed ▸ hd)))
+    real (ec.trans (goOn_machine S.plain (ec ▸ hc))) (ed.trans (goOn_machine S.plain (ed ▸ hd)))
   have hk := S.fills F
   obtain ⟨fs, cx, ag, σ, s, k⟩ := c
   obtain ⟨fs', cx', ag', τ, s', k'⟩ := d
@@ -301,14 +276,17 @@ theorem go_moves (hF : F.Pure) {c d : Config S.M S.H} (h : S.Moved F c d) (hc : 
   subst hf
   change S.moved F σ τ at hs
   rcases fs with _ | ⟨f, fs⟩
-  · exact other rfl rfl
+  · exact real rfl rfl
   · cases f with
-    | resumed => exact other rfl rfl
+    | resumed => exact real rfl rfl
     | alg a pc L n =>
       have called := functionOf_moves hk hF hs (local? L 0)
       cases hp : spot a pc with
-      | prepares => exact machine (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
-      | other => exact other (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
+      | prepares => exact real (by simp only [go, hp]) (by simp only [go, List.map_cons, Filling.frame, hp])
+      | other =>
+        cases hi : insides.contains a with
+        | true => exact real (by simp only [go, hp, hi]) (by simp only [go, List.map_cons, Filling.frame, hp, hi])
+        | false => exact other (by simp only [go, hp, hi]) (by simp only [go, List.map_cons, Filling.frame, hp, hi])
       | begins =>
         have hm := made_moves hk hF L.toList hs
         simp only [go, List.map_cons, Filling.frame, hp, Filling.locals, hm.1, activation_moves] at hc ⊢
