@@ -1,5 +1,6 @@
 import Facts.Pages.Waits
 import ReactCompiler.Code.Compile
+import ReactCompiler.Direct.Names
 import ReactCompiler.Whole.Find
 
 /-!
@@ -8,6 +9,8 @@ import ReactCompiler.Whole.Find
 With all the JavaScript of a page at hand, nothing has to be taken for granted of it (spec 001 FR11): no Rule of React, no step of this compiler, and not that React gives back what it has kept.
 The components of the page are compiled, and then a check runs the page as it was beside the page as it is, with values that stand for many, and says whether both show the same in the engine of
 each browser, whatever the visitor does and however often. That check is `Facts.Pages.agrees` of lean-web-facts, and its theorem is about the two texts.
+
+A page can come out without React, too (spec 003): that is another text that the check is asked about, and the first one.
 
 Where it says no, blocks are given up until it says yes. Nobody trusts the search: what it gives back is a `Checked` page, and that has a proof in it. Where the check can't follow the page, as
 when it asks a server for something, the page stays as it is.
@@ -70,12 +73,11 @@ def Part.text (p : Part) (allowed : Nat → Bool) : Except String (Source × Lis
   let w ← (compileFunction p.found.outside p.found.around.strict p.found.top (.ok p.tools) (allowed := allowed)).mapError Refusal.reasons
   if w.blocks.isEmpty then
     throw (match w.verdict with | .exact (some why) => why | _ => "it remembers nothing")
-  let f := (backVisit p.found p.tools).func w.text
-  -- A variable of its own must not hide what it uses from outside.
+  -- A variable of its own must not hide what it uses from outside, so it gets another name before that comes back.
   let own := (resolve w.text p.found.top.isExpr).2.toList.map (·.2.original)
   let stands : StateM (HashSet String) Unit := p.found.aliases.toList.forM fun (_, e, _) => discard ((Scopes.namesVisit ()).expr e)
   let used := (stands.run (.ofList (p.tools.changed :: p.found.needs))).2
-  if let some x := own.find? used.contains then throw s!"one of its variables hides a name that it needs: {x}"
+  let f := (backVisit p.found p.tools).func (if own.any used.contains then Direct.apart used p.place.isDeclaration w.text else w.text)
   let text := if p.place.isDeclaration then print [.func f] else ((Print.expr (.func f) Print.ofAssign).run {}).2.units.toList
   return (text, w.blocks)
 
@@ -131,53 +133,72 @@ end
 /-- What the search says on its way. -/
 inductive Event where
   | asks (blocks : List Block) (bytes : Nat)
+  /-- About a page without React. -/
+  | asksDirect (blocks : List Block) (bytes : Nat)
+  /-- Why there is none. -/
+  | needsReact (why : String)
   | hears (isSame : Bool)
-  /-- The check doesn't even say that the page is the same as itself. -/
-  | isUnknown
+  /-- The check doesn't say that the page with no blocks shows the same. When that is the page itself, it can't follow it. -/
+  | isUnknown (direct : Bool)
 
 /-- What came of a page. -/
 structure Outcome (W : Pages) (src : Source) where
   page : Checked W src
   /-- Each component and hook: how many blocks it remembers, and how many it could, or why it remembers nothing. -/
   functions : List (String × Except String (Nat × Nat))
+  /-- Whether React is gone. -/
+  isDirect : Bool := false
 
-/-- spec 001 FR11: the page with its components and hooks compiled, as far as the check says that it shows the same. It asks `most` times. -/
-def compileWith {m : Type → Type} [Monad m] (say : Event → m Unit) (W : Pages) (src : Source) (most : Nat) : m (Outcome W src) := do
+/-- spec 001 FR11: the page with its components and hooks compiled, as far as the check says that it shows the same. It asks `most` times. `direct` makes a page without React of one, and the check is
+asked about that one first (spec 003 FR1): with all blocks, and then without any. -/
+def compileWith {m : Type → Type} [Monad m] (say : Event → m Unit) (W : Pages) (src : Source) (most : Nat) (direct : Option (Source → Except String Source) := none) : m (Outcome W src) := do
   let .ok parts := partsOf src | return { page := .itself W src, functions := [] }
   let each := blocksOf parts
   let all : List Block := each.zipIdx.flatMap fun (bs, i) => (bs.toOption.getD []).map (i, ·)
   let outcome (kept : List Block) (page : Checked W src) : Outcome W src :=
     { page, functions := (parts.zip (each.zip (textsWith parts kept))).map fun (p, bs, t) => (p.found.name, bs.map fun bs => ((t.map (·.2)).getD 0, bs.length)) }
-  if all.isEmpty then return outcome [] (.itself W src)
+  if all.isEmpty && direct.isNone then return outcome [] (.itself W src)
   let loaded := load W src
-  let ask (blocks : List Block) : StateT Nat m (Option (Checked W src)) := do
+  let ask (direct : Option (Source → Except String Source)) (blocks : List Block) : StateT Nat m (Option (Checked W src)) := do
     if (← get) ≥ most then return none
-    let out := pageWith src parts blocks
-    say (.asks blocks out.length)
+    let page := pageWith src parts blocks
+    match direct with
+    | none => say (.asks blocks page.length); hear loaded page
+    | some direct => match direct page with
+      | .ok out => say (.asksDirect blocks out.length); hear loaded out
+      | .error _ => return none
+  -- all blocks, or as many as the check says yes to, when it does so without any
+  let search (direct : Option (Source → Except String Source)) : StateT Nat m (Option (List Block × Checked W src)) := do
+    if let some c ← ask direct all then return some (all, c)
+    let some c ← if all.isEmpty then pure none else ask direct [] | say (.isUnknown direct.isSome); return none
+    some <$> largest (ask direct) (2 * all.length) ([], c) all true
+  let both : StateT Nat m (Outcome W src) := do
+    if let some direct := direct then match direct src with
+      | .error why => say (.needsReact why)
+      | .ok _ => if let some (kept, page) ← search (some direct) then return { outcome kept page with isDirect := true }
+    if all.isEmpty then return outcome [] (.itself W src)
+    return ((← search none).map fun (kept, page) => outcome kept page).getD (outcome [] (.itself W src))
+  return (← both.run 0).1
+where
+  hear {W : Pages} {src : Source} (loaded : Loaded W src) (out : Source) : StateT Nat m (Option (Checked W src)) := do
     let answer := loaded.ask out
     modify (· + 1)
     say (.hears answer.isSome)
     return answer
-  let search : StateT Nat m (List Block × Checked W src) := do
-    if let some c ← ask all then return (all, c)
-    if (loaded.ask src).isNone then
-      say .isUnknown
-      return ([], .itself W src)
-    largest ask (2 * all.length) ([], .itself W src) all true
-  let ((kept, page), _) ← search.run 0
-  return outcome kept page
 
 /-- The same without a word. -/
-def compile (W : Pages) (src : Source) (most : Nat := 1000) : Source := (compileWith (m := Id) (fun _ => ()) W src most).page.out
+def compile (W : Pages) (src : Source) (most : Nat := 1000) (direct : Option (Source → Except String Source) := none) : Source := (compileWith (m := Id) (fun _ => ()) W src most direct).page.out
 
-/-- spec 001 FR11: what the compiler makes of a page is that page, or can stand for it. This is so for every text, and takes nothing for granted of it. -/
-theorem compile_same (W : Pages) (src : Source) (most : Nat) : compile W src most = src ∨ W.Same src (compile W src most) := (compileWith (m := Id) (fun _ => ()) W src most).page.same
+/-- spec 001 FR11, spec 003 FR1: what the compiler makes of a page is that page, or can stand for it. This is so for every text, and takes nothing for granted of it, nor of `direct`, which makes a
+page without React. -/
+theorem compile_same (W : Pages) (src : Source) (most : Nat) (direct : Option (Source → Except String Source) := none) :
+    compile W src most direct = src ∨ W.Same src (compile W src most direct) := (compileWith (m := Id) (fun _ => ()) W src most direct).page.same
 
 /-- So both do the same, whatever that is: in the engine of each browser, whatever the visitor does and however often, one ends and shows something exactly when the other one does, and one runs for
 ever exactly when the other one does. -/
-theorem compile_behaves (W : Pages) (src : Source) (most : Nat) (p : EcmaEngine.Profile) (hp : p ∈ Facts.Page.browsers) :
-    (W.watch p hp).page.SameBehavior ((W.watch p hp).page.start src) ((W.watch p hp).page.start (compile W src most)) := by
-  rcases compile_same W src most with h | h
+theorem compile_behaves (W : Pages) (src : Source) (most : Nat) (p : EcmaEngine.Profile) (hp : p ∈ Facts.Page.browsers) (direct : Option (Source → Except String Source) := none) :
+    (W.watch p hp).page.SameBehavior ((W.watch p hp).page.start src) ((W.watch p hp).page.start (compile W src most direct)) := by
+  rcases compile_same W src most direct with h | h
   · rw [h]; exact .refl _
   · exact (h p hp).same
 

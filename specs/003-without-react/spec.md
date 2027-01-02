@@ -48,7 +48,11 @@ A number stands for the value with this number, a text for itself, and an array 
 
 **Attributes and events.** React DOM writes some attributes in a way of their own: `disabled` is there or not, `0` in a `style` has no unit and `4` has, a link runs no code. There is a function for each of these ways, and a module brings only those that it needs: `_writers.disabled = _flag`. The fields of a form, `<svg>`, and events like `onMouseEnter`, which React DOM makes out of others, come in the same way. Where the properties aren't written out (`{...props}`), or nobody knows what the type is (`const Tag = isLink ? "a" : Row`), all of that comes along, and the page finds out what it needs.
 
-**Libraries.** An app and its libraries become one module by a bundler, with React outside: `esbuild app.js --bundle --format=esm --external:react --external:react-dom`. `--direct` converts that module, and has no case for any library (DEC-4). In a bundle React has many names. `def ReactCompiler.Direct.withOwnNames` gives each thing of React one name that nothing else has: `r.useState`, `(0, r.useState)` and `useState2` become `useState`.
+**Libraries.** An app and its libraries become one module by a bundler, with React outside: `esbuild app.js --bundle --format=esm --external:react --external:react-dom`. `--direct` converts that module, and has no case for any library (DEC-4). In a bundle React has many names, and functions have variables with the same ones. So each variable gets a name of its own first, and its old one back at the end (`lean/ReactCompiler/Direct/Names.lean`). Then `r.useState`, `(0, r.useState)` and `useState2` all become `useState` (`React.lean`).
+
+**A whole page.** `--direct` also takes a page as it's on a web site: one script with React DOM in it (`def ReactCompiler.Direct.withoutReact`). Each module of React is a function there, which sets `exports.useState` and so on. No minifier changes the names of these properties, and that's how they are found, together with texts like `react.transitional.element`. They go, with the functions that the bundler has put around them. What the page uses of `direct/index.js` takes their place. `node tests/bundlers/bundlers.js` tries this with what esbuild, rolldown, rollup and webpack write, minified and not.
+
+**The page decides.** `react-compiler-page --direct page.js -o out.js` makes such a page, asks the check of spec 001 FR11 whether it shows the same as the page with React, and gives it back only then. Blocks come first, and are given up as far as the check wants it. Where something needs React, or the check says no, the page goes the way that it goes without `--direct`. `theorem ReactCompiler.Whole.compile_same` holds for whatever `--direct` makes.
 
 **Elements as values.** Some programs look at elements, as in `child.props.title`, or copy them with `cloneElement`. Only a module that does this calls `looks()`, and then an element has `type`, `props`, `key`, `ref` and `$$typeof` as in React. In all others it's just a template with its values.
 
@@ -58,7 +62,7 @@ A number stands for the value with this number, a text for itself, and an array 
 
 1. `Suspense`, `lazy`, `useTransition`, `useDeferredValue`, `useOptimistic`, `useActionState`, `useEffectEvent`, `Activity`, `ViewTransition`, and forms with a function as their `action`.
 2. `<html>`, `<head>` and `<body>`, elements with `is` or a hyphen in the name, style sheets with a `precedence`, scripts with `async`, `onSelect` and `onBeforeInput`.
-3. `hydrateRoot`, and components of a module that isn't in the same bundle.
+3. `hydrateRoot`, components of a module that isn't in the same bundle, and a page in more than one script.
 
 A program that has React as an object, as in `{ ...React }`, gets all that is there. What is missing says so when it's called.
 
@@ -76,16 +80,37 @@ Of the 740 components in React Compiler's own test inputs, 508 need no React tod
 
 | Req | Verification | Level |
 |---|---|---|
-| FR1 | `lake exe facts-check same --page button` of lean-web-facts says yes for `tea.jsx` and `hooks.jsx` with the real React DOM on one side and the output of `--direct` on the other (`tests/page/build.js` makes the pages, DEC-3); TODO the check as a part of the compiler, and a page that keeps React when it says no | proof, conformance |
+| FR1 | `theorem ReactCompiler.Whole.compile_same`, with any function in the place of `--direct`: what comes out is the page itself, or shows the same; `node tests/page/whole.js` asks `react-compiler-page --direct` about eight apps with the real React DOM, minified and not: six come out without React, one keeps it since the check says no, and one since it uses something that isn't done (DEC-5) | proof, conformance |
 | FR2 | `def ReactCompiler.Direct.whyNot` says what a module needs React for, and then `--direct` writes nothing; `lake exe react-compiler-check direct <directory>` counts that; TODO a page with two roots, one of which keeps React | conformance |
 | FR3 | `node tests/page/attributes.js` gives every attribute that React DOM knows, on 17 elements, 18 kinds of values, with React DOM and without, in Chromium; `node tests/page/fields.js` gives the fields of a form, styles, links and the focus the same keys and clicks in both, and compares the document, the fields, the selection and what the listeners say; with `wrong` the first one puts 6 mistakes into `direct/index.js` and the second one 10, and each is found | conformance |
 | FR3 to FR6, FR9 | `node tests/page/random.js 0 10000` plays apps that are made by chance with React DOM and without, and compares what the page shows, which nodes are still the same, and in which order effects, listeners, refs and the methods of classes run, also when something is thrown in one of them and when a class catches that; `node tests/page/random.js wrong` puts 27 mistakes into `direct/index.js`, and each is found | conformance |
 | FR7 | lists are in `random.js`; TODO an app whose list grows with each click, for the check | conformance |
 | FR8 | TODO | conformance |
-| FR10 | `node tests/libraries/libraries.js` plays an app with each of 23 libraries with React DOM and without, in Chromium, and compares the document, the fields, the focus, the styles and a log after each step; `node tests/page/rest.js` does the same with an app that uses what libraries use of React: classes, error boundaries, portals, stores, ids, and elements as values; with `wrong` it puts 16 mistakes into `direct/index.js`, and each is found; `node tests/page/pages.js <directory>` makes a page of each of these apps that plays it by itself and says what came of it, for browsers that nobody drives | conformance |
+| FR10 | `node tests/libraries/libraries.js` plays an app with each of 23 libraries with React DOM and without, in Chromium, and compares the document, the fields, the focus, the styles and a log after each step; `node tests/bundlers/bundlers.js` does that with whole pages by four bundlers; `node tests/page/rest.js` does the same with an app that uses what libraries use of React: classes, error boundaries, portals, stores, ids, and elements as values; with `wrong` it puts 16 mistakes into `direct/index.js`, and each is found; `node tests/page/pages.js <directory>` makes a page of each of these apps that plays it by itself and says what came of it, for browsers that nobody drives | conformance |
 | FR11 | DEC-1, DEC-3; TODO one real app | integration |
 
 ## Decision log
+
+### DEC-5 — A page comes out without React when the check says so
+
+On Jan 1 2027, each app of `tests/page` with React DOM 19.3.1 in it, as the bundler writes it and minified (`node tests/page/whole.js`). All sixteen ran at the same time on a machine with 176 cores, where others worked, too. So the times are much longer than that of one alone. They go from the source to the answer.
+
+| | the page | without React | minutes | minified, the page | without React | minutes |
+|---|---|---|---|---|---|---|
+| `tea` | 711.4 KB | 21.8 KB | 12.1 | 230.6 KB | 21.7 KB | 10.0 |
+| `hooks` | 712.6 KB | 42.6 KB | 10.1 | 231.1 KB | 42.0 KB | 7.5 |
+| `first` | 710.8 KB | 21.3 KB | 14.4 | 230.3 KB | 21.2 KB | 11.3 |
+| `zero` | 710.6 KB | 20.9 KB | 3.1 | 230.2 KB | 20.8 KB | 1.7 |
+| `caught` | 710.7 KB | 20.8 KB | 3.5 | 230.3 KB | 20.7 KB | 2.1 |
+| `pushes` | 710.9 KB | 20.5 KB | 4.9 | 230.3 KB | 20.4 KB | 3.2 |
+| `text` | 710.4 KB | React stays | 4.0 | 230.2 KB | React stays | 1.8 |
+| `later` | 710.4 KB | React stays | 13.0 | 230.2 KB | React stays | 8.2 |
+
+5.6 KB of each page play the browser.
+
+`pushes` breaks a rule of React, and the check says no to the page with all six blocks. Without any, the component that gets a changed array runs as often as in React, and the check says yes. So a page that breaks the rules comes out right, too. `text` shows how long the text of its own component is, which changes with the templates, and the check says no. `later` uses `useDeferredValue`.
+
+What is missing is the list above under "What isn't done yet": `Suspense`, `lazy`, transitions and a page in more than one script are the largest parts of it. Coordinator's decision, Jan 1 2027.
 
 ### DEC-4 — One way for all libraries
 

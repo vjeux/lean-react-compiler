@@ -51,14 +51,14 @@ async function small(code) {
   return text("small-react.js") + await bundle(code, 'import app from "app"; React.render(app);', modules);
 }
 
-// The page with the real one. What React DOM asks a browser for are parameters here.
-async function real(code) {
+// The page with the real one. What React DOM asks a browser for are parameters here, so only the app with its React can be minified.
+async function real(code, minify = false) {
   const asked = {
     window: "browser.window", document: "browser.document", setTimeout: "browser.later", clearTimeout: "function () {}", queueMicrotask: "browser.soon",
     MessageChannel: "browser.MessageChannel", performance: "{ now: function () { return 0; } }", reportError: "browser.report", requestAnimationFrame: "browser.later",
     AbortController: "undefined", setImmediate: "undefined", __REACT_DEVTOOLS_GLOBAL_HOOK__: "undefined",
   };
-  const script = await bundle(code, 'import app from "app"; import { createRoot } from "react-dom/client"; createRoot(browser.root).render(app);', {});
+  const script = await bundle(code, 'import app from "app"; import { createRoot } from "react-dom/client"; createRoot(browser.root).render(app);', {}, minify);
   return text("browser.js") + `(function (${Object.keys(asked).join(", ")}) {\n${script}})(${Object.values(asked).join(", ")});\nbrowser.start();\n`;
 }
 

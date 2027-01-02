@@ -5,7 +5,7 @@ import ReactCompiler.Direct
 # react-compiler
 
 `lake exe react-compiler in.js -o out.js` compiles the components and hooks of a module, and says of each what came of it. JSX has to be calls of `react/jsx-runtime` already (spec 001 DEC-4).
-With `--direct` the module comes out without React (spec 003), or it says what it still needs React for.
+With `--direct` the module comes out without React (spec 003), or it says what it still needs React for. A whole page with React in it, as a bundler makes it, comes out without React, too.
 -/
 
 open ReactCompiler ReactCompiler.Code
@@ -20,7 +20,7 @@ def usage : String := "usage: react-compiler <in.js> [-o <out.js>] [--all] [--di
 
   -o <out.js>  where the module goes, instead of the standard output
   --all        all functions at the top of the module, as if each were a component or a hook
-  --direct     a module that needs no React, with the code in direct/index.js for react-compiler/direct"
+  --direct     without React. A module imports the code in direct/index.js from react-compiler/direct, and a page has it in it"
 
 def parse : List String → Options → Option Options
   | [], o => some o
@@ -48,11 +48,15 @@ def run (args : List String) : IO UInt32 := do
   let source ← IO.FS.readFile input
   if direct then match Direct.compileText mode source with
     | .error why => IO.eprintln s!"{input} can't be read: {why}"; return 1
-    | .ok (.react why, _) =>
+    | .ok { out := .error why, .. } =>
       IO.eprintln s!"{input} needs React:"
       for (name, what) in why do IO.eprintln s!"  {name}: {what}"
       return 1
-    | .ok (.direct text, said) => write output text; tell source input said; return 0
+    | .ok { out := .ok text, said, version } =>
+      write output text
+      tell source input said
+      if let some v := version then if v != Direct.version then IO.eprintln s!"{input} has React {v} in it. What comes out does what React {Direct.version} does."
+      return 0
   match compileText mode source with
   | .error why => IO.eprintln s!"{input} can't be read: {why}"; return 1
   | .ok (text, said) => write output text; tell source input said; return 0

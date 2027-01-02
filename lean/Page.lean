@@ -1,4 +1,5 @@
 import ReactCompiler.Whole.Compile
+import ReactCompiler.Direct.Page
 
 /-!
 # react-compiler-page
@@ -6,6 +7,8 @@ import ReactCompiler.Whole.Compile
 `lake exe react-compiler-page in.js -o out.js` compiles a page: one script with all that it needs, React included, as a bundler makes it. What comes out is the page itself or shows the same,
 whatever the visitor does and however often: that is checked, and the check has a theorem (spec 001 FR11, `ReactCompiler.Whole.compile_same`). It takes a while: seconds with a small React, and
 minutes to hours with the real one.
+
+With `--direct` it tries a page without React first (spec 003 FR1). React stays when something in the page needs it, and when the check doesn't say that both show the same.
 -/
 
 open ReactCompiler
@@ -15,10 +18,12 @@ structure Options where
   output : Option String := none
   page : Facts.Pages := Facts.Click.pages
   most : Nat := 8
+  direct : Bool := false
 
-def usage : String := "usage: react-compiler-page [--dom] <in.js> [-o <out.js>] [--most <n>]
+def usage : String := "usage: react-compiler-page [--direct] [--dom] <in.js> [-o <out.js>] [--most <n>]
        react-compiler-page test <page.js>…
 
+  --direct     without React, where the check says that the page shows the same
   --dom        the script gets a document, and not only a button
   -o <out.js>  where the page goes, instead of the standard output
   --most <n>   how many pages are checked at most, each with other blocks. Without it these are 8
@@ -28,6 +33,7 @@ def parse : List String → Options → Option Options
   | [], o => some o
   | "-o" :: path :: rest, o => parse rest { o with output := some path }
   | "--dom" :: rest, o => parse rest { o with page := Facts.Dom.pages }
+  | "--direct" :: rest, o => parse rest { o with direct := true }
   | "--most" :: n :: rest, o => n.toNat?.bind fun most => parse rest { o with most }
   | x :: rest, o => if x.startsWith "-" || o.input.isSome then none else parse rest { o with input := some x }
 
@@ -49,18 +55,22 @@ def test (files : List String) : IO UInt32 := do
 
 def run (args : List String) : IO UInt32 := do
   if let "test" :: files := args then return ← test files
-  let some { input := some input, output, page := W, most } := parse args {} | IO.eprintln usage; return 2
+  let some { input := some input, output, page := W, most, direct } := parse args {} | IO.eprintln usage; return 2
   let source ← IO.FS.readFile input
   let started ← IO.monoMsNow
   let say (what : String) : IO Unit := do IO.eprintln s!"[{((← IO.monoMsNow) - started) / 1000} s] {what}"
-  let o ← Whole.compileWith (m := IO) (W := W) (src := Facts.Source.ofString source) (most := most) fun
+  let o ← Whole.compileWith (m := IO) (W := W) (src := Facts.Source.ofString source) (most := most) (direct := if direct then some Direct.pageWithoutReact else none) fun
+    | .asksDirect blocks bytes => say s!"does the page show the same without React, with {blocks.length} blocks ({bytes} bytes)?"
+    | .needsReact why => say s!"it needs React: {why}"
     | .asks blocks bytes => say s!"does the page show the same with {blocks.length} blocks ({bytes} bytes)?"
     | .hears isSame => say (if isSame then "yes" else "no")
-    | .isUnknown => say "the check can't follow this page, so it stays as it is"
+    | .isUnknown true => say "the check doesn't say that it does, so React stays"
+    | .isUnknown false => say "the check can't follow this page, so it stays as it is"
   let text := Facts.Source.toText o.page.out
   match output with
   | some path => IO.FS.writeFile path text
   | none => IO.println text
+  if direct then IO.eprintln (if o.isDirect then "React is gone" else "React stays")
   for (name, said) in o.functions do
     IO.eprintln s!"{name}: {match said with | .ok (kept, all) => s!"remembers {kept} of {all} blocks" | .error why => s!"as it was: {why}"}"
   if o.functions.isEmpty then IO.eprintln s!"{input} has no component and no hook"

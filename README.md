@@ -161,6 +161,14 @@ The last one has to give up one block more here: when the element `<List items={
 
 The check says that nobody can see a difference, however often they click. In place of a real browser both pages have [a small one](tests/page/browser.js) in JavaScript, which has clicks and little else. The check says the same of an app with context, `memo`, a reducer, refs and effects (`hooks.jsx`). Nothing is taken for granted of React there, since the real one is on the page that it compares with. 10,000 apps that were made by chance do the same with React and without, too, down to the order in which effects run. In Chromium each attribute that React DOM knows gets [the same out of each kind of value](tests/page/attributes.js), and [a page of form fields](tests/page/fields.js) does the same with the same keys and clicks.
 
+**A whole page can lose its React, and only when that's safe.** This takes one script as it's on a web site, React DOM included, minified or not:
+
+```
+lake build react-compiler-page && lake exe react-compiler-page --direct page.js -o out.js
+```
+
+It finds the modules of React in it, whichever bundler has put them there, and takes them out. Then it asks the check whether both pages show the same, whatever somebody clicks and however often. Only then does the page come out without React, and that has [the same theorem](#without-the-rules-of-react) as the pages above, without a hypothesis. For six apps of [tests/page](tests/page) with React DOM 19.3.1 the answer is yes, also when they're minified. It took 2 to 14 minutes each, [all of them](tests/page/whole.js) at the same time on one machine. One of these apps breaks a rule of React.
+
 **Libraries come along.** A bundler puts an app and its libraries into one module, with React outside, and `--direct` converts that:
 
 ```
@@ -179,7 +187,7 @@ No library has a case of its own. [Small apps](tests/libraries/list.js) with 23 
 | @mui/material | 500 KB | 307 KB |
 | antd | 630 KB | 436 KB |
 
-These are tests and no proofs: one list of steps for each, and not every page. [Spec 003](specs/003-without-react/spec.md) has the others, and what each of them needs of React.
+These are tests and no proofs: one list of steps for each, and not every page. `react-compiler --direct` takes whole pages with React in them, too, and then asks nobody. [Pages by esbuild, rolldown, rollup and webpack](tests/bundlers/bundlers.js) did the same after it. [Spec 003](specs/003-without-react/spec.md) has the others, and what each of them needs of React.
 
 An app that uses something that isn't done yet keeps React, and the compiler says what it is: `Suspense` and `useTransition` are among these. Of the 740 components in the tests of React Compiler 508 need no React, and 229 more need it only for something of another module. [Written by hand](tests/page/tea.direct.js) the app of the first table has 667 bytes, and a click takes a fifth of the steps. So there is more to gain.
 
